@@ -6,7 +6,7 @@ import { confirmBlock, foldRecorded, gateClaims, priorBlock } from '../compact.j
 import { answerText, gateDecisions, sentences, type RawDecision } from '../compact-replies.js'
 import { recordedLine, type Finding } from '../compact-rows.js'
 import { planRun } from '../plan.js'
-import { matches, type MappedEntry } from '../match.js'
+import { mapLine, matches, parseDeltaMap, type MappedEntry } from '../match.js'
 import { entryOf } from '../compact.js'
 import { buildAnswerMarker } from '../markers.js'
 import type { ThreadView, Question } from '../replies.js'
@@ -47,6 +47,17 @@ describe('G2 and G3', () => {
 
   it('rejects a row whose base is not the delta base', () => {
     expect(gate(fix, 'if (!cfg) return DEFAULTS', { base: 'ffffffffffff' }).reason).toBe('g3')
+  })
+
+  it('three reviews: a row re-mapped to the delta base is compared in old-side numbers, a stale one is refused', () => {
+    const shift = section('src/config.ts', `@@ -1,0 +1,10 @@\n${Array.from({ length: 10 }, (_, i) => `+added ${i}`).join('\n')}`)
+    const moved = mapLine(parseDeltaMap(shift), 'src/config.ts', '40-44')
+    const remapped = { base: 'c2c2c2c2c2c2', lines: `${moved!.line}-${moved!.end}` }
+    const third = (hunk: string) => gateClaims({ claims: [{ id: 'F1', evidence: 'if (!cfg) return DEFAULTS' }], rows: new Map([['F1', { ...ROW, ...remapped }]]), deltaDiff: section('src/config.ts', hunk), deltaBase: 'c2c2c2c2c2c2', candidates: [] })[0]
+    expect(remapped.lines).toBe('50-54')
+    expect(third('@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS').reason).toBe('g3')
+    expect(third('@@ -52,1 +52,1 @@\n-old\n+if (!cfg) return DEFAULTS').reason).toBe('ok')
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS'), 'if (!cfg) return DEFAULTS', { base: 'c1c1c1c1c1c1' }).reason).toBe('g3')
   })
 
   it('rejects a row without lines or without the file in the delta', () => {
@@ -212,6 +223,14 @@ describe('D1 to D6', () => {
     const go = (text: string) => gateDecisions({ raw: [decide({ id: 'F2', matched_by: 'file', quote: text })], view: view([q('10', 10, text)]), throughId: '10', findings: twins, isAgent: () => false })
     expect(go('index.ts stays as it is.').log[0].reason).toBe('d2')
     expect(go('b/index.ts stays as it is.').applied).toHaveLength(1)
+  })
+
+  it('D2 title: two shared words or one long distinctive word; one short word is not enough', () => {
+    const only: Finding[] = [{ ...ROW, id: 'F9', k: 9, title: 'Missing null check in parseConfig', file: 'src/p.ts' }]
+    const go = (text: string) => gateDecisions({ raw: [decide({ id: 'F9', matched_by: 'title', quote: text })], view: view([q('10', 10, text)]), throughId: '10', findings: only, isAgent: () => false })
+    expect(go("I'll leave the null check in parseConfig.").applied).toHaveLength(1)
+    expect(go("I'll leave it, the check is fine.").log[0].reason).toBe('d2')
+    expect(go('Skipping this one, the null is intended.').log[0].reason).toBe('d2')
   })
 
   it('D2 title: the quote must share a word of four letters with the title', () => {

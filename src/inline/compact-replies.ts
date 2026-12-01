@@ -7,7 +7,8 @@ import type { ThreadView, Question } from './replies.js'
 
 const REPLY_MAX_TOKENS = 8000
 const NAMED_RE = /\bF([1-9][0-9]{0,5})\b/g
-const STOP = new Set(['this', 'that', 'with', 'from', 'have', 'will', 'there', 'their', 'about', 'finding', 'issue'])
+const STOP = new Set(['this', 'that', 'with', 'from', 'have', 'will', 'there', 'their', 'about', 'finding', 'issue', 'should', 'would', 'could', 'change', 'function', 'method'])
+const DISTINCTIVE_LEN = 6
 const HEDGE = /\b(could|maybe|might|perhaps|probably|possibly|not sure|should we|i guess|if|unless)\b/i
 const NEGATED = /\b(don't|do not|dont|not|never|no need to|shouldn't|should not|can't|cannot|won't)\s+(\w+\s+){0,2}(ignore|ignored|ignoring|accept|accepted|skip|dismiss|leave|reopen|reopened)\b/i
 
@@ -101,7 +102,13 @@ export function gateDecisions(a: GateArgs): { applied: AppliedDecision[]; log: D
         corroborated = !!row.file && text.toLowerCase().includes(needle.toLowerCase())
         break
       }
-      case 'title': { const t = words(row.title ?? ''); corroborated = [...words(quote)].some(w => t.has(w)); break }
+      case 'title': {
+        const t = words(row.title ?? '')
+        const shared = [...words(quote)].filter(w => t.has(w))
+        // One short shared word is generic chatter; a long one is usually an identifier (parseConfig, timeout).
+        corroborated = shared.length >= 2 || shared.some(w => w.length >= DISTINCTIVE_LEN)
+        break
+      }
       case 'context': corroborated = context.size === 1 && context.has(id); break
       default: corroborated = false
     }
