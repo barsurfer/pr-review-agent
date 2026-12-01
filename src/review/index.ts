@@ -90,7 +90,7 @@ function errorText(err: unknown): string {
 }
 
 // Null when a target merge left the PR diff unchanged; every failure keeps the full delta, so a review never depends on this check.
-async function narrowTargetMergeDelta(ctx: ReviewContext, base: string, head: string, delta: string): Promise<string | null> {
+export async function narrowTargetMergeDelta(ctx: ReviewContext, base: string, head: string, delta: string): Promise<string | null> {
   const targetCommit = ctx.prInfo!.targetCommit
   if (!config.review.targetMergeCheck || !ctx.adapter.getPrDiffAt || !targetCommit) return delta
   const base12 = base.slice(0, 12)
@@ -138,7 +138,7 @@ async function narrowTargetMergeDelta(ctx: ReviewContext, base: string, head: st
 }
 
 // Only a merge straight on top of the reviewed commit may skip the confirmation; any other commit in the push could hold new work.
-async function headIsMergeOnReviewed(ctx: ReviewContext): Promise<boolean> {
+export async function headIsMergeOnReviewed(ctx: ReviewContext): Promise<boolean> {
   const head12 = ctx.prInfo!.sourceCommit.slice(0, 12)
   try {
     if (!ctx.adapter.getCommitParents) throw new Error('not supported')

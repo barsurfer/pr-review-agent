@@ -35,7 +35,7 @@ FETCH_PR_INFO
                       ├─ [delta diff empty after filter] → CHECK_REPLIES
                       │    ├─ [unanswered replies] → RESPOND_TO_REPLIES → DONE
                       │    └─ [none] → SKIP → DONE
-                      ├─ [target merge: PR diff unchanged since the reviewed commit (ENABLE_TARGET_MERGE_CHECK, Bitbucket)] → CHECK_REPLIES
+                      ├─ [target merge: PR diff unchanged since the reviewed commit (ENABLE_TARGET_MERGE_CHECK, Bitbucket and Azure)] → CHECK_REPLIES
                       │    ├─ [unanswered replies] → RESPOND_TO_REPLIES → DONE
                       │    └─ [none] → SKIP → DONE
                       └─ LOAD_PROMPT → FETCH_CONTEXT → ESTIMATE_TOKENS (still over budget → BUNDLED_REVIEW when enabled, else SKIP) → CALL_MODEL
