@@ -225,6 +225,67 @@ describe('getDiff — reconstructed unified diff is parser-compatible', () => {
   })
 })
 
+describe('getDiff — old side is the merge base (commonCommit), not the target tip', () => {
+  // Live Azure echoes the requested base (target tip) as baseCommit and reports the merge base as commonCommit.
+  const files: Record<string, string> = {
+    '/src/app.ts@COMMON': 'const a = 1\nconst b = 2\n',
+    '/src/app.ts@BASE': 'const a = 1\nconst b = 2\nconst moved = true\n',
+    '/src/app.ts@HEAD': 'const a = 1\nconst b = 20\n',
+    '/src/old.ts@BASE': 'export const gone = true\n',
+    '/src/a.ts@BASE': "export const name = 'a'\n",
+    '/src/old.ts@COMMON': 'export const gone = true\n',
+    '/src/a.ts@COMMON': "export const name = 'a'\n",
+    '/src/b.ts@HEAD': "export const name = 'b'\n",
+  }
+  const changes = [
+    { item: { path: '/src/app.ts', gitObjectType: 'blob' }, changeType: 'edit' },
+    { item: { path: '/src/old.ts', gitObjectType: 'blob' }, changeType: 'delete' },
+    { item: { path: '/src/b.ts', gitObjectType: 'blob', originalPath: '/src/a.ts' }, changeType: 'rename' },
+  ]
+  function route(diff: Record<string, unknown>) {
+    return (url: string, cfg: any = {}) => {
+      if (url.includes('/diffs/commits')) return Promise.resolve({ data: { targetCommit: 'HEAD', allChangesIncluded: true, changes, ...diff } })
+      if (url.includes('/items')) {
+        const key = `${cfg.params.path}@${cfg.params['versionDescriptor.version']}`
+        return key in files ? Promise.resolve({ data: files[key] }) : Promise.reject({ isAxiosError: true, response: { status: 404 } })
+      }
+      return Promise.resolve({ data: PR })
+    }
+  }
+  const versionsFetched = () => clientMock.get.mock.calls.filter(c => c[0].includes('/items')).map(c => c[1].params['versionDescriptor.version'])
+
+  it('reads edit, delete and rename old sides at commonCommit', async () => {
+    clientMock.get.mockImplementation(route({ baseCommit: 'BASE', commonCommit: 'COMMON' }))
+    const diff = await makeAdapter().getDiff('42')
+    expect(diff).toContain('-const b = 2\n+const b = 20')
+    expect(diff).not.toContain('moved')
+    expect(diff).toContain('diff --git a/src/old.ts b/src/old.ts')
+    expect(diff).toContain('diff --git a/src/a.ts b/src/b.ts')
+    expect(versionsFetched()).not.toContain('BASE')
+  })
+
+  it('falls back to baseCommit when the response has no commonCommit', async () => {
+    clientMock.get.mockImplementation(route({ baseCommit: 'COMMON' }))
+    const diff = await makeAdapter().getDiff('42')
+    expect(diff).toContain('-const b = 2\n+const b = 20')
+    expect(versionsFetched()).not.toContain('BASE')
+  })
+
+  it('is a no-op when commonCommit equals baseCommit', async () => {
+    clientMock.get.mockImplementation(route({ baseCommit: 'COMMON', commonCommit: 'COMMON' }))
+    const withCommon = await makeAdapter().getDiff('42')
+    clientMock.get.mockImplementation(route({ baseCommit: 'COMMON' }))
+    expect(await makeAdapter().getDiff('42')).toBe(withCommon)
+  })
+
+  it('getCommitDiff (two-dot) keeps reading the old side at baseCommit', async () => {
+    clientMock.get.mockImplementation(route({ baseCommit: 'BASE', commonCommit: 'COMMON' }))
+    await makeAdapter().getCommitDiff('0'.repeat(40), '1'.repeat(40))
+    expect(versionsFetched()).toContain('BASE')
+    expect(versionsFetched()).not.toContain('COMMON')
+  })
+})
+
 describe('getCommitDiff — two-dot diff between arbitrary commits', () => {
   it('reconstructs a diff without needing PR metadata', async () => {
     clientMock.get.mockImplementation(routeGet)

@@ -34,6 +34,7 @@ interface AzureChange {
 
 interface AzureCommitDiff {
   baseCommit: string
+  commonCommit?: string
   targetCommit: string
   changes: AzureChange[]
 }
@@ -282,6 +283,7 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     const repo = this.getRepoSlug()
     const changes: AzureChange[] = []
     let baseCommit = baseVersion
+    let commonCommit: string | undefined
     let targetCommit = targetVersion
     let skip = 0
 
@@ -297,6 +299,7 @@ export class AzureDevOpsAdapter implements VCSAdapter {
         },
       })
       baseCommit = data.baseCommit ?? baseCommit
+      commonCommit = data.commonCommit ?? commonCommit
       targetCommit = data.targetCommit ?? targetCommit
       const batch: any[] = data.changes ?? []
       for (const entry of batch) {
@@ -313,15 +316,17 @@ export class AzureDevOpsAdapter implements VCSAdapter {
       skip += batch.length
     }
 
-    return { baseCommit, targetCommit, changes }
+    return { baseCommit, commonCommit, targetCommit, changes }
   }
 
   /** Reconstruct a unified diff by fetching old/new blob content and running jsdiff. */
   private async buildDiff(baseVersion: string, targetVersion: string, diffCommonCommit: boolean, strict = false): Promise<string> {
-    const { baseCommit, targetCommit, changes } = await this.fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit)
+    const { baseCommit, commonCommit, targetCommit, changes } = await this.fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit)
+    // Azure echoes the target tip as baseCommit; the three-dot change list is merge-base..head, so old blobs must come from commonCommit.
+    const oldRef = diffCommonCommit ? (commonCommit || baseCommit) : baseCommit
     const parts: string[] = []
     for (const change of changes) {
-      const patch = await this.buildFilePatch(change, baseCommit, targetCommit, strict)
+      const patch = await this.buildFilePatch(change, oldRef, targetCommit, strict)
       if (patch) parts.push(patch)
     }
     return parts.join('')
