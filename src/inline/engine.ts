@@ -38,11 +38,12 @@ import { replyModeFor } from '../review/reply-mode.js'
 import { refuseCall } from '../review/bundled.js'
 
 type OkIdentity = Extract<IdentityResult, { status: 'api' | 'setting_only' }>
-type Capable = VCSAdapter & Required<Pick<VCSAdapter, 'listMarkedThreads' | 'postInlineComment' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'>>
+type Capable = VCSAdapter & Required<Pick<VCSAdapter, 'listMarkedThreads' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'>>
 
-const isCapable = (a: VCSAdapter): a is Capable =>
-  typeof a.listMarkedThreads === 'function' && typeof a.postInlineComment === 'function' && typeof a.postTopLevelComment === 'function'
-  && typeof a.postThreadComment === 'function' && typeof a.editComment === 'function'
+const isCompactCapable = (a: VCSAdapter): a is Capable =>
+  typeof a.listMarkedThreads === 'function' && typeof a.postTopLevelComment === 'function' && typeof a.postThreadComment === 'function' && typeof a.editComment === 'function'
+
+const isCapable = (a: VCSAdapter): a is Capable => isCompactCapable(a) && typeof a.postInlineComment === 'function'
 
 const STOPPED: readonly InlineOutcome[] = ['concurrent_run', 'head_moved_skip', 'head_moved_partial', 'head_check_failed', 'identity_mismatch', 'force_invalidate_failed']
 
@@ -69,11 +70,14 @@ export function selectInlineEngine(adapter: VCSAdapter, outcomeSink?: OutcomeSin
     console.log('Inline reviews are on, but this is a benchmark run - using the legacy flow')
     return undefined
   }
-  if (!isCapable(adapter)) {
-    console.log('Inline reviews are on, but this VCS does not support them (Bitbucket only) - using the legacy review flow')
+  if (isCapable(adapter)) return new Engine(adapter)
+  if (isCompactCapable(adapter)) {
+    if (config.review.inlineView === 'compact') return new Engine(adapter, true)
+    console.warn('Inline threads view is Bitbucket only; set INLINE_VIEW=compact on Azure DevOps - using the legacy review flow')
     return undefined
   }
-  return new Engine(adapter)
+  console.log('Inline reviews are on, but this VCS does not support them (Bitbucket only) - using the legacy review flow')
+  return undefined
 }
 
 // A carried block is only as good as the lens that wrote it, so a lens no longer placed in a section drops its old rows.
@@ -170,7 +174,7 @@ class Engine implements InlineEngine {
   private claims = new Map<string, ClaimState>()
   private claimLog = new Map<string, { accepted: boolean; reason: string }>()
 
-  constructor(private readonly adapter: Capable) {}
+  constructor(private readonly adapter: Capable, private readonly compactOnly = false) {}
 
   record(): InlineRecord { return this.rec }
 
@@ -240,7 +244,9 @@ class Engine implements InlineEngine {
     } catch (err: unknown) {
       console.warn(`  Agent identity lookup failed (${(err as Error)?.message})`)
     }
-    return resolveIdentity(api, config.review.inlineAgentAccountId)
+    // Azure ids are lowercase GUIDs while a setting is often pasted upper-case, and resolveIdentity compares exactly.
+    const setting = config.vcsProvider === 'azure' ? config.review.inlineAgentAccountId.toLowerCase() : config.review.inlineAgentAccountId
+    return resolveIdentity(api, setting)
   }
 
   private async load(ctx: ReviewContext, deps: InlineDeps): Promise<State> {
@@ -269,6 +275,13 @@ class Engine implements InlineEngine {
     this.rec.summary_check = sel.kind === 'none' ? 'missing' : sel.check
     // The first summary decides the view for good; only a PR with nothing inline yet follows the setting.
     const compactView = sel.kind === 'found' ? sel.compact === true : reg.entries.length === 0 && config.review.inlineView === 'compact'
+    // A compact-only adapter cannot write finding threads, so a PR already on the threads view goes to the legacy flow.
+    if (this.compactOnly && !compactView) {
+      console.log('  This PR has threads-view inline comments, which this VCS cannot continue - using the legacy review flow for this run')
+      this.finished = true
+      this.rec = { active: false, reason: 'threads_unsupported' }
+      return deps.transition(State.CHECK_PREVIOUS_REVIEWS, ctx)
+    }
     if (compactView) return this.loadCompact(ctx, deps, { identity, reg, threads, sel, head, head12 })
     const valid = sel.kind === 'found' && sel.check === 'valid' && sel.state ? sel : undefined
     const state: SummaryState = valid?.state ?? { n: 0, commits: [] }
@@ -564,6 +577,7 @@ class Engine implements InlineEngine {
     })
     for (const e of plan.declined) noteContentFilter(ctx, 'reply', e)
     if (cs) {
+      if (plan.threadFull) this.rec.compact!.thread_full = true
       const answer = plan.answers.find(a => a.target === 'summary')
       cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : undefined
       this.rec.compact!.decisions = plan.decisionLog ?? []
@@ -909,7 +923,8 @@ class Engine implements InlineEngine {
     const posted = decided ? roots.postedAnswers?.find(p => p.through === decided.through) : undefined
     if (decided && posted) {
       for (const d of decided.applied) { const f = rows.find(x => x.id === d.id); if (f) applyDecision(f, d, s.completed) }
-      seen = Math.max(seen, Number(posted.commentId) || 0)
+      // A recreated summary starts a new thread, where the old thread's answer id means nothing.
+      if (!o.created) seen = Math.max(seen, Number(posted.commentId) || 0)
     }
     const n = ctx.reviewNumber
     const count = (pick: (f: Finding) => boolean): number => rows.filter(pick).length

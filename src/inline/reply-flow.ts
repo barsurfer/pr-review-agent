@@ -38,6 +38,7 @@ export interface ReplyPlan {
   declined: ContentFilterError[]
   decisions?: AppliedDecision[]
   decisionLog?: DecisionLog[]
+  threadFull?: true
 }
 
 const usageOf = (err: unknown): LLMUsage | undefined => (err as { usage?: LLMUsage } | null)?.usage
@@ -53,6 +54,12 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
     // A marker-shaped root by anyone else is not our finding, so its thread is never answered.
     if (target !== 'summary' && !isTrusted(input.who.ids, t.root.authorIds)) continue
     if (target !== 'summary' && !parseRootMarker(t.root.body)) continue
+    // A refused answer would stay pending and be paid for on every run, so a full thread is not answered at all.
+    if (t.full) {
+      if (!plan.threadFull) console.warn(`  ${target === 'summary' ? 'Summary' : target} thread is full (500 comments) - not answering`)
+      plan.threadFull = true
+      continue
+    }
     const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax)
     views.push(view)
     if (!t.resolved) open.add(target)

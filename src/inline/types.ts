@@ -33,6 +33,7 @@ export interface CompactRecord {
   dropped: number
   ledger_full?: true
   unlisted: number
+  thread_full?: true
   salvaged?: true
   refreshed?: true
   fixed_claims: Array<{ id: string; accepted: boolean; reason: string }>
@@ -74,7 +75,7 @@ export type InlineOutcome =
 
 export interface InlineRecord {
   active: boolean
-  reason?: 'unsupported_vcs' | 'benchmark' | 'legacy_pr'
+  reason?: 'unsupported_vcs' | 'benchmark' | 'legacy_pr' | 'threads_unsupported'
   completed?: boolean
   outcome?: InlineOutcome
   identity?: 'api' | 'setting' | 'unavailable'

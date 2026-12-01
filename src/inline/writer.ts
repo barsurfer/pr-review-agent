@@ -1,4 +1,4 @@
-import type { InlineCapableAdapter, VCSAdapter, MarkedThread } from '../vcs/adapter.js'
+import type { CompactCapableAdapter, InlineCapableAdapter, VCSAdapter, MarkedThread } from '../vcs/adapter.js'
 import { isTrusted } from './identity.js'
 import type { IdentityResult } from './identity.js'
 import { isInlineMarked, buildRegistry, type Registry } from './registry.js'
@@ -11,7 +11,7 @@ import type { InlineOutcome, SummaryState, ThreadEntry } from './types.js'
 type OkIdentity = Extract<IdentityResult, { status: 'api' | 'setting_only' }>
 type Selection = Registry['summary']
 
-export type WriterAdapter = Pick<InlineCapableAdapter, 'listMarkedThreads' | 'postInlineComment' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'>
+export type WriterAdapter = Pick<CompactCapableAdapter, 'listMarkedThreads' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'> & Partial<Pick<InlineCapableAdapter, 'postInlineComment'>>
   & Pick<VCSAdapter, 'getPullRequestInfo'>
 
 export interface PlannedAnswer { target: string; rootId: string; through: string; text: string }
@@ -147,6 +147,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
 
   if (input.roots.length > 0) {
     if (await headMoved()) return stop(moved())
+    if (!adapter.postInlineComment) throw new Error('This adapter cannot post inline roots')
     const listed = await relist()
     if (!listed.ok) return stop(listed.outcome)
     // A thread reopened since load already carries the finding, so a planned re-raise over it would duplicate.
@@ -225,7 +226,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     for (const a of input.answers) {
       const t = byTarget.get(a.target)
       // The question must sit in the thread the answer goes to, and that thread must still be the planned root and open.
-      if (!t || t.root.id !== a.rootId || t.resolved || !t.comments.some(c => c.id === a.through && !trusted(c.authorIds)) || owns(t, a.target).covered >= Number(a.through) || uncertainTargets.has(a.target)) {
+      if (!t || t.root.id !== a.rootId || t.resolved || t.full || !t.comments.some(c => c.id === a.through && !trusted(c.authorIds)) || owns(t, a.target).covered >= Number(a.through) || uncertainTargets.has(a.target)) {
         res.answers.skipped++
         continue
       }
@@ -239,7 +240,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     }
     for (const n of input.notes) {
       const t = byTarget.get(n.target)
-      if (!t || t.root.id !== n.rootId || t.resolved || owns(t, n.target).noted || uncertainTargets.has(n.target)) continue
+      if (!t || t.root.id !== n.rootId || t.resolved || t.full || owns(t, n.target).noted || uncertainTargets.has(n.target)) continue
       const r = await post(t, noteBody(n.target, n.max), n.target)
       if (r === 'identity_mismatch') return stop(r)
       if (r === 'ok') res.notesPosted++

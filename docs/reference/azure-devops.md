@@ -89,6 +89,7 @@ published as a tag, so v0.0.47 is the first published version with its changes):
 | Delta after a rebase / force-push (old head found in the PR's iterations); a blob 404 fails the delta instead of dropping the file; a PR without `lastMergeSourceCommit` fails the run instead of posting a footer with an empty commit | v0.0.47 |
 | `TRIGGER_EVENT_KIND`, `USAGE_RECORD_FILE`; `checked_commit` only for a 12–64 hex head | v0.0.47 |
 | `--project`, `--vcs-base-url`, `--usage-record-file` flags ([Command line](#command-line)) | v0.0.54 |
+| Compact inline view on Azure (`INLINE_VIEW=compact`), classic `REPLY_MODE=mention`, `AGENT_ACCOUNT_ID` lowercased | v0.0.68 (next release) |
 
 The samples pass every setting as an **env var**, never a flag: an older bundle ignores an
 unknown env var (for example v0.0.42 ignores `ONLY_TARGET_BRANCHES` and reviews every PR), but
