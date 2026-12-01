@@ -66,8 +66,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private prId = ''
   private prHead = ''
   private readonly resolved = new Map<string, string>()
-  private readonly agentIds = new Set<string>()
-  private readonly agentNames = new Set<string>()
+  private readonly agentAuthors = new Map<string, string>()
   private readonly configuredAgentId: string
 
   // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
@@ -230,7 +229,8 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
         const isReview = reviewIds.has(compositeId)
         const body: string = c.content ?? ''
         const createdOn: string = c.publishedDate
-        if (isReview || hasReplyFooter(body)) this.noteAgentAuthor(c.author)
+        // A reply footer is quotable by anyone, so only the review comments say who the agent is.
+        if (isReview) this.noteAgentAuthor(c.author)
         if (isReview) continue   // the review comment itself, not a reply
         if (hasReplyFooter(body)) {
           agentReplyCount++
@@ -264,7 +264,9 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       const { data } = await this.client.get(`${this.baseUrl}/${encodeURIComponent(this.org)}/_apis/connectionData`, { params: { 'api-version': '7.1-preview' } })
       const user = data?.authenticatedUser
       return { ids: lowerId(user?.id), names: typeof user?.providerDisplayName === 'string' && user.providerDisplayName ? [user.providerDisplayName.toLowerCase()] : [] }
-    } catch {
+    } catch (err: unknown) {
+      // Same contract as Bitbucket: an empty identity makes the engine fall back to AGENT_ACCOUNT_ID or stop, but the cause would otherwise be invisible.
+      console.warn(`  connectionData lookup failed (${(err as Error)?.message})`)
       return { ids: [], names: [] }
     }
   }
@@ -305,6 +307,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       status: 1,
     })
     const c = data?.comments?.[0]
+    if (data?.id === undefined || c?.id === undefined) throw new Error('Azure created thread response had no comment')
     return { id: `${data.id}:${c.id}`, authorIds: lowerId(c.author?.id), url: this.threadUrl(prId, data.id), createdOn: c.publishedDate ?? '' }
   }
 
@@ -330,9 +333,12 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   }
 
   replyAgentIdentity(): AgentIdentity | null {
-    const ids = this.agentIds.size > 0 ? [...this.agentIds] : this.configuredAgentId ? [this.configuredAgentId] : []
-    if (ids.length === 0 && this.agentNames.size === 0) return null
-    return { ids, names: [...this.agentNames] }
+    // A configured id is the whole identity: other footer authors may be people quoting the agent.
+    const authors = [...this.agentAuthors].filter(([id]) => !this.configuredAgentId || id === this.configuredAgentId)
+    const ids = this.configuredAgentId ? [this.configuredAgentId] : authors.map(([id]) => id).filter(Boolean)
+    const names = authors.map(([, n]) => n).filter(Boolean)
+    if (ids.length === 0 && names.length === 0) return null
+    return { ids, names }
   }
 
   setRepoSlug(slug: string): void {
@@ -344,8 +350,9 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   // -------------------------------------------------------------------------
 
   private noteAgentAuthor(author: any): void {
-    for (const id of lowerId(author?.id)) this.agentIds.add(id)
-    if (typeof author?.displayName === 'string' && author.displayName) this.agentNames.add(author.displayName.toLowerCase())
+    const name = typeof author?.displayName === 'string' ? author.displayName.toLowerCase() : ''
+    const [id = ''] = lowerId(author?.id)
+    this.agentAuthors.set(id, name)
   }
 
   private getRepoSlug(): string {

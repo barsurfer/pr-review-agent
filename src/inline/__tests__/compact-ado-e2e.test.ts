@@ -393,6 +393,33 @@ describe('compact on Azure DevOps', () => {
     expect(writeCount()).toBe(before)
   })
 
+  describe('identity lookup failure', () => {
+    it('without AGENT_ACCOUNT_ID stops as identity_unavailable and posts nothing', async () => {
+      fake.connectionStatus = 500
+      found = [POOL]
+      await run()
+      expect(record().inline.outcome).toBe('identity_unavailable')
+      expect(fake.writes).toHaveLength(0)
+    })
+
+    it('does not create a second summary beside an existing one', async () => {
+      await firstReview()
+      fake.connectionStatus = 500
+      push(F2)
+      await run()
+      expect(fake.threads).toHaveLength(1)
+      expect(fake.writes).toHaveLength(2)
+    })
+
+    it('still works with the configured id', async () => {
+      cfg.review.inlineAgentAccountId = BOT_ID
+      fake.connectionStatus = 500
+      await firstReview()
+      expect(record().inline).toMatchObject({ identity: 'setting', outcome: 'written' })
+      expect(fake.threads).toHaveLength(1)
+    })
+  })
+
   it('18: a dry run prints whether each reply mentions the agent', async () => {
     await firstReview()
     mention('F3 is by design.')

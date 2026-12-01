@@ -179,6 +179,15 @@ describe('getAgentIdentity', () => {
   })
 })
 
+describe('created thread response', () => {
+  it('without a comment is an error the writer treats as an uncertain create', async () => {
+    clientMock.post.mockResolvedValueOnce({ data: { id: 5 } })
+    await expect(adapter.postTopLevelComment('7', 'x')).rejects.toThrow(/had no comment/)
+    clientMock.post.mockResolvedValueOnce({ data: { id: 5, comments: [{}] } })
+    await expect(adapter.postTopLevelComment('7', 'x')).rejects.toThrow(/had no comment/)
+  })
+})
+
 describe('mentionedIds', () => {
   const GUID = '9F2C41D0-0000-4000-8000-00000000ABCD'
 
@@ -210,14 +219,13 @@ describe('replyAgentIdentity', () => {
     expect(adapter.replyAgentIdentity()).toBeNull()
   })
 
-  it('takes the ids and names of the review and reply footer authors', async () => {
+  it('takes the review footer author only; a person quoting a reply footer adds nothing', async () => {
     review()
     fake.addComment(1, `answer\n\n${buildReplyFooter('review-bot', 'claude-sonnet-5-5')}`, { author: { id: OTHER, displayName: 'Other Bot' } })
     fake.addComment(1, 'human', { author: HUMAN })
     await adapter.getRepliesToReviewComments('7', ['1:1'], true)
     const who = adapter.replyAgentIdentity()!
-    expect(who.ids.sort()).toEqual([BOT_ID, OTHER].sort())
-    expect(who.names.sort()).toEqual(['other bot', 'review bot'])
+    expect(who).toEqual({ ids: [BOT_ID], names: ['review bot'] })
   })
 
   it('falls back to the configured AGENT_ACCOUNT_ID, lowercased, when no footer author is seen', () => {
@@ -225,10 +233,10 @@ describe('replyAgentIdentity', () => {
     expect(adapter.replyAgentIdentity()).toEqual({ ids: ['9f2c41d0-0000-4000-8000-0000000000aa'], names: [] })
   })
 
-  it('prefers the footer authors over the configured id', async () => {
+  it('uses the configured id alone when one is set', async () => {
     setup(OTHER.toUpperCase())
     review()
     await adapter.getRepliesToReviewComments('7', ['1:1'])
-    expect(adapter.replyAgentIdentity()!.ids).toEqual([BOT_ID])
+    expect(adapter.replyAgentIdentity()).toEqual({ ids: [OTHER], names: [] })
   })
 })
