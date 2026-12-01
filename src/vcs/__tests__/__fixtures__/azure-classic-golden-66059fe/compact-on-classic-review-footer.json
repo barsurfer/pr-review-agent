@@ -1,0 +1,489 @@
+{
+  "steps": [
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "ed948bc8afbf6476",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        },
+        {
+          "system": "3c4bdfdaba163339",
+          "user": "0b71aa13d6768d32",
+          "schema": "40f6be83e39a3172",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "text": [],
+      "record": {
+        "run_id": "azure-repo-7-54563f95fefa",
+        "vcs": "azure",
+        "workspace": "org",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "d",
+        "source_commit": "54563f95fefa691baa82a522156322c21f7d6df3",
+        "source_branch": "feature",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REVIEW",
+        "skip_reason": null,
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 2000,
+          "output": 1000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 323
+        },
+        "cost_usd": 0.0074,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": {
+          "input": 1000,
+          "output": 500
+        },
+        "judge_cost_usd": 0.0004,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_status": "succeeded",
+        "verdict_score": 70,
+        "computed_score": 84,
+        "review_findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 0
+        },
+        "findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 0
+        },
+        "finding_scores": [
+          {
+            "title": "Pool leaks connections",
+            "severity": "HIGH",
+            "score": 8,
+            "file": "src/one.ts",
+            "lines": "5"
+          },
+          {
+            "title": "Missing null check on user",
+            "severity": "MEDIUM",
+            "score": 8,
+            "file": "src/two.ts",
+            "lines": "10"
+          }
+        ],
+        "min_finding_score": 8,
+        "anchored_findings": [
+          {
+            "anchor": "src/one.ts:5",
+            "severity": "HIGH",
+            "type": "other",
+            "description": "Connections are never released."
+          },
+          {
+            "anchor": "src/two.ts:10",
+            "severity": "MEDIUM",
+            "type": "other",
+            "description": "The user can be null here."
+          }
+        ],
+        "review_candidates": [
+          {
+            "id": "c0",
+            "origin": "review",
+            "severity": "HIGH",
+            "title": "Pool leaks connections",
+            "file": "src/one.ts",
+            "lines": "5",
+            "body": "Connections are never released."
+          },
+          {
+            "id": "c1",
+            "origin": "review",
+            "severity": "MEDIUM",
+            "title": "Missing null check on user",
+            "file": "src/two.ts",
+            "lines": "10",
+            "body": "The user can be null here."
+          }
+        ],
+        "judge_decisions": [
+          {
+            "candidate_id": "c0",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "HIGH",
+            "final_severity": "HIGH",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/one.ts",
+            "anchor_lines": "5"
+          },
+          {
+            "candidate_id": "c1",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "MEDIUM",
+            "final_severity": "MEDIUM",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/two.ts",
+            "anchor_lines": "10"
+          }
+        ],
+        "judge_anomalies": {
+          "unknown_ids": 0,
+          "undecided": 0,
+          "duplicate_ids": 0,
+          "drop_without_evidence": 0
+        },
+        "judge_policy": {
+          "keep_minor": true,
+          "keep_unverified": true,
+          "file_context": false
+        },
+        "breadth_status": "disabled",
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": "disabled",
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "checked_commit": "54563f95fefa691baa82a522156322c21f7d6df3",
+        "jenkins": null,
+        "error": null
+      }
+    },
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "2495a985cdd8b2e8",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        },
+        {
+          "system": "3c4bdfdaba163339",
+          "user": "8a606db8e3801022",
+          "schema": "40f6be83e39a3172",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "text": [],
+      "record": {
+        "run_id": "azure-repo-7-59395c05c18b",
+        "vcs": "azure",
+        "workspace": "org",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "d",
+        "source_commit": "59395c05c18b9c8904853715d4136921de0b48f1",
+        "source_branch": "feature",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 2,
+        "action": "RE_REVIEW",
+        "skip_reason": null,
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 2000,
+          "output": 1000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 514
+        },
+        "cost_usd": 0.0074,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": {
+          "input": 1000,
+          "output": 500
+        },
+        "judge_cost_usd": 0.0004,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_status": "succeeded",
+        "verdict_score": 70,
+        "computed_score": 88,
+        "review_findings": {
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "findings": {
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "finding_scores": [
+          {
+            "title": "Pool leaks connections",
+            "severity": "HIGH",
+            "score": 8,
+            "file": "src/one.ts",
+            "lines": "5"
+          }
+        ],
+        "min_finding_score": 8,
+        "anchored_findings": [
+          {
+            "anchor": "src/one.ts:5",
+            "severity": "HIGH",
+            "type": "other",
+            "description": "Connections are never released."
+          }
+        ],
+        "review_candidates": [
+          {
+            "id": "c0",
+            "origin": "review",
+            "severity": "HIGH",
+            "title": "Pool leaks connections",
+            "file": "src/one.ts",
+            "lines": "5",
+            "body": "Connections are never released."
+          }
+        ],
+        "judge_decisions": [
+          {
+            "candidate_id": "c0",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "HIGH",
+            "final_severity": "HIGH",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/one.ts",
+            "anchor_lines": "5"
+          }
+        ],
+        "judge_anomalies": {
+          "unknown_ids": 0,
+          "undecided": 0,
+          "duplicate_ids": 0,
+          "drop_without_evidence": 0
+        },
+        "judge_policy": {
+          "keep_minor": true,
+          "keep_unverified": true,
+          "file_context": false
+        },
+        "breadth_status": "disabled",
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": "disabled",
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": {
+          "developer_replies": 0,
+          "human_replies": 0,
+          "agent_replies": 0,
+          "resolved": 0,
+          "still_open": 0,
+          "new_findings": 1
+        },
+        "checked_commit": "59395c05c18b9c8904853715d4136921de0b48f1",
+        "inline": {
+          "active": false,
+          "reason": "unsupported_vcs"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": 1,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "content": "### Summary\nA judged summary long enough.\n\n### Findings\n- **HIGH – Pool leaks connections** (`src/one.ts:5`)\n  Connections are never released.\n\n- **MEDIUM – Missing null check on user** (`src/two.ts:10`)\n  The user can be null here.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n---\n*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #1 | Commit: 54563f95fefa | Build: <commit>*",
+          "author": {
+            "id": "9f2c41d0-0000-4000-8000-000000000000",
+            "displayName": "Review Bot"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:01.000Z"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "content": "### Summary\nA judged summary long enough.\n\n### Findings\n- **HIGH – Pool leaks connections** (`src/one.ts:5`)\n  Connections are never released.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n---\n*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #2 | Commit: 59395c05c18b | Build: <commit>*",
+          "author": {
+            "id": "9f2c41d0-0000-4000-8000-000000000000",
+            "displayName": "Review Bot"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:02.000Z"
+        }
+      ]
+    }
+  ],
+  "writes": [
+    {
+      "method": "POST",
+      "url": "/repositories/repo/pullRequests/7/threads",
+      "data": {
+        "comments": [
+          {
+            "parentCommentId": 0,
+            "content": "### Summary\nA judged summary long enough.\n\n### Findings\n- **HIGH – Pool leaks connections** (`src/one.ts:5`)\n  Connections are never released.\n\n- **MEDIUM – Missing null check on user** (`src/two.ts:10`)\n  The user can be null here.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n---\n*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #1 | Commit: 54563f95fefa | Build: <commit>*",
+            "commentType": 1
+          }
+        ],
+        "status": 1
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/repositories/repo/pullRequests/7/threads",
+      "data": {
+        "comments": [
+          {
+            "parentCommentId": 0,
+            "content": "### Summary\nA judged summary long enough.\n\n### Findings\n- **HIGH – Pool leaks connections** (`src/one.ts:5`)\n  Connections are never released.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n---\n*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #2 | Commit: 59395c05c18b | Build: <commit>*",
+            "commentType": 1
+          }
+        ],
+        "status": 1
+      }
+    }
+  ],
+  "rest": [
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..54563f95fefa",
+    "GET /repositories/repo/items /src/one.ts@54563f95fefa",
+    "GET /repositories/repo/items /src/two.ts@54563f95fefa",
+    "GET /repositories/repo/items /src/three.ts@54563f95fefa",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..54563f95fefa",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "POST /repositories/repo/pullRequests/7/threads",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..59395c05c18b",
+    "GET /repositories/repo/items /src/one.ts@59395c05c18b",
+    "GET /repositories/repo/items /src/two.ts@59395c05c18b",
+    "GET /repositories/repo/items /src/three.ts@59395c05c18b",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..59395c05c18b",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "GET /repositories/repo/commits",
+    "GET /repositories/repo/diffs/commits 54563f95fefa..59395c05c18b",
+    "GET /repositories/repo/items /src/one.ts@54563f95fefa",
+    "GET /repositories/repo/items /src/one.ts@59395c05c18b",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "POST /repositories/repo/pullRequests/7/threads"
+  ]
+}

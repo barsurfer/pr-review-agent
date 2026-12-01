@@ -1,0 +1,133 @@
+{
+  "steps": [
+    {
+      "calls": [],
+      "record": {
+        "run_id": "bitbucket-repo-7-a1b2c3d4e5f6",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 0,
+        "action": "SKIP",
+        "skip_reason": "AGENT_ACCOUNT_ID does not match the adapter identity",
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 0
+        },
+        "cost_usd": 0,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": null,
+        "judge_cost_usd": null,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "none",
+        "prompt_hash": null,
+        "judge_prompt_hash": null,
+        "judge_status": null,
+        "verdict_score": null,
+        "computed_score": null,
+        "review_findings": null,
+        "findings": null,
+        "finding_scores": null,
+        "min_finding_score": null,
+        "anchored_findings": null,
+        "review_candidates": null,
+        "judge_decisions": null,
+        "judge_anomalies": null,
+        "judge_policy": null,
+        "breadth_status": null,
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": null,
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "inline": {
+          "active": true,
+          "completed": false,
+          "identity": "unavailable",
+          "summary_check": "missing",
+          "summary": "not_written",
+          "roots": {
+            "posted": 0,
+            "failed": 0,
+            "summary_only": {
+              "low": 0,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 0,
+            "posted": 0,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 0
+          },
+          "reply_usage": null,
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "outcome": "identity_mismatch"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    }
+  ],
+  "comments": [],
+  "edits": [],
+  "calls": [
+    "head"
+  ]
+}

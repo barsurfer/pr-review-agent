@@ -1,0 +1,184 @@
+{
+  "steps": [
+    {
+      "calls": [],
+      "text": [
+        {
+          "system": "8f6342cabbb21e0d",
+          "user": "86925b83d32fdf30",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 4096,
+            "maxRetries": 1
+          }
+        }
+      ],
+      "record": {
+        "run_id": "azure-repo-7-54563f95fefa",
+        "vcs": "azure",
+        "workspace": "org",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "d",
+        "source_commit": "54563f95fefa691baa82a522156322c21f7d6df3",
+        "source_branch": "feature",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REPLY",
+        "skip_reason": null,
+        "model": "claude-haiku-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 1000,
+          "output": 500,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 0
+        },
+        "cost_usd": 0.0004,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": null,
+        "judge_cost_usd": null,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "none",
+        "prompt_hash": null,
+        "judge_prompt_hash": null,
+        "judge_status": null,
+        "verdict_score": null,
+        "computed_score": null,
+        "review_findings": null,
+        "findings": null,
+        "finding_scores": null,
+        "min_finding_score": null,
+        "anchored_findings": null,
+        "review_candidates": null,
+        "judge_decisions": null,
+        "judge_anomalies": null,
+        "judge_policy": null,
+        "breadth_status": null,
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": null,
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "reply_authors": [
+          "3a1b77c2-1111-4111-8111-000000000001"
+        ],
+        "checked_commit": "54563f95fefa691baa82a522156322c21f7d6df3",
+        "inline": {
+          "active": false,
+          "reason": "unsupported_vcs"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": 1,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "content": "### Summary\nA change.\n\n### Findings\n- **HIGH – Pool leaks connections** (`src/one.ts:5`)\n  Connections are never released.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n---\n*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: default | Review #1 | Commit: 54563f95fefa | Build: abc1234*",
+          "author": {
+            "id": "3a1b77c2-1111-4111-8111-000000000001",
+            "displayName": "Jane Doe"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:01.000Z"
+        },
+        {
+          "id": 2,
+          "parentCommentId": 1,
+          "content": "An earlier answer.\n\n\n\n---\n*Reply by review-bot (claude-sonnet-5-5)*",
+          "author": {
+            "id": "9f2c41d0-0000-4000-8000-000000000000",
+            "displayName": "Review Bot"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:02.000Z"
+        },
+        {
+          "id": 3,
+          "parentCommentId": 1,
+          "content": "Why is this a problem?",
+          "author": {
+            "id": "3a1b77c2-1111-4111-8111-000000000001",
+            "displayName": "Jane Doe"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:03.000Z"
+        },
+        {
+          "id": 4,
+          "parentCommentId": 1,
+          "content": "A reply text.\n\n---\n*Reply by review-bot (claude-haiku-5-5)*",
+          "author": {
+            "id": "9f2c41d0-0000-4000-8000-000000000000",
+            "displayName": "Review Bot"
+          },
+          "commentType": "text",
+          "publishedDate": "2026-01-01T00:00:04.000Z"
+        }
+      ]
+    }
+  ],
+  "writes": [
+    {
+      "method": "POST",
+      "url": "/repositories/repo/pullRequests/7/threads/1/comments",
+      "data": {
+        "content": "A reply text.\n\n---\n*Reply by review-bot (claude-haiku-5-5)*",
+        "parentCommentId": 1,
+        "commentType": 1
+      }
+    }
+  ],
+  "rest": [
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..54563f95fefa",
+    "GET /repositories/repo/items /src/one.ts@54563f95fefa",
+    "GET /repositories/repo/items /src/two.ts@54563f95fefa",
+    "GET /repositories/repo/items /src/three.ts@54563f95fefa",
+    "GET /repositories/repo/pullRequests/7",
+    "GET /repositories/repo/diffs/commits ec0b4f0b5c90..54563f95fefa",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "GET /repositories/repo/pullRequests/7/threads",
+    "POST /repositories/repo/pullRequests/7/threads/1/comments"
+  ]
+}
