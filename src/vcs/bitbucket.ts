@@ -251,7 +251,7 @@ export class BitbucketAdapter implements VCSAdapter {
       let contextOnly = false
       if (!agentCommentIds.has(parentId)) {
         if (this.agentIds.size === 0) {
-          if (!identityWarned) console.warn('  Could not derive the agent id-set — keeping all replies (nested-reply @-mention rule inert this run)')
+          if (!identityWarned) console.warn('  Could not derive the agent id-set (nested-reply @-mention rule inert this run)')
           identityWarned = true
         } else {
           contextOnly = !mentionsAgent(body, this.agentIds, this.agentNames)
@@ -390,6 +390,11 @@ export class BitbucketAdapter implements VCSAdapter {
   // caller can only add to the set. Empty set (no identity resolved) fails safe: keep everything + warn.
   private agentIds = new Set<string>()
   private agentNames = new Set<string>()
+
+  replyAgentIdentity(): AgentIdentity | null {
+    if (this.agentIds.size === 0 && this.agentNames.size === 0) return null
+    return { ids: [...this.agentIds], names: [...this.agentNames] }
+  }
 
   async filterAddressedToAgent(replies: CommentReply[], agentIds: ReadonlySet<string>): Promise<CommentReply[]> {
     const ids = new Set<string>([...agentIds, ...this.agentIds])

@@ -3,6 +3,7 @@ import { GitHubAdapter } from '../github.js'
 import { PrTooLargeError } from '../adapter.js'
 import { buildReviewFooter, buildReplyFooter } from '../../review/formatter.js'
 import { CONTENT_FILTER_NOTICE } from '../../review/content-filter.js'
+import { mentionsAgent } from '../mention-filter.js'
 
 const { clientMock, isAxiosError } = vi.hoisted(() => ({
   clientMock: { get: vi.fn(), post: vi.fn() },
@@ -446,5 +447,42 @@ describe('getRepliesToReviewComments — author identity', () => {
 
     expect(replies[0].author).toBe('dev1')
     expect('authorId' in replies[0]).toBe(false)
+  })
+})
+
+describe('replyAgentIdentity and the @login mention', () => {
+  const thread = [
+    comment(1, REVIEW_BODY, '2026-07-01T10:00:00Z', 'GitHub-Actions[bot]'),
+    comment(2, 'Why is this null?', '2026-07-01T11:00:00Z'),
+  ]
+
+  it('is null before any replies were read, then the lowercased footer logins without [bot]', async () => {
+    clientMock.get.mockResolvedValue({ headers: {}, data: thread })
+    const adapter = makeAdapter()
+    expect(adapter.replyAgentIdentity()).toBeNull()
+
+    await adapter.getRepliesToReviewComments('7', ['1'])
+
+    expect(adapter.replyAgentIdentity()).toEqual({ ids: [], names: ['github-actions'] })
+  })
+
+  it('matches @github-actions as a word and not @github-actionsx', async () => {
+    clientMock.get.mockResolvedValue({ headers: {}, data: thread })
+    const adapter = makeAdapter()
+    await adapter.getRepliesToReviewComments('7', ['1'])
+    const who = adapter.replyAgentIdentity()!
+    const ids = new Set(who.ids)
+    const names = new Set(who.names)
+
+    expect(mentionsAgent('@github-actions why?', ids, names)).toBe(true)
+    expect(mentionsAgent('@github-actions[bot] why?', ids, names)).toBe(true)
+    expect(mentionsAgent('@github-actionsx why?', ids, names)).toBe(false)
+  })
+
+  it('is null when no comment carries an agent footer', async () => {
+    clientMock.get.mockResolvedValue({ headers: {}, data: [thread[1]] })
+    const adapter = makeAdapter()
+    await adapter.getRepliesToReviewComments('7', [])
+    expect(adapter.replyAgentIdentity()).toBeNull()
   })
 })

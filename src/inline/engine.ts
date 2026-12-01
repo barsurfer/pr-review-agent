@@ -28,12 +28,13 @@ import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutco
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
 import { applyDecision, confirmBlock, entryOf, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
-import { isClosed, isOpen, parseCompactBody, type Finding, type LedgerState } from './compact-rows.js'
+import { HELP_LINE, isClosed, isOpen, parseCompactBody, type Finding, type LedgerState } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, type FixConfirmation } from '../review/client.js'
 import { splitDiffByFile } from '../review/bundler.js'
 import { ContentFilterError } from '../llm/shared.js'
-import { mentionsAgent } from '../vcs/mention-filter.js'
+import { mentionsAgent, hasMentionShapedId } from '../vcs/mention-filter.js'
+import { replyModeFor } from '../review/reply-mode.js'
 import { refuseCall } from '../review/bundled.js'
 
 type OkIdentity = Extract<IdentityResult, { status: 'api' | 'setting_only' }>
@@ -101,6 +102,7 @@ interface CompactSession {
   lastHead: string
   decisions?: { through: string; applied: AppliedDecision[] }
   folded: number
+  helpStale: boolean
 }
 
 interface ClaimState { row: Finding; evidence: string; section: string; path: string; verdict?: FixConfirmation['verdict'] | 'missing' }
@@ -288,6 +290,7 @@ class Engine implements InlineEngine {
     // Summary-only rows only guard places on runs that carry them, so a fresh review is not suppressed by rows it drops.
     this.carriedAnchors = (rows?.summaryOnly ?? []).filter(r => r.file).map(r => ({ file: r.file!, ...(r.lines ? { lines: r.lines } : {}) }))
     console.log(`  Summary ${this.rec.summary_check}, ${reg.entries.length} finding thread(s), review ${state.n} completed`)
+    if (replyModeFor('threads', config.reply.mode) === 'mention') this.warnMentionIds('Threads', identity)
 
     if (!forced(ctx) && state.commits.includes(head12)) {
       console.log(`  Head ${head12} was already reviewed - checking for unanswered questions...`)
@@ -543,12 +546,15 @@ class Engine implements InlineEngine {
     const model = config.reply.model || config.anthropic.model
     const call = { apiKey: config.llmApiKey, model, maxRetries: config.anthropic.maxRetries, diff: ctx.filteredDiff ?? ctx.diff ?? '', head12: s.head12 }
     const cs = this.cs
+    const mode = replyModeFor(cs ? 'compact' : 'threads', config.reply.mode)
+    if (mode === 'off') return { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] }
     // The summary budget grows with every completed review, so a long-lived PR never locks its developers out.
     const maxSummary = cs && config.reply.maxComments > 0 ? config.reply.maxComments * Math.max(1, s.completed) : config.reply.maxComments
     const plan = await planReplies({
       threads: s.threads, who: s.who, summaryRootId: s.summaryRootId,
       maxFinding: config.reply.maxFindingReplies, maxSummary, skipDirected: config.reply.skipDirectedElsewhere,
-      ...(cs ? { mentionOnly: true, summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
+      mentionOnly: mode === 'mention', syntax: this.mentionSyntax(),
+      ...(cs ? { summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
       call,
       status: async v => {
         const status = await codeSince(mapper, v.anchor, v.openedAt, s.head12)
@@ -615,7 +621,7 @@ class Engine implements InlineEngine {
   private async repliesOnly(ctx: ReviewContext, deps: InlineDeps, kind: 'dedup' | 'skip' | 'incoherent', reason?: string): Promise<State> {
     const plan = await this.replyPlan(ctx, createDeltaMapper(base => ctx.adapter.getCommitDiff(base, this.s!.head), this.s!.head12))
     let res: WriteResult | undefined
-    const folded = (this.cs?.folded ?? 0) > 0 && kind === 'dedup'
+    const folded = ((this.cs?.folded ?? 0) > 0 || !!this.cs?.helpStale) && kind === 'dedup'
     const refresh = !!this.cs?.decisions || folded
     if (plan.answers.length > 0 || plan.notes.length > 0 || folded) {
       try {
@@ -658,7 +664,7 @@ class Engine implements InlineEngine {
     // Only the dedup path owns the DEDUP_SKIP label; any other skip keeps the reason the legacy flow gave it.
     if (kind === 'dedup') {
       ctx.action = 'DEDUP_SKIP'
-      ctx.skipReason = 'head already reviewed and no unanswered questions'
+      ctx.skipReason = replyModeFor(this.cs ? 'compact' : 'threads', config.reply.mode) === 'off' ? 'head already reviewed; replies are off (REPLY_MODE=off)' : 'head already reviewed and no unanswered questions'
     }
     return State.SKIP
   }
@@ -700,16 +706,16 @@ class Engine implements InlineEngine {
       identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
       ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
     }
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead }
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && body.includes(HELP_LINE) !== (replyModeFor('compact', config.reply.mode) !== 'off' && parsed.findings.length > 0), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead }
     this.openAnchors = parsed.findings.filter(f => isOpen(f) && f.file).map(f => ({ file: f.file!, ...(f.lines ? { lines: f.lines } : {}) }))
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
     console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`)
     this.warnCompact(identity)
-    if (ctx.dryRun) {
+    if (ctx.dryRun && replyModeFor('compact', config.reply.mode) === 'mention') {
       const ids = new Set(identity.ids)
       const names = new Set(identity.names)
       for (const c of threads.find(t => t.root.id === summaryRootId)?.comments ?? []) {
-        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names) ? 'yes' : 'no'}`)
+        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names, this.mentionSyntax()) ? 'yes' : 'no'}`)
       }
     }
 
@@ -743,11 +749,19 @@ class Engine implements InlineEngine {
     return State.LOAD_PROMPT
   }
 
-  private warnCompact(identity: OkIdentity): void {
+  private mentionSyntax(): ((body: string) => string[]) | undefined {
+    return this.adapter.mentionedIds ? b => this.adapter.mentionedIds!(b) : undefined
+  }
+
+  private warnMentionIds(view: 'Compact' | 'Threads', identity: OkIdentity): void {
     // Picker mentions carry the account id, so an id that is neither shape cannot match one.
-    if (!identity.ids.some(i => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i))) {
-      console.warn('  Compact view: none of the agent ids looks like a mention id (24 hex or NNN:uuid); set AGENT_ACCOUNT_ID so picker mentions are recognised')
+    if (!this.mentionSyntax() && !hasMentionShapedId(identity.ids)) {
+      console.warn(`  ${view} view: none of the agent ids looks like a mention id (24 hex or NNN:uuid); set AGENT_ACCOUNT_ID so picker mentions are recognised`)
     }
+  }
+
+  private warnCompact(identity: OkIdentity): void {
+    if (replyModeFor('compact', config.reply.mode) === 'mention') this.warnMentionIds('Compact', identity)
     if (activeSectionLenses().length > 0) console.warn('  Compact view has no Cleanup block: the section lens still runs but its rows are not shown')
   }
 
@@ -913,6 +927,7 @@ class Engine implements InlineEngine {
       findings: rows, newIds: ids, ledger: { ...cs.ledger, seen }, history: s.history, historyText: o.src?.compact?.label ?? text(ids.size - unlisted, made - unlisted),
       head12: o.refresh ? cs.lastHead : s.head12, state, agentId: s.identity.agentId,
       ...(o.src?.notice ? { notice: true } : {}), ...(o.src?.declined ? { declined: true } : {}), ...(o.refresh ? { refresh: true } : {}),
+      ...(replyModeFor('compact', config.reply.mode) === 'off' ? { help: false } : {}),
     })
     let composed = compose(o.newIds, 0)
     // Findings the full comment could not list are not counted as new, so the history never claims rows nobody can see.

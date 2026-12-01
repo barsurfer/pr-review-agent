@@ -74,6 +74,10 @@ export interface VCSAdapter {
   /** Keep only replies addressed to the agent, dropping ones @-directed solely elsewhere. Valid only
    *  right after getRepliesToReviewComments, where the agent id-set is derived. Omit if unsupported. */
   filterAddressedToAgent?(replies: CommentReply[], agentIds: ReadonlySet<string>): Promise<CommentReply[]>
+  /** The agent's ids and names as seen by the last getRepliesToReviewComments; null when none could be derived. REPLY_MODE=mention needs it. */
+  replyAgentIdentity?(): AgentIdentity | null
+  /** Lowercased agent-shaped ids a body mentions, when the VCS mention syntax is not Bitbucket's @{id}. */
+  mentionedIds?(body: string): string[]
   /** Fetch the diff between two commits (for delta reviews). */
   getCommitDiff(fromCommit: string, toCommit: string): Promise<string>
   /** The PR diff as it was when sourceCommit was the head; without it a target merge is reviewed on the full delta. */

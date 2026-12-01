@@ -45,7 +45,8 @@ vi.mock('../llm/provider.js', () => ({ createProvider: vi.fn(() => ({ complete, 
 
 import { BitbucketAdapter } from '../vcs/bitbucket.js'
 import { runBenchmark } from '../benchmark.js'
-import { review } from '../review/index.js'
+import { review, noReplySkipReason } from '../review/index.js'
+import { GitHubAdapter } from '../vcs/github.js'
 import { getAgentVersion, getBuildCommit } from '../review/usage.js'
 import { config } from '../config.js'
 import { getReplyPrompt } from '../review/client.js'
@@ -490,5 +491,263 @@ describe('v0.0.61 identity with ENABLE_LENS_REREVIEW on and the lens finding not
     expect(live.completes).toEqual(before.completes)
     const strip = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => !LENS_AFFECTED.includes(k)))
     expect(strip(live.record)).toEqual(strip(before.record))
+  })
+})
+
+describe('v0.0.61 identity with REPLY_MODE=on (only reply_mode may differ)', () => {
+  it.each(SCENARIOS)('%s', async (name, _action, run) => {
+    cfg.reply.mode = 'on'
+    const captured = await run() as any
+    // The benchmark never answers replies, so it drops the setting and its record has no key.
+    if (name.startsWith('10 ')) expect(captured.record.reply_mode).toBeUndefined()
+    else {
+      expect(captured.record.reply_mode).toBe('on')
+      delete captured.record.reply_mode
+    }
+    expect(scrub(JSON.stringify(captured, visible, 2))).toBe(readFileSync(new URL(fixtureOf(name), import.meta.url), 'utf-8').replace(/\r\n/g, '\n'))
+  })
+})
+
+describe('REPLY_MODE on the classic flow', () => {
+  const REVIEWED = HEAD.slice(0, 12)
+  const MENTION = '@reviewbot'
+  const posts = (c: any) => c.requests.filter((r: any) => r.method === 'POST')
+  const commentGets = (c: any) => c.requests.filter((r: any) => r.method === 'GET' && r.url.endsWith('/pullrequests/100/comments')).length
+  const replyOnly = (...replies: unknown[]) => {
+    world.comments = [reviewComment(1, REVIEWED, 1, '2026-01-01T10:00:00Z'), ...replies]
+  }
+  const warnings = (text: string) => warnSpy.mock.calls.filter(c => String(c[0]).includes(text)).length
+
+  it('off: a reply-only run makes no second comments GET, no model call and no POST', async () => {
+    replyOnly(humanReply(2, 1, 'Why is a lock needed here?', '2026-01-01T10:05:00Z'))
+    const before = await legacy()
+    reset()
+    cfg.reply.mode = 'off'
+    replyOnly(humanReply(2, 1, 'Why is a lock needed here?', '2026-01-01T10:05:00Z'))
+    const c = await legacy()
+    expect(commentGets(c)).toBe(commentGets(before) - 1)
+    expect(c.calls).toEqual([])
+    expect(c.completes).toEqual([])
+    expect(posts(c)).toEqual([])
+    expect(c.record).toMatchObject({ action: 'DEDUP_SKIP', skip_reason: 'no new commits; replies are off (REPLY_MODE=off)', reply_mode: 'off' })
+  })
+
+  it('off: a NO_CHANGE re-review keeps its label', async () => {
+    cfg.reply.mode = 'off'
+    world.comments = [reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'), humanReply(2, 1, 'Why?', '2026-01-01T10:05:00Z')]
+    reviewerObject = NO_CHANGE
+    const c = await legacy()
+    expect(c.record.action).toBe('NO_CHANGE')
+    expect(posts(c)).toEqual([])
+  })
+
+  it('off: a question at the per-review limit gets no note', async () => {
+    cfg.reply.mode = 'off'
+    cfg.reply.maxComments = 2
+    cfg.reply.limitPerReview = true
+    world.comments = [
+      reviewComment(1, REVIEWED, 2, '2026-01-01T10:00:00Z'),
+      humanReply(2, 1, 'First question?', '2026-01-01T10:05:00Z'), agentReply(3, 2, '2026-01-01T10:06:00Z'),
+      humanReply(4, 1, 'Second question?', '2026-01-01T10:10:00Z'), agentReply(5, 4, '2026-01-01T10:11:00Z'),
+      humanReply(6, 1, 'Third question?', '2026-01-01T10:15:00Z'),
+    ]
+    const c = await legacy()
+    expect(posts(c)).toEqual([])
+    expect(c.record.reply_limit_note).toBeUndefined()
+    expect(c.record.action).toBe('DEDUP_SKIP')
+  })
+
+  it('off: the 0-finding gate does not divert to an unanswered reply', async () => {
+    cfg.reply.mode = 'off'
+    quiet()
+    world.comments = [reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'), humanReply(2, 1, 'Why is a lock needed here?', '2026-01-01T10:05:00Z')]
+    reviewerObject = ZERO
+    const c = await legacy()
+    expect(c.completes).toEqual([])
+    expect(posts(c)).toHaveLength(1)
+    expect(posts(c)[0].body.parent).toBeUndefined()
+    expect(c.record.action).toBe('RE_REVIEW')
+  })
+
+  it('mention: a reply to the review without a mention is not answered, with one it is', async () => {
+    cfg.reply.mode = 'mention'
+    replyOnly(humanReply(2, 1, 'Why is a lock needed here?', '2026-01-01T10:05:00Z'))
+    const quietRun = await legacy()
+    expect(posts(quietRun)).toEqual([])
+    expect(quietRun.completes).toEqual([])
+    expect(quietRun.record).toMatchObject({ action: 'DEDUP_SKIP', skip_reason: 'no new commits and no unanswered questions', reply_mode: 'mention' })
+
+    reset()
+    cfg.reply.mode = 'mention'
+    replyOnly(humanReply(2, 1, `${MENTION} why is a lock needed here?`, '2026-01-01T10:05:00Z'))
+    const c = await legacy()
+    expect(posts(c)).toHaveLength(1)
+    expect(posts(c)[0].body.parent).toEqual({ id: 1 })
+    expect(c.record.action).toBe('REPLY')
+  })
+
+  it('mention: a nested reply with a mention is answered, targeting the parent of the newest reply', async () => {
+    cfg.reply.mode = 'mention'
+    replyOnly(humanReply(2, 1, 'I think it is fine.', '2026-01-01T10:05:00Z'), humanReply(3, 2, `${MENTION} agree?`, '2026-01-01T10:06:00Z'))
+    const c = await legacy()
+    expect(posts(c)).toHaveLength(1)
+    expect(posts(c)[0].body.parent).toEqual({ id: 2 })
+    expect(c.record.reply_authors).toEqual(['{dev-uuid}'])
+  })
+
+  it('mention: unmentioned replies go to the reply model as context only, ahead of the question', async () => {
+    cfg.reply.mode = 'mention'
+    replyOnly(humanReply(2, 1, 'The lock is not needed because pop and push run on one tick.', '2026-01-01T10:05:00Z'), humanReply(3, 1, `${MENTION} agree?`, '2026-01-01T10:06:00Z'))
+    await legacy()
+    const user = complete.mock.calls[0][1] as string
+    const context = user.indexOf('## Other replies (context only, do not answer):')
+    const questions = user.indexOf('## Developer Replies (answer all of these):')
+    const explanation = user.indexOf('The lock is not needed because')
+    const question = user.indexOf('agree?')
+    expect(context).toBeGreaterThan(user.indexOf('## Diff:'))
+    expect(explanation).toBeGreaterThan(context)
+    expect(explanation).toBeLessThan(questions)
+    expect(question).toBeGreaterThan(questions)
+  })
+
+  it('on and unset send no context block', async () => {
+    replyOnly(humanReply(2, 1, 'Explanation.', '2026-01-01T10:05:00Z'), humanReply(3, 1, `${MENTION} agree?`, '2026-01-01T10:06:00Z'))
+    await legacy()
+    expect(complete.mock.calls[0][1]).not.toContain('Other replies')
+  })
+
+  it('mention: an agent identity that cannot be derived warns once and answers nothing', async () => {
+    cfg.reply.mode = 'mention'
+    world.comments = [{ ...reviewComment(1, REVIEWED, 1, '2026-01-01T10:00:00Z'), user: undefined }, humanReply(2, 1, `${MENTION} why?`, '2026-01-01T10:05:00Z')]
+    const c = await legacy()
+    expect(posts(c)).toEqual([])
+    expect(warnings('REPLY_MODE=mention: the agent identity is unknown')).toBe(1)
+    expect(c.record).toMatchObject({ action: 'DEDUP_SKIP', skip_reason: 'no new commits; REPLY_MODE=mention but the agent identity is unknown' })
+  })
+
+  it('mention: an adapter without the identity accessor warns once and answers nothing', async () => {
+    cfg.reply.mode = 'mention'
+    cfg.vcsProvider = 'azure'
+    replyOnly(humanReply(2, 1, `${MENTION} why?`, '2026-01-01T10:05:00Z'))
+    const adapter = new BitbucketAdapter(API, 'test', 'bot', 'x')
+    adapter.setRepoSlug('repo')
+    Object.assign(adapter, { replyAgentIdentity: undefined })
+    const out = await review(adapter, '100', false, undefined, 'off', false, 'repo') as any
+    expect(requests.filter(r => r.method === 'POST')).toEqual([])
+    expect(warnings('REPLY_MODE=mention is not supported for azure classic replies yet')).toBe(1)
+    expect(out).toMatchObject({ action: 'DEDUP_SKIP', skip_reason: 'no new commits; REPLY_MODE=mention is not supported for azure classic replies yet' })
+  })
+
+  it('mention: ids that are not mention-shaped warn once; the plain-text name still answers', async () => {
+    cfg.reply.mode = 'mention'
+    replyOnly(humanReply(2, 1, `${MENTION} why?`, '2026-01-01T10:05:00Z'))
+    const c = await legacy()
+    expect(warnings('Classic replies: none of the agent ids looks like a mention id')).toBe(1)
+    expect(posts(c)).toHaveLength(1)
+  })
+
+  it('mention: an id-shaped @{id} mention of the agent is a question', async () => {
+    cfg.reply.mode = 'mention'
+    const user = { ...AGENT, account_id: '5b10ac8d82e05b22cc7d4ef5' }
+    world.comments = [{ ...reviewComment(1, REVIEWED, 1, '2026-01-01T10:00:00Z'), user }, humanReply(2, 1, '@{5b10ac8d82e05b22cc7d4ef5} why?', '2026-01-01T10:05:00Z')]
+    const c = await legacy()
+    expect(posts(c)).toHaveLength(1)
+    expect(warnings('Classic replies: none of the agent ids')).toBe(0)
+  })
+
+  it('mention: the 0-finding gate does not divert to an unmentioned reply', async () => {
+    cfg.reply.mode = 'mention'
+    quiet()
+    world.comments = [reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'), humanReply(2, 1, 'Why is a lock needed here?', '2026-01-01T10:05:00Z')]
+    reviewerObject = ZERO
+    const c = await legacy()
+    expect(c.completes).toEqual([])
+    expect(posts(c)).toHaveLength(1)
+    expect(c.record.action).toBe('RE_REVIEW')
+  })
+})
+
+describe('REPLY_MODE follow-ups', () => {
+  const REVIEWED = HEAD.slice(0, 12)
+  const posts = (c: any) => c.requests.filter((r: any) => r.method === 'POST')
+
+  it('mention: the context block also reaches the reply sent at the 0-finding divert', async () => {
+    cfg.reply.mode = 'mention'
+    quiet()
+    world.comments = [
+      reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'),
+      humanReply(2, 1, 'The lock is not needed because pop and push run on one tick.', '2026-01-01T10:05:00Z'),
+      humanReply(3, 1, '@reviewbot agree?', '2026-01-01T10:06:00Z'),
+    ]
+    reviewerObject = ZERO
+    const c = await legacy()
+    const user = complete.mock.calls[0][1] as string
+    expect(posts(c)).toHaveLength(1)
+    expect(user.indexOf('The lock is not needed because')).toBeGreaterThan(user.indexOf('## Other replies (context only, do not answer):'))
+    expect(user.indexOf('agree?')).toBeGreaterThan(user.indexOf('## Developer Replies (answer all of these):'))
+  })
+
+  it('mention: the context block keeps the newest 10 comments and says how many were omitted', async () => {
+    cfg.reply.mode = 'mention'
+    const chatter = Array.from({ length: 12 }, (_, i) => humanReply(10 + i, 1, `chatter-${String(i).padStart(2, '0')}`, `2026-01-01T10:${String(10 + i)}:00Z`))
+    world.comments = [reviewComment(1, REVIEWED, 1, '2026-01-01T10:00:00Z'), ...chatter, humanReply(40, 1, '@reviewbot question?', '2026-01-01T11:00:00Z')]
+    await legacy()
+    const user = complete.mock.calls[0][1] as string
+    expect(user).toContain('2 earlier comments omitted.')
+    expect(user).not.toContain('chatter-01')
+    expect(user).toContain('chatter-02')
+    expect(user).toContain('chatter-11')
+  })
+
+  it('off keeps the checked-commit prefix', async () => {
+    cfg.reply.mode = 'off'
+    world.comments = [reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'), humanReply(2, 1, 'Why?', '2026-01-01T10:05:00Z')]
+    const adapter = new BitbucketAdapter(API, 'test', 'bot', 'x')
+    adapter.setRepoSlug('repo')
+    const out = await review(adapter, '100', false, undefined, 'off', false, 'repo', undefined, undefined, HEAD) as any
+    expect(out).toMatchObject({ action: 'DEDUP_SKIP', dedup_source: 'checked_commit', skip_reason: 'head already checked by an earlier run; replies are off (REPLY_MODE=off)' })
+  })
+
+  it('the skip reason joins each dedup prefix to the replies-off text', () => {
+    cfg.reply.mode = 'off'
+    expect(noReplySkipReason({ dedupHit: 'target_merge' } as any)).toBe('target branch merged in; PR diff unchanged since the last review; replies are off (REPLY_MODE=off)')
+    expect(noReplySkipReason({} as any)).toBe('no new commits; replies are off (REPLY_MODE=off)')
+    cfg.reply.mode = undefined
+    expect(noReplySkipReason({ dedupHit: 'target_merge' } as any)).toBe('target branch merged in; PR diff unchanged since the last review and no unanswered questions')
+  })
+
+  describe('GitHub classic', () => {
+    const footer = buildReviewFooter('test-bot', 'claude-sonnet-5-5', 'default', 1, REVIEWED, 'abc1234')
+    const issue = (id: number, body: string, at: string, login: string) => ({ id, body, created_at: at, user: { login, type: login.endsWith('[bot]') ? 'Bot' : 'User' } })
+    const run = async (replyText: string) => {
+      const adapter = new GitHubAdapter('https://api.github.com', 'org', 'token')
+      adapter.setRepoSlug('repo')
+      const comments = [issue(1, renderReview(REVIEW) + footer, '2026-01-01T10:00:00Z', 'github-actions[bot]'), issue(2, replyText, '2026-01-01T10:05:00Z', 'dev1')]
+      const posted: string[] = []
+      Object.assign(adapter, {
+        getIssueComments: async () => comments,
+        getPullRequestInfo: async () => ({ id: '100', title: 'Pool', description: '', author: 'dev1', sourceBranch: 'f', targetBranch: 'develop', sourceCommit: HEAD }),
+        getDiff: async () => DIFF,
+        getChangedFiles: async () => [{ path: 'src/pool.ts', status: 'modified' }, { path: 'src/cache.ts', status: 'added' }],
+        getFileContent: async (p: string) => FILES[p] ?? '',
+        getRepoFileContent: async () => null,
+        getPreviousReviewComments: async () => [{ id: '1', body: comments[0].body, createdOn: comments[0].created_at }],
+        postReply: async (_p: string, _parent: string, body: string) => { posted.push(body) },
+      })
+      const out = await review(adapter, '100', false, undefined, 'off', false, 'repo') as any
+      return { out, posted }
+    }
+
+    it('mention: a plain reply is not answered, @github-actions is', async () => {
+      cfg.reply.mode = 'mention'
+      const quietRun = await run('Why is a lock needed here?')
+      expect(quietRun.posted).toEqual([])
+      expect(quietRun.out.action).toBe('DEDUP_SKIP')
+      reset()
+      cfg.reply.mode = 'mention'
+      const asked = await run('@github-actions why is a lock needed here?')
+      expect(asked.posted).toHaveLength(1)
+      expect(asked.out.action).toBe('REPLY')
+    })
   })
 })

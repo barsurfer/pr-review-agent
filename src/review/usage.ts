@@ -137,6 +137,7 @@ export interface UsageRecord {
   checked_commit?: string
   dedup_source?: 'checked_commit' | 'target_merge'
   reply_limit_note?: true
+  reply_mode?: 'on' | 'mention' | 'off'
   content_filter?: ContentFilterRecord[]
   inline?: InlineRecord
   jenkins: { job: string; build: string; url: string } | null
@@ -612,6 +613,7 @@ export function buildUsageRecord(
     ...(ctx.headChecked && !error && isCheckedCommitHash(ctx.prInfo!.sourceCommit) ? { checked_commit: ctx.prInfo!.sourceCommit } : {}),
     ...(ctx.dedupHit ? { dedup_source: ctx.dedupHit } : {}),
     ...(ctx.replyLimitNote ? { reply_limit_note: true as const } : {}),
+    ...(config.reply.mode ? { reply_mode: config.reply.mode } : {}),
     ...(ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {}),
     ...(config.review.inlineReviews ? { inline: inlineRecord(ctx) } : {}),
     jenkins: getJenkinsMeta(),

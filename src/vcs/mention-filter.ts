@@ -24,9 +24,13 @@ export interface DropDecision {
 }
 
 // The agent is addressed anywhere, by id or name, even mid-sentence or after another mention.
-export function mentionsAgent(body: string, agentIds: ReadonlySet<string>, agentNames: ReadonlySet<string>): boolean {
-  for (const m of body.matchAll(MENTION_TOKEN)) {
-    if (isIdShaped(m[1]) && agentIds.has(m[1])) return true
+export function mentionsAgent(body: string, agentIds: ReadonlySet<string>, agentNames: ReadonlySet<string>, syntax?: (body: string) => string[]): boolean {
+  if (syntax) {
+    if (syntax(body).some(id => agentIds.has(id))) return true
+  } else {
+    for (const m of body.matchAll(MENTION_TOKEN)) {
+      if (isIdShaped(m[1]) && agentIds.has(m[1])) return true
+    }
   }
   // A picker-less plain-text @agentname the tokenizer can't see.
   const lower = body.toLowerCase()
@@ -34,6 +38,11 @@ export function mentionsAgent(body: string, agentIds: ReadonlySet<string>, agent
     if (name && mentionsName(lower, '@' + name)) return true
   }
   return false
+}
+
+// Same shapes the compact view has always warned about: an id outside them can never match a picker mention.
+export function hasMentionShapedId(ids: readonly string[]): boolean {
+  return ids.some(i => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i))
 }
 
 // Word boundaries on both sides: a short agent name like "dev" is not found inside "@devon" or the email "alice@dev.co".

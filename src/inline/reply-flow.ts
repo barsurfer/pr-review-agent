@@ -20,6 +20,7 @@ export interface ReplyPlanInput {
   maxSummary: number
   skipDirected?: boolean
   mentionOnly?: boolean
+  syntax?: (body: string) => string[]
   summaryRun?: (view: ThreadView) => Promise<{ answer: ValidAnswer | null; usage: LLMUsage; decisions?: AppliedDecision[]; log?: DecisionLog[] }>
   status?: (v: ThreadView) => Promise<CodeSince>
   call: CallArgs
@@ -52,7 +53,7 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
     // A marker-shaped root by anyone else is not our finding, so its thread is never answered.
     if (target !== 'summary' && !isTrusted(input.who.ids, t.root.authorIds)) continue
     if (target !== 'summary' && !parseRootMarker(t.root.body)) continue
-    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly)
+    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax)
     views.push(view)
     if (!t.resolved) open.add(target)
   }

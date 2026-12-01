@@ -265,3 +265,22 @@ describe.each([undefined, 'threads', 'compact'])('threads-inline golden at aae0e
     })
   }
 })
+
+// With the setting spelled out as today's per-view value, only the reply_mode key may differ; compact is left out because its unset default is mention.
+describe.each([undefined, 'threads'])('threads-inline golden with REPLY_MODE=on (INLINE_VIEW=%s)', value => {
+  afterEach(() => { delete (cfg.reply as Record<string, unknown>).mode })
+  for (const [name, scenario] of Object.entries(SCENARIOS)) {
+    it(name, async () => {
+      view = value
+      ;(cfg.reply as Record<string, unknown>).mode = 'on'
+      await scenario()
+      const actual = snapshot()
+      for (const s of actual.steps) {
+        expect(s.record.reply_mode).toBe('on')
+        delete s.record.reply_mode
+        if (s.dry) s.dry = s.dry.replace(/\n\s*"reply_mode": "on",/, '')
+      }
+      expect(actual).toEqual(JSON.parse(readFileSync(new URL(`${name}.json`, DIR), 'utf-8')))
+    })
+  }
+})
