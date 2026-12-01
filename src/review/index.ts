@@ -47,6 +47,8 @@ function supersedeBoundary<T extends { resolved?: boolean }>(reviews: T[]): T | 
 import type { EstimateBreakdown, ReviewContext, OutcomeSink, LensRun, TriggerInfo, PromptCacheLog, UncachedReason, StageUsage } from './types.js'
 import { PrTooLargeError } from '../vcs/adapter.js'
 import type { VCSAdapter, CommentReply } from '../vcs/adapter.js'
+import { mentionsAgent, hasMentionShapedId } from '../vcs/mention-filter.js'
+import { replyModeFor } from './reply-mode.js'
 
 // Reply flow only answers questions put to the agent. When enabled, drop replies a dev @-directed
 // solely at someone else. Fail-safe: config off, no adapter capability, or any error keeps all.
@@ -64,10 +66,56 @@ async function dropRepliesDirectedElsewhere(ctx: ReviewContext, replies: Comment
 }
 
 // Nested human-to-human discussion stays reviewer context; answering it would spend the reply budget on chatter.
-function questionsForAgent(replies: CommentReply[]): CommentReply[] {
-  const questions = replies.filter(r => !r.contextOnly)
-  if (questions.length < replies.length) console.log(`  Skipped ${replies.length - questions.length} nested reply(s) to a human that don't @-mention the agent`)
+function questionsForAgent(ctx: ReviewContext, replies: CommentReply[]): CommentReply[] {
+  const mode = replyModeFor('classic', config.reply.mode)
+  ctx.replyContext = undefined
+  if (mode === 'off') return []
+  if (mode === 'on') {
+    const questions = replies.filter(r => !r.contextOnly)
+    if (questions.length < replies.length) console.log(`  Skipped ${replies.length - questions.length} nested reply(s) to a human that don't @-mention the agent`)
+    return questions
+  }
+  if (replies.length === 0) return []
+  const warnOnce = (key: string, text: string): void => {
+    if (!(ctx.replyModeWarned ??= new Set()).has(key)) console.warn(`  ${text}`)
+    ctx.replyModeWarned.add(key)
+  }
+  if (!ctx.adapter.replyAgentIdentity) {
+    ctx.replyIdentityIssue = 'unsupported'
+    warnOnce('unsupported', `REPLY_MODE=mention is not supported for ${config.vcsProvider} classic replies yet - not answering this run`)
+    return []
+  }
+  const who = ctx.adapter.replyAgentIdentity()
+  if (!who) {
+    ctx.replyIdentityIssue = 'unknown'
+    warnOnce('unknown', 'REPLY_MODE=mention: the agent identity is unknown - not answering this run')
+    return []
+  }
+  const syntax = ctx.adapter.mentionedIds ? (b: string) => ctx.adapter.mentionedIds!(b) : undefined
+  if (who.ids.length > 0 && !syntax && !hasMentionShapedId(who.ids)) {
+    warnOnce('shape', 'Classic replies: none of the agent ids looks like a mention id (24 hex or NNN:uuid); only a plain-text @name can address the agent')
+  }
+  const ids = new Set(who.ids)
+  const names = new Set(who.names)
+  const questions = replies.filter(r => mentionsAgent(r.body, ids, names, syntax))
+  const rest = replies.filter(r => !questions.includes(r))
+  if (rest.length > 0) {
+    console.log(`  Skipped ${rest.length} reply(s) that don't @-mention the agent (REPLY_MODE=mention)`)
+    ctx.replyContext = rest
+  }
   return questions
+}
+
+// The three dedup prefixes stay as they were; only the reason a reply was not answered varies.
+export function noReplySkipReason(ctx: ReviewContext): string {
+  const why = replyModeFor('classic', config.reply.mode) === 'off' ? 'replies are off (REPLY_MODE=off)'
+    : ctx.replyIdentityIssue === 'unknown' ? 'REPLY_MODE=mention but the agent identity is unknown'
+    : ctx.replyIdentityIssue === 'unsupported' ? `REPLY_MODE=mention is not supported for ${config.vcsProvider} classic replies yet`
+    : 'no unanswered questions'
+  const lead = ctx.dedupHit === 'checked_commit' ? 'head already checked by an earlier run'
+    : ctx.dedupHit === 'target_merge' ? 'target branch merged in; PR diff unchanged since the last review'
+    : 'no new commits'
+  return `${lead}${why === 'no unanswered questions' ? ' and ' : '; '}${why}`
 }
 
 const agentRepliesAfter = (replies: CommentReply[], after: string): number => replies.filter(r => hasReplyFooter(r.body) && r.createdOn > after).length
@@ -721,6 +769,14 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
     }
 
     case State.CHECK_REPLIES: {
+      if (replyModeFor('classic', config.reply.mode) === 'off') {
+        ctx.replies = []
+        if (ctx.action !== 'NO_CHANGE') {
+          ctx.action = 'DEDUP_SKIP'
+          ctx.skipReason = noReplySkipReason(ctx)
+        }
+        return State.SKIP
+      }
       const reviewIds = ctx.previousReviews!.map(r => r.id)
       const { replies, agentReplyCount } = await ctx.adapter.getRepliesToReviewComments(ctx.prId, reviewIds)
 
@@ -732,7 +788,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       }
 
       // Before the reply-limit check: all-directed-elsewhere becomes the normal "no unanswered questions" skip.
-      ctx.replies = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx.replies))
+      ctx.replies = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx, ctx.replies))
 
       if (ctx.replies.length > 0) {
         let used = agentReplyCount
@@ -764,9 +820,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       // dedup path, where no action was set yet.
       if (ctx.action !== 'NO_CHANGE') {
         ctx.action = 'DEDUP_SKIP'
-        ctx.skipReason = ctx.dedupHit === 'checked_commit' ? 'head already checked by an earlier run and no unanswered questions'
-          : ctx.dedupHit === 'target_merge' ? 'target branch merged in; PR diff unchanged since the last review and no unanswered questions'
-          : 'no new commits and no unanswered questions'
+        ctx.skipReason = noReplySkipReason(ctx)
       }
       return State.SKIP
     }
@@ -802,7 +856,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
           config.anthropic.maxRetries,
           ctx.filteredDiff!,
           lastReview.body,
-          ctx.replies!
+          ctx.replies!,
+          ...(ctx.replyContext ? [ctx.replyContext] : [])
         )
       } catch (err: unknown) {
         ctx.failedModel = replyModel
@@ -1498,7 +1553,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         const replies = ctx.replies ?? []
         const lastAgentReplyAt = replies.filter(r => hasReplyFooter(r.body))
           .reduce((max, r) => (r.createdOn > max ? r.createdOn : max), '')
-        const unanswered = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(replies.filter(r =>
+        const unanswered = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx, replies.filter(r =>
           !hasReplyFooter(r.body) && !!lastReview && r.createdOn > lastReview.createdOn && r.createdOn > lastAgentReplyAt)))
 
         const priorHadFindings = !!lastReview && markdownHasFindings(lastReview.body)

@@ -936,3 +936,24 @@ describe('target-merge check retry budget (real adapter, fake timers)', () => {
     expect(sleeps()).toEqual([30, 20])
   })
 })
+
+describe('replyAgentIdentity', () => {
+  it('is null before any replies were read, then the ids and names of the footer authors', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: reportedThread() } })
+    const adapter = makeAdapter()
+    expect(adapter.replyAgentIdentity()).toBeNull()
+
+    await adapter.getRepliesToReviewComments('100', ['901359884'])
+
+    const who = adapter.replyAgentIdentity()!
+    expect(who.ids).toContain(AGENT_ID)
+    expect(who.names).toEqual(expect.arrayContaining(['heytech']))
+  })
+
+  it('stays null when no comment carries the agent footer', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: [richComment(5, 'hello', '2026-07-01T10:00:00Z', devUser)] } })
+    const adapter = makeAdapter()
+    await adapter.getRepliesToReviewComments('100', [])
+    expect(adapter.replyAgentIdentity()).toBeNull()
+  })
+})

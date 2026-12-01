@@ -316,6 +316,9 @@ export interface ReviewContext {
   mergeNarrowed?: boolean
   deltaBase?: string
   replyLimitNote?: boolean
+  replyContext?: CommentReply[]
+  replyModeWarned?: Set<string>
+  replyIdentityIssue?: 'unknown' | 'unsupported'
   contentFilters?: ContentFilterRecord[]
   declinedBundles?: number
   divertedFromReview?: boolean

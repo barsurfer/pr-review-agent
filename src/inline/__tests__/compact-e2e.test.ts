@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const cfg = vi.hoisted(() => ({
   llmProvider: 'anthropic',
@@ -147,7 +147,7 @@ const replyWith = (text: string, decisions: Array<ReturnType<typeof decide>>, th
 // F1 HIGH one.ts:5, F2 MEDIUM two.ts:10, F3 LOW two.ts:20
 const firstReview = async (): Promise<void> => { found = [POOL, NULLS, TIMEOUT]; await run(); completeStructured.mockClear() }
 
-beforeEach(() => {
+const resetWorld = (): void => {
   vi.clearAllMocks()
   completeStructured.mockReset()
   fake = makeFake()
@@ -174,7 +174,8 @@ beforeEach(() => {
   failSummaryReply = undefined
   reply = () => ({})
   respond()
-})
+}
+beforeEach(resetWorld)
 
 describe('first review', () => {
   it('posts one summary and no thread, with every finding as a row and the ledger above the signed state', async () => {
@@ -1154,5 +1155,92 @@ describe('recreated summary', () => {
     replyWith('Noted.', [decide('F2', 'F2 stays, by design.')])
     await run()
     expect(rowOf('F2').status).toBe('ignored')
+  })
+})
+
+describe('REPLY_MODE=mention is the unset compact behaviour', () => {
+  const SCENARIOS: Array<[string, () => Promise<void>]> = [
+    ['ignore by id', async () => {
+      await firstReview()
+      mention(summary().id, 'F3 stays, by design.')
+      replyWith('Understood.', [decide('F3', 'F3 stays, by design.')])
+      await run()
+    }],
+    ['title match', async () => {
+      await firstReview()
+      mention(summary().id, "I'll leave the timeout one, 30000 matches the vendor SLA.")
+      replyWith('Noted.', [decide('F3', "I'll leave the timeout one, 30000 matches the vendor SLA.", { matched_by: 'title' })])
+      await run()
+    }],
+    ['ambiguous', async () => {
+      await firstReview()
+      mention(summary().id, "I'll leave the config one.")
+      replyWith('Which one do you mean?', [])
+      await run()
+    }],
+    ['no mention', async () => {
+      await firstReview()
+      fake.add({ parentId: summary().id, body: 'F3 stays, by design.', authorIds: ['dev'] })
+      await run()
+    }],
+    ['undo', async () => {
+      await firstReview()
+      mention(summary().id, 'F3 stays, by design.')
+      replyWith('Noted.', [decide('F3', 'F3 stays, by design.')])
+      await run()
+      mention(summary().id, 'F3 still applies.')
+      replyWith('Reopened.', [decide('F3', 'F3 still applies.', { action: 'reopen' })])
+      await run()
+    }],
+    ['reopen fixed', async () => {
+      await firstReview()
+      push(HEAD_B)
+      claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+      found = []
+      await run()
+      mention(summary().id, 'F1 is not fixed, it still crashes on an empty file.')
+      replyWith('Reopened.', [decide('F1', 'F1 is not fixed, it still crashes on an empty file.', { action: 'reopen' })])
+      await run()
+    }],
+    ['budget at the limit', async () => {
+      cfg.reply.maxComments = 1
+      await firstReview()
+      mention(summary().id, 'why?')
+      reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: 'because', decisions: [] })
+      await run()
+      mention(summary().id, 'and why this?')
+      await run()
+    }],
+    ['decline', async () => {
+      await firstReview()
+      mention(summary().id, 'why?')
+      failSummaryReply = new ContentFilterError({ signal: 'native_refusal', nativeFinishReason: 'refusal', usage: { input_tokens: 100, output_tokens: 0, cost_usd: 0.001 } })
+      await run()
+    }],
+    ['dedup', async () => {
+      await firstReview()
+      await run()
+    }],
+  ]
+
+  const snap = () => JSON.parse(JSON.stringify({
+    comments: fake.comments.map(c => ({ id: c.id, parentId: c.parentId ?? null, inline: c.inline ?? null, resolved: !!c.resolved, authorIds: c.authorIds, body: c.body })),
+    calls: fake.calls, edits: fake.editBodies,
+    models: completeStructured.mock.calls.map(([system, user, schema]) => ({ system, user, schema })),
+    record: (({ timestamp: _t, duration_ms: _d, ...r }) => r)(record()),
+  }))
+  const setMode = (mode?: string): void => { if (mode) (cfg.reply as Record<string, unknown>).mode = mode; else delete (cfg.reply as Record<string, unknown>).mode }
+  afterEach(() => setMode())
+
+  it.each(SCENARIOS)('%s', async (_name, go) => {
+    await go()
+    const expected = snap()
+    resetWorld()
+    setMode('mention')
+    await go()
+    const actual = snap()
+    expect(actual.record.reply_mode).toBe('mention')
+    delete actual.record.reply_mode
+    expect(actual).toEqual(expected)
   })
 })

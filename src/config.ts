@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { tableContextWindow, EFFORT_LEVELS } from './llm/model-id.js'
+import { parseReplyMode } from './review/reply-mode.js'
 
 function required(name: string): string {
   const value = process.env[name]
@@ -202,6 +203,7 @@ export const config = {
   repoSlug: optional('REPO_SLUG', ''),
 
   reply: {
+    mode: parseReplyMode(optional('REPLY_MODE', '')),
     maxComments: parseInt(optional('MAX_REPLY_COMMENTS', '5'), 10),
     // Answering a dev question needs less than reviewer-grade depth; route replies to a cheaper model. Empty = reviewer model.
     model: optional('REPLY_MODEL', ''),

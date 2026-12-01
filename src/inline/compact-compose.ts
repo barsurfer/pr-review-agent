@@ -21,6 +21,7 @@ export interface CompactInput {
   notice?: boolean
   declined?: boolean
   refresh?: boolean
+  help?: boolean
 }
 
 export interface CompactComposed { body: string; collapsed: number; ledgerEntries: number; dropped: number; ledgerFull: boolean; shown: readonly Finding[]; unlisted: number }
@@ -81,7 +82,7 @@ export function composeCompact(input: CompactInput): CompactComposed {
       COMPACT_HEADER,
       input.notice ? CONTENT_FILTER_MARKER : '',
       input.notice ? CONTENT_FILTER_NOTICE_TEXT : '',
-      anyFindings ? HELP_LINE : '',
+      anyFindings && input.help !== false ? HELP_LINE : '',
       ...sections,
       `### Review History\n${history.slice(-l.history).join('\n')}`,
       DISCLAIMER,

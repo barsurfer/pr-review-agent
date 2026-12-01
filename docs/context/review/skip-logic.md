@@ -150,6 +150,8 @@ Set `MAX_REPLY_COMMENTS=0` to disable.
 
 **What the limit ends.** At `CHECK_REPLIES` (no review ran, or a review ran and returned `NO_CHANGE`) the run stops with the reply unanswered: `DEDUP_SKIP` / `reply limit reached (n/N)` on the pure dedup path, and the upstream `NO_CHANGE` label and reason kept when a review ran (the paid run is not relabelled as a dedup). At the 0-finding re-review gate in `JUDGE_REVIEW` the limit does not end the run: it logs `Unanswered dev reply, but reply limit reached (n/N) — finishing the re-review without answering` and continues as if no reply were open, so the result is `NO_NEW_FINDINGS` (prior clean, or a quiet target merge) or a posted re-review. Before this fix both stops were `DEDUP_SKIP`, which discarded a paid re-review and repeated on every push.
 
+**`REPLY_MODE=off`.** `CHECK_REPLIES` skips before fetching replies: `DEDUP_SKIP` with `no new commits; replies are off (REPLY_MODE=off)` (the checked-commit and target-merge prefixes are kept: `head already checked by an earlier run; replies are off ...`), no limit check and no note; an upstream `NO_CHANGE` keeps its label. See [replies.md](replies.md#reply-mode).
+
 **Per-review count (`ENABLE_REPLY_LIMIT_PER_REVIEW` / `--reply-limit-per-review`, default off).** Both checks count only agent replies (reply footer) dated after the supersede-boundary review, so a newly posted review starts a fresh budget. `CHECK_REPLIES` makes one extra `getRepliesToReviewComments(prId, reviewIds, true)` call for this (no adapter change); the gate reads its own discussion. `MAX_REPLY_COMMENTS=0` still means unlimited and makes no extra call. See [replies.md](replies.md#reply-limit-note).
 
 ---

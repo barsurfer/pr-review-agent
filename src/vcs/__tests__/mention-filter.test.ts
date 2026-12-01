@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decideDirectedElsewhere } from '../mention-filter.js'
+import { decideDirectedElsewhere, mentionsAgent, hasMentionShapedId } from '../mention-filter.js'
 
 // Live PR 82: agent "HeyTech" is NNN:uuid; Fernando (a dev) is legacy 24-hex.
 const AGENT_ID = '712020:1257b717-eb9e-4c24-905e-59185f811af3'
@@ -91,5 +91,38 @@ describe('mentionsAgent — plain-text name needs a word boundary', () => {
   ])('%s -> %s', async (body, expected) => {
     const { mentionsAgent } = await import('../mention-filter.js')
     expect(mentionsAgent(body, ids, names)).toBe(expected)
+  })
+})
+
+describe('mentionsAgent with a syntax seam', () => {
+  const stub = (body: string): string[] => [...body.matchAll(/<@([\w-]+)>/g)].map(m => m[1])
+
+  it('without a syntax it is the @{id} scan, ids must be mention-shaped', () => {
+    expect(mentionsAgent(`@{${AGENT_ID}} hi`, AGENT_IDS, AGENT_NAMES)).toBe(true)
+    expect(mentionsAgent('<@guid-1> hi', new Set(['guid-1']), new Set())).toBe(false)
+  })
+
+  it('with a syntax the ids come from its output and the @{id} scan is not used', () => {
+    expect(mentionsAgent('<@guid-1> hi', new Set(['guid-1']), new Set(), stub)).toBe(true)
+    expect(mentionsAgent(`@{${AGENT_ID}} hi`, AGENT_IDS, AGENT_NAMES, stub)).toBe(false)
+    expect(mentionsAgent('<@other> hi', new Set(['guid-1']), new Set(), stub)).toBe(false)
+  })
+
+  it('the plain-text name test still applies with a syntax', () => {
+    expect(mentionsAgent('thanks @HeyTech', AGENT_IDS, AGENT_NAMES, stub)).toBe(true)
+    expect(mentionsAgent('thanks @HeyTechnician', AGENT_IDS, AGENT_NAMES, stub)).toBe(false)
+  })
+})
+
+describe('hasMentionShapedId', () => {
+  it.each([
+    [['5b10ac8d82e05b22cc7d4ef5'], true],
+    [['5B10AC8D82E05B22CC7D4EF5'], true],
+    [['712020:1257b717-eb9e-4c24-905e-59185f811af3'], true],
+    [['agent-acc', '1257b717-eb9e-4c24-905e-59185f811af3'], false],
+    [['agent-acc', '5b10ac8d82e05b22cc7d4ef5'], true],
+    [[], false],
+  ])('%j -> %s', (ids, expected) => {
+    expect(hasMentionShapedId(ids)).toBe(expected)
   })
 })

@@ -52,6 +52,8 @@ FETCH_PR_INFO
                                                └─ [no judge] → POST_REVIEW → DONE
 ```
 
+`REPLY_MODE=off` makes `CHECK_REPLIES` return `SKIP` before it fetches replies (`DEDUP_SKIP`, `no new commits; replies are off (REPLY_MODE=off)`, the checked-commit and target-merge prefixes kept; an upstream `NO_CHANGE` label is kept), and `questionsForAgent` returns no questions at the 0-finding gate, so nothing diverts to a reply. `REPLY_MODE=mention` keeps only questions that mention the agent and, when the identity is unknown, answers nothing (see [replies.md](replies.md#reply-mode)).
+
 Both inbound edges to `RESPOND_TO_REPLIES` (`CHECK_REPLIES` and this `JUDGE_REVIEW` reply-priority branch) run the optional directed-elsewhere filter (`SKIP_DIRECTED_REPLIES`, Bitbucket) before their reply-limit check — see [replies.md](replies.md).
 
 **Bundled path (`ENABLE_BUNDLED_REVIEW=true`, default off):** after `FETCH_CONTEXT`, `ESTIMATE_TOKENS` drops file contexts if over `MAX_INPUT_TOKENS`; if the diff alone is still over budget it routes to `BUNDLED_REVIEW` instead of SKIP, then `POST_REVIEW`. In-budget PRs never enter it. It bypasses `BREADTH_REVIEW`, `SECOND_LOOK` and `LENS_REVIEW`; the usage record infers their statuses (each active lens → `skipped_bundled`).

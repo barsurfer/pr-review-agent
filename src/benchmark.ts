@@ -85,6 +85,7 @@ function applyBenchmarkConfig(env: NodeJS.ProcessEnv): void {
   if (!env.MAX_CHANGED_FILES) config.thresholds.maxChangedFiles = 0
   if (!env.MAX_CHANGED_LINES) config.thresholds.maxChangedLines = 0
   config.review.splitCheck = false   // can_be_split has no place in the findings file
+  config.reply.mode = undefined   // the benchmark never answers replies, and its records carry no reply_mode
   applyConfigLabels(env)
   // The harness flags any config label whose value never appears in the agent's output.
   // Flags print under their label keys and 0/1 values, so a label set in the UI and a baked ENABLE_* value both show up here.

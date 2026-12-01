@@ -2,7 +2,7 @@ import axios, { AxiosInstance } from 'axios'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import { isContentFilterNotice } from '../review/content-filter.js'
 import { PrTooLargeError } from './adapter.js'
-import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult } from './adapter.js'
+import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR } from './adapter.js'
 import { withCallLog } from './http-retry.js'
 
@@ -24,7 +24,7 @@ export class GitHubAdapter implements VCSAdapter {
   private readonly client: AxiosInstance
   private readonly owner: string
 
-  constructor(baseUrl: string, owner: string, token: string) {
+  constructor(baseUrl: string, owner: string, token: string, private readonly agentIdentity = '') {
     this.owner = owner
     this.client = withCallLog(axios.create({
       baseURL: baseUrl,
@@ -145,6 +145,7 @@ export class GitHubAdapter implements VCSAdapter {
   // Issue comments are flat (no parent id): a reply is any non-bot, non-agent comment after the agent's latest one.
   async getRepliesToReviewComments(prId: string, _reviewCommentIds: string[], includeAnswered = false): Promise<ReplyResult> {
     const comments = await this.getIssueComments(prId)
+    this.agentLogins = new Set()
     const humanReplies: CommentReply[] = []
     let agentReplyCount = 0
     let latestAgentComment = ''
@@ -153,6 +154,7 @@ export class GitHubAdapter implements VCSAdapter {
     for (const c of comments) {
       const body: string = c.body ?? ''
       if (isContentFilterNotice(body)) continue
+      if ((hasReviewFooter(body) || hasReplyFooter(body)) && this.isAgentAccount(c.user)) this.agentLogins.add(String(c.user.login).toLowerCase().replace(/\[bot\]$/, ''))
       if (hasReviewFooter(body)) {
         if (!latestReview || c.created_at > latestReview.createdOn) latestReview = { id: String(c.id), createdOn: c.created_at }
         if (c.created_at > latestAgentComment) latestAgentComment = c.created_at
@@ -183,6 +185,20 @@ export class GitHubAdapter implements VCSAdapter {
 
     if (includeAnswered) return { replies: humanReplies, agentReplyCount }
     return { replies: humanReplies.filter(r => r.createdOn > latestAgentComment), agentReplyCount }
+  }
+
+  private agentLogins = new Set<string>()
+
+  // A human can quote a footer line, so the author must be an app account or the AGENT_IDENTITY login (PAT user bot).
+  private isAgentAccount(user: { login?: string; type?: string } | null | undefined): boolean {
+    const login = user?.login
+    if (!login) return false
+    if (user.type === 'Bot' || /\[bot\]$/i.test(login)) return true
+    return this.agentIdentity !== '' && login.toLowerCase() === this.agentIdentity.toLowerCase().replace(/\[bot\]$/, '')
+  }
+
+  replyAgentIdentity(): AgentIdentity | null {
+    return this.agentLogins.size > 0 ? { ids: [], names: [...this.agentLogins] } : null
   }
 
   async postReply(prId: string, _parentId: string, body: string): Promise<void> {

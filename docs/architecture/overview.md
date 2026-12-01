@@ -28,6 +28,7 @@ pr-review-agent/
 │   │   ├── types.ts              # State enum, ReviewContext interface
 │   │   ├── parsers.ts            # Diff filtering, line counting, verdict/findings/delta parsing
 │   │   ├── formatter.ts          # Structured review object → markdown, footer builders, hash extraction
+│   │   ├── reply-mode.ts         # REPLY_MODE parse and per-view resolution (on | mention | off)
 │   │   ├── usage.ts              # UsageRecord type, cost estimation (MODEL_PRICING), record builder
 │   │   ├── findings-output.ts    # Benchmark findings: judge-markdown + structured-recovery merge
 │   │   ├── breadth.ts            # Breadth + second-look prompts, file coverage, stage statuses
@@ -57,7 +58,7 @@ pr-review-agent/
 │   │   ├── azure.ts              # Azure DevOps implementation (experimental, live on cloud)
 │   │   ├── reviewbench.ts        # Filesystem adapter for --benchmark
 │   │   ├── github.ts             # GitHub implementation (experimental, same-repo PRs via Actions)
-│   │   ├── mention-filter.ts     # Drop rule for replies @-directed at someone else (SKIP_DIRECTED_REPLIES)
+│   │   ├── mention-filter.ts     # Mention parsing: agent mentions (REPLY_MODE=mention) and the SKIP_DIRECTED_REPLIES drop rule
 │   │   └── gitlab.ts             # GitLab stub (backlog; --vcs gitlab exits 1)
 │   ├── prompt/
 │   │   ├── loader.ts             # Loads base template, parses repo sections, composes stacks, fills placeholders

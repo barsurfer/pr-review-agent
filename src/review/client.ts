@@ -746,17 +746,33 @@ export function getReplyPrompt(): string {
   }
 }
 
+// Unmentioned chatter is only context, so a long thread must not grow the reply payload without bound.
+const CONTEXT_REPLY_MAX = 10
+const CONTEXT_REPLY_CHARS = 4000
+
 export async function runCommentResponse(
   apiKey: string,
   model: string,
   maxRetries: number,
   diff: string,
   originalReview: string,
-  replies: CommentReply[]
+  replies: CommentReply[],
+  contextReplies?: CommentReply[]
 ): Promise<ModelResult> {
   const parts: string[] = []
   parts.push(`## Your Original Review:\n${originalReview}`)
   parts.push(`## Diff:\n\`\`\`diff\n${diff}\n\`\`\``)
+  if (contextReplies?.length) {
+    const rows = contextReplies.map(r => `**${r.author}** (${r.createdOn}):\n> ${r.body}`)
+    let from = Math.max(0, rows.length - CONTEXT_REPLY_MAX)
+    while (from < rows.length - 1 && rows.slice(from).join('\n').length > CONTEXT_REPLY_CHARS) from++
+    const kept = rows.slice(from)
+    // The newest row survives the drop loop whole, so a single huge comment is cut to the cap here.
+    if (kept.length === 1 && kept[0].length > CONTEXT_REPLY_CHARS) kept[0] = `${kept[0].slice(0, CONTEXT_REPLY_CHARS)}…[truncated]`
+    parts.push(`## Other replies (context only, do not answer):`)
+    if (from > 0) parts.push(`${from} earlier comment${from === 1 ? '' : 's'} omitted.`)
+    parts.push(...kept)
+  }
   parts.push(`## Developer Replies (answer all of these):`)
   for (const r of replies) {
     parts.push(`**${r.author}** (${r.createdOn}):\n> ${r.body}`)
