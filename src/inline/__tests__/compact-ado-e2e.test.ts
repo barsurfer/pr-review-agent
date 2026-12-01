@@ -44,6 +44,13 @@ import { COMPACT_HEADER, parseCompactBody } from '../compact-rows.js'
 import { parseAnswerMarker, SUMMARY_HEADER } from '../markers.js'
 import { verify, withState } from '../state.js'
 
+// Azure calls retry with real backoff; the identity-failure cases need the final fallback, not the wait.
+vi.mock('../../vcs/http-retry.js', async importOriginal => {
+  const m = await importOriginal<typeof import('../../vcs/http-retry.js')>()
+  const createVcsClients = ((...a: Parameters<typeof m.createVcsClients>) => m.createVcsClients(a[0], a[1], { ...a[2], sleep: async () => {} })) as typeof m.createVcsClients
+  return { ...m, createVcsClients }
+})
+
 const M0 = sha(1), F1 = sha(2), F2 = sha(3), F3 = sha(4)
 const HEAD12 = F1.slice(0, 12)
 const F2_12 = F2.slice(0, 12)

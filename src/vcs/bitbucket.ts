@@ -3,7 +3,7 @@ import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import { decideDirectedElsewhere, mentionsAgent } from './mention-filter.js'
 import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf } from './adapter.js'
-import { withCallLog, withRetry, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS, FOUND_FILE_RETRY_BUDGET_MS } from './http-retry.js'
+import { createVcsClients } from './http-retry.js'
 
 // Bound every Bitbucket call so a hung request fails fast instead of stalling the whole run
 const REQUEST_TIMEOUT_MS = 30_000
@@ -43,6 +43,7 @@ export class BitbucketAdapter implements VCSAdapter {
   // Own small budgets, so the optional target-merge check never spends the retry budget of required calls or of the instructions lookup.
   private readonly mergeCheckClient: AxiosInstance
   private readonly mergeCheckRedirectClient: Pick<AxiosInstance, 'get'>
+  private readonly identityClient: AxiosInstance
   private readonly workspace: string
   private readonly authHeader: string
   private readonly baseHost: string
@@ -51,20 +52,21 @@ export class BitbucketAdapter implements VCSAdapter {
     this.workspace = workspace
     this.authHeader = 'Basic ' + Buffer.from(`${username}:${token}`).toString('base64')
     try { this.baseHost = new URL(baseUrl).host } catch { this.baseHost = '' }
-    const logged = withCallLog(axios.create({
+    const clients = createVcsClients(axios.create({
       baseURL: baseUrl,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
         Authorization: this.authHeader,
         'Content-Type': 'application/json',
       },
-    }), 'bitbucket')
-    this.client = withRetry(logged, 'bitbucket')
-    this.optionalClient = withRetry(logged, 'bitbucket', undefined, OPTIONAL_RETRY_BUDGET_MS, lookupRetry ? OPTIONAL_RETRY_DELAYS_MS : undefined)
-    this.foundFileClient = lookupRetry ? withRetry(logged, 'bitbucket', undefined, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : this.optionalClient
-    this.redirectClient = withRetry(withCallLog(axios, 'bitbucket'), 'bitbucket')
-    this.mergeCheckClient = withRetry(logged, 'bitbucket', undefined, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS)
-    this.mergeCheckRedirectClient = withRetry(withCallLog(axios, 'bitbucket'), 'bitbucket', undefined, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS)
+    }), 'bitbucket', { lookupRetry, redirectBase: axios })
+    this.client = clients.required
+    this.optionalClient = clients.optional
+    this.foundFileClient = clients.foundFile
+    this.redirectClient = clients.redirect!
+    this.mergeCheckClient = clients.mergeCheck
+    this.identityClient = clients.identity
+    this.mergeCheckRedirectClient = clients.mergeCheckRedirect!
   }
 
   /** Follow 302 redirects while preserving auth (axios strips auth on redirect).
@@ -326,7 +328,7 @@ export class BitbucketAdapter implements VCSAdapter {
 
   async getAgentIdentity(): Promise<AgentIdentity> {
     try {
-      const { data } = await this.client.get('/user')
+      const { data } = await this.identityClient.get('/user')
       const names = [...new Set([data?.display_name, data?.nickname].filter(Boolean).map((n: string) => String(n).toLowerCase()))]
       return { ids: this.idsOf(data), names }
     } catch {

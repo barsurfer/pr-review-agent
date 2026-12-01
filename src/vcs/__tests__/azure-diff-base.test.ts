@@ -6,6 +6,13 @@ import { narrowTargetMergeDelta, headIsMergeOnReviewed } from '../../review/inde
 import { config } from '../../config.js'
 import { filterDiff, countChangedLines } from '../../review/parsers.js'
 
+// Azure calls retry with real backoff; these fail-open cases need the final fallback, not the wait.
+vi.mock('../http-retry.js', async importOriginal => {
+  const m = await importOriginal<typeof import('../http-retry.js')>()
+  const createVcsClients = ((...a: Parameters<typeof m.createVcsClients>) => m.createVcsClients(a[0], a[1], { ...a[2], sleep: async () => {} })) as typeof m.createVcsClients
+  return { ...m, createVcsClients }
+})
+
 const { clientMock } = vi.hoisted(() => {
   process.env.ANTHROPIC_API_KEY ??= 'test-key'
   return { clientMock: { get: vi.fn(), post: vi.fn() } }

@@ -180,7 +180,8 @@ async function main(): Promise<void> {
       config.azure.accessToken,
       config.review.targetMergeCheck,
       undefined,
-      config.review.inlineAgentAccountId
+      config.review.inlineAgentAccountId,
+      config.review.instructionsLookupRetry
     )
 
     if (!opts.repoSlug) {
