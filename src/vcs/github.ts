@@ -23,6 +23,7 @@ const MAX_CHANGED_FILES = 3000
 export class GitHubAdapter implements VCSAdapter {
   private readonly client: AxiosInstance
   private readonly lookupClient: AxiosInstance
+  private readonly compareClient: AxiosInstance
   private readonly owner: string
 
   constructor(baseUrl: string, owner: string, token: string, private readonly agentIdentity = '') {
@@ -37,7 +38,10 @@ export class GitHubAdapter implements VCSAdapter {
         'Content-Type': 'application/json',
       },
     })
-    this.client = createVcsClients(base, 'github').required
+    const clients = createVcsClients(base, 'github')
+    this.client = clients.required
+    // The delta compare has a full-diff fallback, so it must not wait out the required budget first.
+    this.compareClient = clients.optional
     // The instructions lookup keeps failing at once on a 5xx, as before; only required calls retry.
     this.lookupClient = withCallLog(base, 'github')
   }
@@ -211,7 +215,7 @@ export class GitHubAdapter implements VCSAdapter {
 
   async getCommitDiff(fromCommit: string, toCommit: string): Promise<string> {
     // Non-2xx (e.g. 404 after a force-push drops the old sha) throws so the caller falls back to the full diff
-    const { data } = await this.client.get(
+    const { data } = await this.compareClient.get(
       `${this.repoPath()}/compare/${fromCommit}...${toCommit}`,
       { headers: { Accept: DIFF_ACCEPT }, responseType: 'text', timeout: COMPARE_TIMEOUT_MS }
     )

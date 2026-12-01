@@ -18,7 +18,7 @@ import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
-import { createVcsClients } from './http-retry.js'
+import { createVcsClients, withCallLog } from './http-retry.js'
 
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
 // size thresholds without adding review value (mirrors the context-fetch caps).
@@ -82,17 +82,19 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     this.authHeader = accessToken
       ? `Bearer ${accessToken}`
       : 'Basic ' + Buffer.from(`:${pat}`).toString('base64')
-    const clients = createVcsClients(axios.create({
+    const base = axios.create({
       baseURL: `${baseUrl}/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git`,
       headers: {
         Authorization: this.authHeader,
         'Content-Type': 'application/json',
       },
       params: { 'api-version': '7.1' },   // required on every Azure DevOps call
-    }), 'azure', { lookupRetry })
+    })
+    const clients = createVcsClients(base, 'azure', { lookupRetry })
     this.client = clients.required
-    this.optionalClient = clients.optional
-    this.foundFileClient = clients.foundFile
+    // The kill switch restores the old lookup, which never retried on Azure.
+    this.optionalClient = lookupRetry ? clients.optional : withCallLog(base, 'azure')
+    this.foundFileClient = lookupRetry ? clients.foundFile : this.optionalClient
     this.mergeCheckClient = clients.mergeCheck
     this.identityClient = clients.identity
     console.warn('Azure DevOps adapter is experimental (WIP) — validated live on cloud Services (reviews + reply flow); on-prem Server is unverified.')

@@ -227,3 +227,37 @@ describe('Bitbucket identity lookup budget', () => {
     expect(clientMock.get).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('Azure lookup kill switch', () => {
+  const lookup = async (lookupRetry: boolean) => {
+    vi.useFakeTimers()
+    const a = new AzureDevOpsAdapter('https://dev.azure.com', 'org', 'proj', 'pat', '', false, undefined, '', lookupRetry)
+    a.setRepoSlug('repo')
+    clientMock.get.mockRejectedValueOnce(httpError(503)).mockResolvedValue({ data: 'prompt' })
+    const p = a.getRepoFileContent('x.md').catch(e => e)
+    await vi.advanceTimersByTimeAsync(3000)
+    return { result: await p, calls: clientMock.get.mock.calls.length }
+  }
+
+  it('on: a 5xx on the lookup is retried', async () => {
+    expect(await lookup(true)).toEqual({ result: 'prompt', calls: 2 })
+  })
+
+  it('off: the lookup is not retried', async () => {
+    const { result, calls } = await lookup(false)
+    expect(result).toMatchObject({ response: { status: 503 } })
+    expect(calls).toBe(1)
+  })
+})
+
+describe('GitHub delta compare budget', () => {
+  it('falls back inside the short budget after a 5xx on compare', async () => {
+    vi.useFakeTimers()
+    const a = new GitHubAdapter('https://api.github.com', 'org', 'token')
+    a.setRepoSlug('repo')
+    clientMock.get.mockRejectedValue(httpError(503, { 'retry-after': '40' }))
+    // 40 s fits the 180 s required budget but not the 30 s one, so it fails at once.
+    await expect(a.getCommitDiff('a', 'b')).rejects.toMatchObject({ response: { status: 503 } })
+    expect(clientMock.get).toHaveBeenCalledTimes(1)
+  })
+})
