@@ -95,7 +95,7 @@ Opt-in (`SKIP_DIRECTED_REPLIES` / `--skip-directed-replies`, default off, Bitbuc
 ## Reply Limit
 ## Inline replies
 
-With `ENABLE_INLINE_REVIEWS` the legacy reply detection below is not used, except on a PR that already holds the agent's own legacy comments and no inline summary, where the run is handed back to the legacy flow (see [inline-engine.md](inline-engine.md)); otherwise the inline engine answers each finding thread on its own (`MAX_FINDING_REPLIES`) and the summary thread under `MAX_REPLY_COMMENTS`. See [inline-engine.md](inline-engine.md).
+With `ENABLE_INLINE_REVIEWS` the legacy reply detection below is not used, except on a PR that already holds the agent's own legacy comments and no inline summary, where the run is handed back to the legacy flow (see [inline-engine.md](inline-engine.md)); otherwise the inline engine answers each finding thread on its own (`MAX_FINDING_REPLIES`) and the summary thread under `MAX_REPLY_COMMENTS`. In the compact view (`INLINE_VIEW=compact`) only the summary thread exists, a question needs an @-mention of the agent (a reply to an agent answer without a mention is not a question), the budget is `MAX_REPLY_COMMENTS` × max(1, completed reviews), and the reply call can record an ignore or reopen decision that code gates and echoes in the answer. See [inline-engine.md](inline-engine.md).
 
 
 See [review/skip-logic.md#5-reply-limit](skip-logic.md#5-reply-limit) for what each limit check ends with.

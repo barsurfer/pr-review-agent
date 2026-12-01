@@ -28,7 +28,12 @@ export interface ModelResult {
   review?: ReviewObject
   lensRecommendations?: LensRecommendation[] | null
   cacheBlock?: string
+  priorStatus?: PriorStatusItem[]
 }
+
+export interface PriorStatusItem { id: string; status: 'fixed' | 'still_open'; evidence: string }
+export interface FixConfirmation { id: string; verdict: 'confirmed' | 'not_fixed' | 'unsure'; evidence: string }
+export interface ConfirmInput { block: string; ids: readonly string[] }
 
 // The prefix every cached call repeats byte for byte: the reviewer's system prompt, its schema and its user message.
 export interface SharedPrefix {
@@ -55,6 +60,7 @@ export interface JudgeResult extends ModelResult {
   proposalsDropped?: number
   sanity?: JudgeSanity
   retryRefusal?: ContentFilterError
+  confirmations?: FixConfirmation[]
 }
 
 // The judge rules on candidate ids and the app renders the comment, so reasoning can't leak; the judge only anchors candidates whose reviewer location has no numeric line.
@@ -158,10 +164,41 @@ export const REVIEW_OUTPUT_SCHEMA = {
   additionalProperties: false,
 } as const
 
+// Appended to the reviewer prompt only on a compact re-review that lists open findings, never to the stored prompt.
+export const PRIOR_STATUS_ADDON = `
+
+## PRIOR FINDING STATUS
+The message lists open findings from earlier reviews (ids F1, F2, ...). Give each one an entry in prior_status.
+- "fixed" only when Changes Since Your Last Review changes the finding's own lines, or lines within 3 lines of them, so the problem described can no longer happen. In evidence, copy exactly one added or removed line from Changes Since Your Last Review that shows the fix.
+- Otherwise "still_open" with empty evidence. A moved or reformatted line, a change elsewhere in the file, or a comment saying it is fixed is not a fix.
+Do not report a finding you mark fixed again in findings.`
+
 let lensRecommendationSchema: Record<string, unknown> | undefined
 
+// Cloned per call: the finding id enum differs between calls, and REVIEW_OUTPUT_SCHEMA's findings subtree is shared with the breadth schema.
+function withPriorStatus(base: Record<string, unknown>, priorIds: readonly string[]): Record<string, unknown> {
+  const schema = structuredClone(base) as { properties: Record<string, unknown>; required: string[] }
+  schema.properties.prior_status = {
+    type: 'array',
+    description: 'One entry per open finding from an earlier review that the message lists.',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', enum: [...priorIds] },
+        status: { type: 'string', enum: ['fixed', 'still_open'] },
+        evidence: { type: 'string', description: 'For fixed: one added or removed line copied exactly from Changes Since Your Last Review. Empty for still_open.' },
+      },
+      required: ['id', 'status', 'evidence'],
+      additionalProperties: false,
+    },
+  }
+  schema.required.push('prior_status')
+  return schema
+}
+
 // Log-only, so lens gating can be checked offline against golden hits before any lens is skipped on the reviewer's word.
-export function reviewOutputSchema(lensRecommendation: boolean): Record<string, unknown> {
+export function reviewOutputSchema(lensRecommendation: boolean, priorIds?: readonly string[]): Record<string, unknown> {
+  if (priorIds && priorIds.length > 0) return withPriorStatus(reviewOutputSchema(lensRecommendation), priorIds)
   if (!lensRecommendation) return REVIEW_OUTPUT_SCHEMA
   if (lensRecommendationSchema) return lensRecommendationSchema
   const schema = structuredClone(REVIEW_OUTPUT_SCHEMA) as unknown as { properties: Record<string, unknown>; required: string[] }
@@ -201,36 +238,53 @@ export async function runReview(
   lensRecommendation = false,
   cache?: { schema: Record<string, unknown>; sessionId?: string },
   prior?: { block: string },
+  // Compact inline only: the open finding ids the reviewer must give a status.
+  priorIds?: readonly string[],
 ): Promise<ModelResult> {
   const userMessage = buildUserMessage(prInfo, diff, fileContexts, previousReviews, developerReplies, changesSinceLastReview, lineNumbers, prior?.block)
 
   console.log(`Sending request to the model (${model}, maxRetries: ${maxRetries})...`)
   const callOpts = { model, maxTokens, maxRetries, effort: effort || undefined }
   // A log-only field must never cost a review, so a model that omits it still yields the review.
-  const opts = lensRecommendation ? { ...callOpts, tolerateMissing: ['lens_recommendations'] } : callOpts
+  const claims = !!priorIds && priorIds.length > 0
+  const tolerated = [...(lensRecommendation ? ['lens_recommendations'] : []), ...(claims ? ['prior_status'] : [])]
+  const opts = tolerated.length > 0 ? { ...callOpts, tolerateMissing: tolerated } : callOpts
   // A malformed optional pass extra in F must not cost the reviewer an OpenRouter resend; also_affects and scenario sit below the deep check.
   const sites = !!cache && 'first_pass_sites' in ((cache.schema as { properties?: object }).properties ?? {})
   const cacheOpts = sites ? { ...opts, tolerateMissing: [...(lensRecommendation ? ['lens_recommendations'] : []), 'first_pass_sites'] } : opts
   const { object: raw, usage } = cache
-    ? await createProvider(apiKey).completeStructured<ReviewObject & { lens_recommendations?: unknown; first_pass_sites?: unknown }>(
+    ? await createProvider(apiKey).completeStructured<ReviewObject & { lens_recommendations?: unknown; first_pass_sites?: unknown; prior_status?: unknown }>(
         prompt.content, [{ text: userMessage, cache: true }], cache.schema, cache.sessionId ? { ...cacheOpts, sessionId: cache.sessionId } : cacheOpts,
       )
-    : await createProvider(apiKey).completeStructured<ReviewObject & { lens_recommendations?: unknown; first_pass_sites?: unknown }>(
-        prompt.content, userMessage, reviewOutputSchema(lensRecommendation), opts,
+    : await createProvider(apiKey).completeStructured<ReviewObject & { lens_recommendations?: unknown; first_pass_sites?: unknown; prior_status?: unknown }>(
+        prompt.content, userMessage, reviewOutputSchema(lensRecommendation, priorIds), opts,
       )
   // missingRequired passes a null key and strict:false (OpenRouter) can send one; null findings is no verdict, so fail as a missing key does, keeping the paid usage.
   if (!Array.isArray(raw.findings)) throw Object.assign(new Error('Structured output missing required field(s): findings'), { usage })
-  const { lens_recommendations: recommended, ...stripped } = raw
-  const reviewed = cache ? stripPassExtras(stripped) : lensRecommendation ? stripped : raw
+  const { lens_recommendations: recommended, prior_status: claimed, ...stripped } = raw
+  const reviewed = cache ? stripPassExtras(stripped) : lensRecommendation || claims ? stripped : raw
   const object = coerceTextLists(reviewed)
   const text = renderReview(object)
 
   console.log(`Review received (${usage.input_tokens} in / ${usage.output_tokens} out tokens, ${object.no_change ? 'NO_CHANGE' : `${object.findings.length} findings`})`)
 
-  const result: ModelResult = lensRecommendation
+  const base: ModelResult = lensRecommendation
     ? { text, usage, review: object, lensRecommendations: sanitizeLensRecommendations(recommended) }
     : { text, usage, review: object }
+  const result: ModelResult = claims ? { ...base, priorStatus: sanitizePriorStatus(claimed, priorIds) } : base
   return cache ? { ...result, cacheBlock: userMessage } : result
+}
+
+// Strict:false providers can send anything, so only well-formed entries for ids this call listed survive.
+function sanitizePriorStatus(raw: unknown, ids: readonly string[]): PriorStatusItem[] {
+  if (!Array.isArray(raw)) return []
+  const items = raw.filter((r): r is PriorStatusItem => !!r && typeof r === 'object' && typeof r.id === 'string' && ids.includes(r.id) && (r.status === 'fixed' || r.status === 'still_open'))
+    .map(r => ({ id: r.id, status: r.status, evidence: typeof r.evidence === 'string' ? r.evidence : '' }))
+  // Contradictory entries for one id cannot support a claim, so that id stays open.
+  return [...new Set(items.map(i => i.id))].map(id => {
+    const own = items.filter(i => i.id === id)
+    return own.every(i => i.status === own[0].status) ? own[0] : { id, status: 'still_open' as const, evidence: '' }
+  })
 }
 
 // The shared schema offers the passes' extras to the reviewer too; its own review must never carry them.
@@ -522,6 +576,41 @@ This is a re-review. The message ends with "Still Open on This PR": findings fro
 - Treat an open finding as still present unless the diff plainly shows its problem is gone; then say in \`summary\` that it appears fixed and its thread awaits resolution, and leave it out of \`production_risk\`.
 - F ids (e.g. F2) are thread ids, not candidate ids: you may name an open finding by its F id in \`summary\` and \`production_risk\`.`
 
+// Appended only when claims are sent, so a judge request without claims keeps its prompt hash.
+export const JUDGE_FIXED_CLAIMS = `## FIXED CLAIMS
+
+The message ends with "Fixed Claims to Confirm". They are not candidates: never return a candidate decision for them, and decide every candidate exactly as you would without them. For each claim, add one entry to fixed_confirmations:
+- "confirmed" only when the current code in the diff shows the problem described can no longer happen on any path the finding describes. Put the line that shows it in evidence.
+- "not_fixed" when the problem is still there: only part of it was fixed, it moved, or the change does not touch its cause.
+- "unsure" when the shown code is not enough to tell.
+A changed line near the finding is not enough on its own.`
+
+function confirmationsSchema(base: Record<string, unknown>, ids: readonly string[]): Record<string, unknown> {
+  const schema = structuredClone(base) as { properties: Record<string, unknown>; required: string[] }
+  schema.properties.fixed_confirmations = {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { id: { type: 'string', enum: [...ids] }, verdict: { type: 'string', enum: ['confirmed', 'not_fixed', 'unsure'] }, evidence: { type: 'string' } },
+      required: ['id', 'verdict', 'evidence'],
+      additionalProperties: false,
+    },
+  }
+  schema.required.push('fixed_confirmations')
+  return schema
+}
+
+function sanitizeConfirmations(raw: unknown, ids: readonly string[]): FixConfirmation[] {
+  if (!Array.isArray(raw)) return []
+  const items = raw.filter((r): r is FixConfirmation => !!r && typeof r === 'object' && typeof r.id === 'string' && ids.includes(r.id) && ['confirmed', 'not_fixed', 'unsure'].includes(r.verdict))
+    .map(r => ({ id: r.id, verdict: r.verdict, evidence: typeof r.evidence === 'string' ? r.evidence : '' }))
+  // A judge that contradicts itself on one id is treated as unsure, so the row stays open.
+  return [...new Set(items.map(i => i.id))].map(id => {
+    const own = items.filter(i => i.id === id)
+    return own.every(i => i.verdict === own[0].verdict) ? own[0] : { id, verdict: 'unsure' as const, evidence: '' }
+  })
+}
+
 const STUB_SUMMARY_CHARS = 20
 const summaryStub = (o: JudgeOutput): boolean => (typeof o.summary === 'string' ? o.summary.trim().length : 0) < STUB_SUMMARY_CHARS
 
@@ -536,8 +625,8 @@ function mergeAttempts(first: JudgeOutput, second: JudgeOutput, undecidedFirst: 
   return { ...base, summary: narrative.summary, behavioral_diff: narrative.behavioral_diff, production_risk: narrative.production_risk, unresolved_questions: narrative.unresolved_questions, merge_confidence: validScore(narrative) ? narrative.merge_confidence : base.merge_confidence }
 }
 
-function degenerateReasons(o: JudgeOutput, a: JudgeAnomalies): string[] {
-  return [...(summaryStub(o) ? ['summary stub'] : []), ...(a.undecided > 0 ? [`${a.undecided} undecided`] : [])]
+function degenerateReasons(o: JudgeOutput, a: JudgeAnomalies, undecidedOnly = false): string[] {
+  return [...(summaryStub(o) && !undecidedOnly ? ['summary stub'] : []), ...(a.undecided > 0 ? [`${a.undecided} undecided`] : [])]
 }
 
 export async function runJudge(
@@ -556,13 +645,16 @@ export async function runJudge(
   // Inline only: absent, the judge request stays byte-identical for legacy and the benchmark.
   open?: { block: string },
   // Inline only: legacy and benchmark keep one judge request per call so recorded behaviour is unchanged.
-  sanityCheck = false,
+  sanityCheck: boolean | 'undecided' = false,
+  // Compact inline only: open findings the reviewer says were fixed, for the judge to confirm.
+  confirm?: ConfirmInput,
 ): Promise<JudgeResult> {
   const parts: string[] = []
   parts.push(renderDiff(diff, lineNumbers))
   if (fileContexts.length > 0) parts.push(renderFileContexts(fileContexts, lineNumbers))
   parts.push(`## Review to Validate:\n${renderCandidatesForJudge(review)}`)
   if (open) parts.push(open.block)
+  if (confirm) parts.push(confirm.block)
   const userMessage = parts.join('\n\n')
 
   const quality = !!options?.quality
@@ -570,9 +662,12 @@ export async function runJudge(
   const proposals = !!options?.proposals
   const codeProposals = proposals && !!options?.codeProposals
   const composedPrompt = quality || shownAnchors || proposals ? composeJudgePrompt(getJudgePrompt(), { quality, shownAnchors, proposals, codeProposals }) : getJudgePrompt()
-  const judgePrompt = open ? `${composedPrompt.trimEnd()}\n\n${JUDGE_OPEN_FINDINGS}\n` : composedPrompt
-  const schema = judgeOutputSchema(quality, shownAnchors, proposals, codeProposals)
-  const callOpts = { model, maxTokens, maxRetries, effort: effort || undefined }
+  const withOpen = open ? `${composedPrompt.trimEnd()}\n\n${JUDGE_OPEN_FINDINGS}\n` : composedPrompt
+  const judgePrompt = confirm ? `${withOpen.trimEnd()}\n\n${JUDGE_FIXED_CLAIMS}\n` : withOpen
+  const plainSchema = judgeOutputSchema(quality, shownAnchors, proposals, codeProposals)
+  const schema = confirm ? confirmationsSchema(plainSchema, confirm.ids) : plainSchema
+  const baseOpts = { model, maxTokens, maxRetries, effort: effort || undefined }
+  const callOpts = confirm ? { ...baseOpts, tolerateMissing: ['fixed_confirmations'] } : baseOpts
   console.log(`Sending to judge (${model}, maxRetries: ${maxRetries}${fileContexts.length ? `, ${fileContexts.length} context file(s)` : ''})...`)
   const attempt = () => createProvider(apiKey).completeStructured<JudgeOutput>(judgePrompt, userMessage, schema, callOpts)
   const judge = (o: JudgeOutput) => applyJudgeDecisions(review.findings, o, policy, review.can_be_split, diff, breadthFrom, options)
@@ -584,7 +679,7 @@ export async function runJudge(
   let sanity: JudgeSanity | undefined
   let retryRefusal: ContentFilterError | undefined
   if (sanityCheck) {
-    const reasons = degenerateReasons(object, judged.anomalies)
+    const reasons = degenerateReasons(object, judged.anomalies, sanityCheck === 'undecided')
     if (reasons.length) {
       console.log(`  Judge output degenerate (${reasons.join(', ')}) - retrying once`)
       sanity = { retried: true, degenerate_after_retry: true, reasons }
@@ -593,7 +688,7 @@ export async function runJudge(
         usage = sumAttempts(usage, second.usage)
         console.log(`Judge received (${second.usage.input_tokens} in / ${second.usage.output_tokens} out tokens)`)
         const retried = judge(second.object)
-        const again = degenerateReasons(second.object, retried.anomalies)
+        const again = degenerateReasons(second.object, retried.anomalies, sanityCheck === 'undecided')
         if (again.length === 0) { object = second.object; judged = retried } else {
           object = mergeAttempts(object, second.object, judged.anomalies.undecided, retried.anomalies.undecided)
           judged = judge(object)
@@ -627,7 +722,17 @@ export async function runJudge(
     ...(judged.renderWith ? { renderWith: judged.renderWith, proposalsDropped: judged.proposalsDropped } : {}),
     ...(sanity ? { sanity } : {}),
     ...(retryRefusal ? { retryRefusal } : {}),
+    ...(confirm ? { confirmations: sanitizeConfirmations((object as { fixed_confirmations?: unknown }).fixed_confirmations, confirm.ids) } : {}),
   }
+}
+
+// Claims whose judge call did not run or failed get one call of their own; a missing answer closes nothing.
+export async function runFixConfirm(apiKey: string, model: string, maxRetries: number, maxTokens: number, effort: string, diff: string, confirm: ConfirmInput, lineNumbers = false): Promise<{ confirmations: FixConfirmation[]; usage: LLMUsage }> {
+  const system = `You validate claims that earlier code review findings were fixed by a later change.\n\nSCOPE LOCK: use only the diff and the claims in the message; do not review anything else.\n\n${JUDGE_FIXED_CLAIMS}`
+  const user = [renderDiff(diff, lineNumbers), confirm.block].join('\n\n')
+  const schema = confirmationsSchema({ type: 'object', properties: {}, required: [], additionalProperties: false }, confirm.ids)
+  const { object, usage } = await createProvider(apiKey).completeStructured<{ fixed_confirmations?: unknown }>(system, user, schema, { model, maxTokens, maxRetries, effort: effort || undefined, tolerateMissing: ['fixed_confirmations'] })
+  return { confirmations: sanitizeConfirmations(object?.fixed_confirmations, confirm.ids), usage }
 }
 
 export function getReplyPrompt(): string {

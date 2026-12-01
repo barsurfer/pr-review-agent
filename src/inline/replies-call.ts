@@ -34,7 +34,7 @@ function statusText(v: ThreadView, head12: string): string | undefined {
   }
 }
 
-function threadBlock(v: ThreadView, head12: string): string {
+export function threadBlock(v: ThreadView, head12: string): string {
   const rootText = v.rootBody.replace(/\r\n/g, '\n').trimEnd().split('\n').slice(0, -1).join('\n')
   const status = statusText(v, head12)
   const lines = [`## Thread ${v.target} (root comment ${v.rootId})`, ...(status ? [`Finding status: ${status}`] : []), `Original comment:\n${quote(rootText)}`, 'Discussion:']

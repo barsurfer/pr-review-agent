@@ -17,4 +17,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: test -z "$(git status --porcelain -- src/__tests__/__fixtures__ src/inline/__tests__/__fixtures__)"
       - run: npm run bundle

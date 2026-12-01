@@ -11,7 +11,7 @@ import { DeadlineAbortError, ContentFilterError, isSystemMessageRejection, sumAt
 import { loadPrompt, type LoadedPrompt } from '../prompt/loader.js'
 import { describeHttpError } from '../vcs/http-retry.js'
 import { fetchContext } from '../context/fetcher.js'
-import { runReview, runCommentResponse, runJudge, runBreadth, runLens, runSharedPass, findingsOutputSchema, sharedOutputSchema, sanitizeFirstPassSites, type SiteDropReason, type SharedPrefix, type JudgeResult } from './client.js'
+import { runReview, runCommentResponse, runJudge, runBreadth, runLens, runSharedPass, findingsOutputSchema, sharedOutputSchema, sanitizeFirstPassSites, PRIOR_STATUS_ADDON, type SiteDropReason, type SharedPrefix, type JudgeResult, type ConfirmInput } from './client.js'
 import { buildShownSource } from './shown-anchors.js'
 import { candidateId, isNumericLines, type JudgeOptions } from './judge-decisions.js'
 import { SHOWN_LINE_CLAUSE, fileCoverage, prioritizeUntouched, breadthSystemPrompt, breadthBriefing, breadthOverlay, flaggedFiles, findingsInFiles, secondLookSystemPrompt, secondLookBriefing, secondLookOverlay, secondLookFilesBriefing, type LensStatus } from './breadth.js'
@@ -25,7 +25,7 @@ import { defaultTokenEstimator } from './token-estimator.js'
 import { normalizeFindingPath, parseLineRange, type FirstPassSite } from './findings-output.js'
 import { filterDiff, countChangedLines, parseVerdictScore, isPathExcluded, scanTodos, isContextLengthError, shownLength } from './parsers.js'
 import { spaceLists, buildReviewFooter, buildReplyFooter, stripPreviousFooter, stripDeltaStats, stripJudgeNotes, stripJenkinsMeta, stripPreamble, isNoChange, extractCommitHash, legacyCommitHash, countFindings, markdownHasFindings, hasReplyFooter, renderReview, type ReviewFinding } from './formatter.js'
-import { runBundledReview, addUsage, recordPassCall, refuseCall, inlineActive } from './bundled.js'
+import { runBundledReview, addUsage, recordPassCall, refuseCall, inlineActive, inlineCompact } from './bundled.js'
 import { CONTENT_FILTER_NOTICE, CONTENT_FILTER_SKIP_REASON, REPLY_DECLINED_TEXT, isContentFilterNotice, noteContentFilter } from './content-filter.js'
 import { composeSuggestedFixes, COMMENT_BUDGET } from './suggested-fix.js'
 import { orderPosted } from './posted-order.js'
@@ -967,6 +967,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       if (config.review.splitCheck) {
         content += `\n\n## SPLIT CHECK\nIf this PR spans multiple independent themes that could each be a separate, independently-reviewable PR, populate the \`can_be_split\` array — one entry per theme. If the PR is cohesive, leave it empty.`
       }
+      const claimIds = ctx.inline?.claimIdsFor?.() ?? []
+      if (claimIds.length > 0) content += PRIOR_STATUS_ADDON
       const reviewPrompt = { ...ctx.prompt!, content }
       const recommend = config.lenses.recommend && ctx.reviewNumber === 1
       const recommendTail: [boolean?] = recommend ? [true] : []
@@ -975,8 +977,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       const cache = ctx.promptCache?.reviewer_marked
         ? { schema: sharedOutputSchema({ lensRecommendation: recommend, alsoAffects: hiBench(ctx), scenario: !!config.review.highImpact, firstPassSites: fpSites(ctx) }), ...(ctx.promptCache.session_id ? { sessionId: ctx.promptCache.session_id } : {}) }
         : undefined
-      const reviewTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?] =
-        ctx.inline?.prior ? [recommend, cache, ctx.inline.prior] : cache ? [recommend, cache] : recommendTail
+      const reviewTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?] =
+        ctx.inline?.prior ? (claimIds.length > 0 ? [recommend, cache, ctx.inline.prior, claimIds] : [recommend, cache, ctx.inline.prior]) : cache ? [recommend, cache] : recommendTail
 
       const call = () => runReview(
         config.llmApiKey,
@@ -1030,6 +1032,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       }
       ctx.reviewText = result.text
       ctx.reviewObject = result.review
+      if (result.priorStatus) ctx.priorStatus = result.priorStatus
       // The successful attempt's user message, so a diff-only retry carries through to the passes.
       if (cache && result.cacheBlock !== undefined) ctx.cachePrefix = { system: content, schema: cache.schema, block: result.cacheBlock, ...(cache.sessionId ? { sessionId: cache.sessionId } : {}) }
       if (config.review.promptCache) ctx.reviewUsage = stageUsage(result.usage)
@@ -1417,21 +1420,26 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
             }
           : undefined
         const judgeOpen = ctx.inline?.judgeOpen
-        const judgeTail: [JudgeOptions?, { block: string }?, boolean?] = inlineActive(ctx) ? [judgeOptions, judgeOpen, true] : judgeOpen ? [judgeOptions, judgeOpen] : judgeOptions ? [judgeOptions] : []
-        const call = () => runJudge(
-          config.llmApiKey,
-          config.judge.model,
-          config.judge.maxRetries,
-          config.anthropic.maxTokens,
-          config.judge.effort,
-          ctx.filteredDiff!,
-          judgeInput,
-          config.judge.fileContext ? ctx.fileContexts ?? [] : [],
-          config.judge.policy,
-          config.review.lineNumbers,
-          extra ? firstPass.length : undefined,
-          ...judgeTail,
-        )
+        const confirm = ctx.inline?.confirmFor?.({ priorStatus: ctx.priorStatus, candidates, noChange: ctx.reviewObject?.no_change === true })
+        const judgeTail: [JudgeOptions?, { block: string }?, (boolean | 'undecided')?, ConfirmInput?] = inlineActive(ctx) ? (inlineCompact(ctx) ? [judgeOptions, judgeOpen, 'undecided', confirm] : [judgeOptions, judgeOpen, true]) : judgeOpen ? [judgeOptions, judgeOpen] : judgeOptions ? [judgeOptions] : []
+        const call = async () => {
+          const result = await runJudge(
+            config.llmApiKey,
+            config.judge.model,
+            config.judge.maxRetries,
+            config.anthropic.maxTokens,
+            config.judge.effort,
+            ctx.filteredDiff!,
+            judgeInput,
+            config.judge.fileContext ? ctx.fileContexts ?? [] : [],
+            config.judge.policy,
+            config.review.lineNumbers,
+            extra ? firstPass.length : undefined,
+            ...judgeTail,
+          )
+          if (confirm) ctx.inline?.noteConfirmations?.(confirm.ids, result.confirmations ?? [])
+          return result
+        }
         return { candidates, call, commit: () => routing?.commit() }
       }
 

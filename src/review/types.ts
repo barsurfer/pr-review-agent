@@ -253,6 +253,7 @@ export interface ReviewContext {
   judgeAnomalies?: JudgeAnomalies
   judgeSanity?: { retried: boolean; degenerate_after_retry: boolean; reasons: string[] }
   judgedFindings?: KeptFinding[]
+  priorStatus?: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }>
   rereviewLensJudge?: RereviewLensJudge
   lensCandidatesCleared?: boolean
   sectionBlocks?: SectionBlock[]

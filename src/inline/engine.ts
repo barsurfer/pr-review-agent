@@ -20,11 +20,21 @@ import { planRun, type PlanFinding, type RunPlan } from './plan.js'
 import { buildRegistry, isInlineMarked, type Registry } from './registry.js'
 import { contextReplies } from './replies.js'
 import { planReplies, type ReplyPlan } from './reply-flow.js'
+import type { ThreadView } from './replies.js'
 import { buildPrior, buildOpenList, type PriorItems } from './reviewer-list.js'
 import type { CodeNote, ResolvedRow, SummaryOnlyRow, ThreadRow } from './rows.js'
-import { parseHistory, parseRows, resolvedBaseline } from './rows.js'
-import type { InlineDeps, InlineEngine, InlineOutcome, InlineRecord, Listed, SummaryState, ThreadEntry } from './types.js'
+import { parseHistory, parseRows, resolvedBaseline, sanitizeTitle } from './rows.js'
+import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutcome, InlineRecord, Listed, PriorStatus, SummaryState, ThreadEntry } from './types.js'
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
+import { composeCompact } from './compact-compose.js'
+import { applyDecision, confirmBlock, entryOf, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
+import { isClosed, isOpen, parseCompactBody, type Finding, type LedgerState } from './compact-rows.js'
+import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
+import { runFixConfirm, type FixConfirmation } from '../review/client.js'
+import { splitDiffByFile } from '../review/bundler.js'
+import { ContentFilterError } from '../llm/shared.js'
+import { mentionsAgent } from '../vcs/mention-filter.js'
+import { refuseCall } from '../review/bundled.js'
 
 type OkIdentity = Extract<IdentityResult, { status: 'api' | 'setting_only' }>
 type Capable = VCSAdapter & Required<Pick<VCSAdapter, 'listMarkedThreads' | 'postInlineComment' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'>>
@@ -50,7 +60,10 @@ const NO_CHANGE_PLAIN = '### Summary\nNo reviewable changes since the last revie
 const QUIET_PLAIN = '### Summary\nNo new findings.'
 
 export function selectInlineEngine(adapter: VCSAdapter, outcomeSink?: OutcomeSink): InlineEngine | undefined {
-  if (!config.review.inlineReviews) return undefined
+  if (!config.review.inlineReviews) {
+    if (config.review.inlineView === 'compact' && !outcomeSink) console.warn('INLINE_VIEW=compact has no effect while ENABLE_INLINE_REVIEWS is off')
+    return undefined
+  }
   if (outcomeSink) {
     console.log('Inline reviews are on, but this is a benchmark run - using the legacy flow')
     return undefined
@@ -75,6 +88,22 @@ const emptyRecord = (): InlineRecord => ({
   answers: { threads: 0, posted: 0, failed: 0, deferred_cap: 0, limit_notes: 0, summary: 0 },
   reply_usage: null, untrusted_markers: 0, writes_reconciled: 0, rows_collapsed: 0, footer_lines_removed: 0,
 })
+
+const emptyCompact = (): CompactRecord => ({ rows: { open: 0, fixed: 0, ignored: 0 }, new: 0, reopened: 0, ledger_entries: 0, dropped: 0, unlisted: 0, fixed_claims: [], decisions: [] })
+
+interface CompactSession {
+  findings: Finding[]
+  ledger: LedgerState
+  salvaged: boolean
+  claimsOk: boolean
+  deltaDiff: string
+  deltaBase: string
+  lastHead: string
+  decisions?: { through: string; applied: AppliedDecision[] }
+  folded: number
+}
+
+interface ClaimState { row: Finding; evidence: string; section: string; path: string; verdict?: FixConfirmation['verdict'] | 'missing' }
 
 interface Session {
   identity: OkIdentity
@@ -104,6 +133,7 @@ interface RunSource {
   declined?: boolean
   notice?: boolean
   sections?: SectionBlock[]
+  compact?: { label?: string; noClaims?: boolean }
 }
 
 const lineString = (m: Mapped): string | undefined =>
@@ -133,6 +163,10 @@ class Engine implements InlineEngine {
   private priorBase?: PriorItems
   private finished = false
   private build?: string
+  compact?: boolean
+  private cs?: CompactSession
+  private claims = new Map<string, ClaimState>()
+  private claimLog = new Map<string, { accepted: boolean; reason: string }>()
 
   constructor(private readonly adapter: Capable) {}
 
@@ -141,7 +175,30 @@ class Engine implements InlineEngine {
   private buildId(): string { return (this.build ??= getBuildCommit()) }
 
   priorFor(files: string[]): { block: string } | undefined {
+    if (this.compact) return this.prior && this.cs ? priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files) : undefined
     return this.priorBase ? buildPrior(this.priorBase, files) : undefined
+  }
+
+  claimIdsFor(files?: string[]): string[] {
+    if (!this.cs?.claimsOk || !this.prior) return []
+    return priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files)?.ids ?? []
+  }
+
+  confirmFor(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[] } | undefined {
+    if (!this.cs || !input.priorStatus) return undefined
+    const fresh = input.priorStatus.filter(p => p.status === 'fixed' && !this.claimLog.has(p.id))
+    if (fresh.length > 0) this.gate(fresh, input.candidates, input.noChange === true)
+    if (!config.judge.model) return undefined
+    const open = [...this.claims.entries()].filter(([, c]) => c.verdict === undefined && (!input.files || input.files.includes(c.path)))
+    if (open.length === 0) return undefined
+    return { block: this.claimsBlock(open), ids: open.map(([id]) => id) }
+  }
+
+  noteConfirmations(ids: readonly string[], entries: readonly Confirmation[] | undefined): void {
+    for (const id of ids) {
+      const claim = this.claims.get(id)
+      if (claim) claim.verdict = entries?.find(e => e.id === id)?.verdict ?? 'missing'
+    }
   }
 
   judgeOpenFor(files: string[]): { block: string } | undefined {
@@ -208,6 +265,9 @@ class Engine implements InlineEngine {
       return deps.transition(State.CHECK_PREVIOUS_REVIEWS, ctx)
     }
     this.rec.summary_check = sel.kind === 'none' ? 'missing' : sel.check
+    // The first summary decides the view for good; only a PR with nothing inline yet follows the setting.
+    const compactView = sel.kind === 'found' ? sel.compact === true : reg.entries.length === 0 && config.review.inlineView === 'compact'
+    if (compactView) return this.loadCompact(ctx, deps, { identity, reg, threads, sel, head, head12 })
     const valid = sel.kind === 'found' && sel.check === 'valid' && sel.state ? sel : undefined
     const state: SummaryState = valid?.state ?? { n: 0, commits: [] }
     const rows = valid ? parseRows(valid.comment.body) : undefined
@@ -240,22 +300,7 @@ class Engine implements InlineEngine {
     }
 
     let unchanged = false
-    if (!forced(ctx) && state.commits.length > 0 && !afterNotice) {
-      const base = state.commits[state.commits.length - 1]
-      try {
-        console.log(`  Fetching delta diff (${base}..${head12})...`)
-        const { filtered } = filterDiff(await ctx.adapter.getCommitDiff(base, head), config.diffExcludePatterns)
-        if (countChangedLines(filtered) === 0) {
-          unchanged = true
-        } else {
-          const delta = await deps.narrowTargetMergeDelta(ctx, base, head, filtered)
-          if (delta === null) { unchanged = true; ctx.dedupHit = 'target_merge' } else ctx.deltaDiff = delta
-        }
-      } catch (err: unknown) {
-        console.log(`  Delta diff fetch failed (${(err as Error)?.message}) - reviewing the full PR diff`)
-        ctx.deltaFetchFailed = true
-      }
-    }
+    if (!forced(ctx) && state.commits.length > 0 && !afterNotice) unchanged = await this.deltaUnchanged(ctx, deps, state.commits[state.commits.length - 1], head, head12)
 
     ctx.previousReviews = []
     ctx.reviewNumber = completed + 1
@@ -277,6 +322,21 @@ class Engine implements InlineEngine {
     return State.LOAD_PROMPT
   }
 
+  private async deltaUnchanged(ctx: ReviewContext, deps: InlineDeps, base: string, head: string, head12: string): Promise<boolean> {
+    try {
+      console.log(`  Fetching delta diff (${base}..${head12})...`)
+      const { filtered } = filterDiff(await ctx.adapter.getCommitDiff(base, head), config.diffExcludePatterns)
+      if (countChangedLines(filtered) === 0) return true
+      const delta = await deps.narrowTargetMergeDelta(ctx, base, head, filtered)
+      if (delta === null) { ctx.dedupHit = 'target_merge'; return true }
+      ctx.deltaDiff = delta
+    } catch (err: unknown) {
+      console.log(`  Delta diff fetch failed (${(err as Error)?.message}) - reviewing the full PR diff`)
+      ctx.deltaFetchFailed = true
+    }
+    return false
+  }
+
   private async checkNoChange(ctx: ReviewContext, deps: InlineDeps): Promise<State> {
     if (!isNoChange(ctx.reviewText ?? '')) return deps.transition(State.CHECK_NO_CHANGE, ctx)
     if (this.s!.completed === 0) throw new Error('Reviewer returned NO_CHANGE on a first review - refusing to silently skip')
@@ -289,6 +349,7 @@ class Engine implements InlineEngine {
 
   // Nothing new was reviewed, so the last verified narrative and its summary-only rows must outlive the refresh.
   private noChangeSource(): RunSource {
+    if (this.compact) return { plain: '', findings: [], todoSection: '', historyText: () => '', compact: { label: 'no change', noClaims: true } }
     const { plain, summaryOnly, sections } = this.s!.carry
     const active = new Set(sections.length ? activeSectionLenses() : [])
     return { plain: plain ?? NO_CHANGE_PLAIN, findings: [], carriedSummaryOnly: summaryOnly, todoSection: '', historyText: () => 'no change', sections: sections.filter(b => active.has(b.lens)) }
@@ -326,6 +387,10 @@ class Engine implements InlineEngine {
     const paths = (ctx.changedFiles ?? []).map(f => f.path)
     const found = quiet ? [] : (ctx.judgedFindings ?? ctx.reviewObject?.findings ?? []).map(f => toPlanFinding(f, paths))
     const n = found.length
+    if (this.compact) {
+      finalizeContextSections(ctx, this.openAnchors ?? [], false)
+      return this.writeRun(ctx, deps, { plain: '', findings: found, todoSection: '', historyText: () => '', ...(ctx.declinedBundles ? { declined: true } : {}) })
+    }
     const carry = this.s!.carry
     const sections = finalizeContextSections(ctx, [...(this.openAnchors ?? []), ...(quiet ? this.carriedAnchors : [])], false)
     const next = await this.writeRun(ctx, deps, {
@@ -354,6 +419,13 @@ class Engine implements InlineEngine {
   }
 
   private async filterNotice(ctx: ReviewContext, deps: InlineDeps): Promise<State> {
+    if (this.compact) {
+      const sent = await this.writeRun(ctx, deps, { plain: '', findings: [], todoSection: '', historyText: () => '', notice: true, compact: { label: NOTICE_HISTORY_TEXT, noClaims: true } })
+      if (sent !== State.DONE) return sent
+      ctx.action = 'SKIP'
+      ctx.skipReason = CONTENT_FILTER_SKIP_REASON
+      return State.SKIP
+    }
     const next = await this.writeRun(ctx, deps, {
       plain: `### Summary\n${CONTENT_FILTER_NOTICE_TEXT}`, findings: [], carriedSummaryOnly: this.s!.carry.summaryOnly, todoSection: '', historyText: () => NOTICE_HISTORY_TEXT, notice: true,
     })
@@ -373,6 +445,7 @@ class Engine implements InlineEngine {
   }
 
   private async writeRun(ctx: ReviewContext, deps: InlineDeps, src: RunSource): Promise<State> {
+    if (this.compact) return this.writeRunCompact(ctx, deps, src)
     const s = this.s!
     const mapper = createDeltaMapper(base => ctx.adapter.getCommitDiff(base, s.head), s.head12)
     const mapped = await mapEntries(s.reg.entries, mapper)
@@ -468,10 +541,15 @@ class Engine implements InlineEngine {
   private async replyPlan(ctx: ReviewContext, mapper: DeltaMapper): Promise<ReplyPlan> {
     const s = this.s!
     const model = config.reply.model || config.anthropic.model
+    const call = { apiKey: config.llmApiKey, model, maxRetries: config.anthropic.maxRetries, diff: ctx.filteredDiff ?? ctx.diff ?? '', head12: s.head12 }
+    const cs = this.cs
+    // The summary budget grows with every completed review, so a long-lived PR never locks its developers out.
+    const maxSummary = cs && config.reply.maxComments > 0 ? config.reply.maxComments * Math.max(1, s.completed) : config.reply.maxComments
     const plan = await planReplies({
       threads: s.threads, who: s.who, summaryRootId: s.summaryRootId,
-      maxFinding: config.reply.maxFindingReplies, maxSummary: config.reply.maxComments, skipDirected: config.reply.skipDirectedElsewhere,
-      call: { apiKey: config.llmApiKey, model, maxRetries: config.anthropic.maxRetries, diff: ctx.filteredDiff ?? ctx.diff ?? '', head12: s.head12 },
+      maxFinding: config.reply.maxFindingReplies, maxSummary, skipDirected: config.reply.skipDirectedElsewhere,
+      ...(cs ? { mentionOnly: true, summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
+      call,
       status: async v => {
         const status = await codeSince(mapper, v.anchor, v.openedAt, s.head12)
         console.log(`  Finding status ${v.target}: ${status}${v.openedAt ? ` (base ${v.openedAt})` : ''}`)
@@ -479,6 +557,11 @@ class Engine implements InlineEngine {
       },
     })
     for (const e of plan.declined) noteContentFilter(ctx, 'reply', e)
+    if (cs) {
+      const answer = plan.answers.find(a => a.target === 'summary')
+      cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : undefined
+      this.rec.compact!.decisions = plan.decisionLog ?? []
+    }
     this.rec.answers!.threads = plan.threads
     this.rec.answers!.deferred_cap = plan.deferredCap
     if (plan.usage) {
@@ -494,7 +577,7 @@ class Engine implements InlineEngine {
     return plan
   }
 
-  private async write(ctx: ReviewContext, deps: InlineDeps, parts: Pick<WriteInput, 'mode' | 'nextN' | 'roots' | 'rootText' | 'answers' | 'notes' | 'buildSummary' | 'coveredByOpen'>): Promise<WriteResult> {
+  private async write(ctx: ReviewContext, deps: InlineDeps, parts: Pick<WriteInput, 'mode' | 'nextN' | 'roots' | 'rootText' | 'answers' | 'notes' | 'buildSummary' | 'coveredByOpen' | 'keepState' | 'writeAlways'>): Promise<WriteResult> {
     const s = this.s!
     try {
       return await writeInline({
@@ -523,14 +606,26 @@ class Engine implements InlineEngine {
     r.answers!.limit_notes = res.notesPosted
     if (res.headMovedAt) r.head_moved_at = res.headMovedAt
     if (!keepCompleted) r.completed = res.headRecorded
+    const decided = this.cs?.decisions
+    if (decided && !res.postedAnswers?.some(p => p.through === decided.through)) {
+      r.compact!.decisions = r.compact!.decisions.map(d => (d.accepted ? { ...d, accepted: false, reason: 'not_posted' } : d))
+    }
   }
 
   private async repliesOnly(ctx: ReviewContext, deps: InlineDeps, kind: 'dedup' | 'skip' | 'incoherent', reason?: string): Promise<State> {
     const plan = await this.replyPlan(ctx, createDeltaMapper(base => ctx.adapter.getCommitDiff(base, this.s!.head), this.s!.head12))
     let res: WriteResult | undefined
-    if (plan.answers.length > 0 || plan.notes.length > 0) {
+    const folded = (this.cs?.folded ?? 0) > 0 && kind === 'dedup'
+    const refresh = !!this.cs?.decisions || folded
+    if (plan.answers.length > 0 || plan.notes.length > 0 || folded) {
       try {
-        res = await this.write(ctx, deps, { mode: 'replies', nextN: this.s!.state.n + 1, roots: [], rootText: () => '', answers: plan.answers, notes: plan.notes })
+        res = await this.write(ctx, deps, refresh
+          ? { mode: 'review', keepState: true, writeAlways: folded, nextN: this.s!.state.n, roots: [], rootText: () => '', answers: plan.answers, notes: plan.notes, buildSummary: (roots, state, created) => this.renderCompact(ctx, roots, state, { newIds: new Set(), refresh: true, created }) }
+          : { mode: 'replies', nextN: this.s!.state.n + 1, roots: [], rootText: () => '', answers: plan.answers, notes: plan.notes })
+        if (refresh && res.outcome === 'written') {
+          res.outcome = 'replies_only'
+          if (res.summary !== 'not_written') this.rec.compact!.refreshed = true
+        }
       } catch (err: unknown) {
         // Legacy never calls the reply model after a skip, so a failed attempt there must leave the legacy SKIP alone.
         if (kind === 'dedup' || !(err instanceof InlineWriteError) || err.result.outcome !== 'write_failed') throw err
@@ -576,6 +671,261 @@ class Engine implements InlineEngine {
     ctx.action = this.s!.completed === 0 ? 'REVIEW' : 'RE_REVIEW'
     ctx.skipReason = undefined
     return State.DONE
+  }
+
+  private async loadCompact(ctx: ReviewContext, deps: InlineDeps, a: { identity: OkIdentity; reg: Registry; threads: MarkedThread[]; sel: Registry['summary']; head: string; head12: string }): Promise<State> {
+    const { identity, reg, threads, sel, head, head12 } = a
+    this.compact = true
+    this.rec.view = 'compact'
+    const rec = (this.rec.compact = emptyCompact())
+    const found = sel.kind === 'found' ? sel : undefined
+    const valid = !!found && found.check === 'valid' && !!found.state
+    const salvaged = !!found && !valid
+    if (salvaged) {
+      rec.salvaged = true
+      console.log('  The compact summary failed its signature check - keeping its rows, distrusting its commits')
+    }
+    const body = found?.comment.body ?? ''
+    const parsed = found ? parseCompactBody(body) : { findings: [] as Finding[], ledger: { ids: 0, seen: 0, dropped: 0 }, n: 0 as number | null }
+    const state: SummaryState = valid ? found!.state! : { n: parsed.n ?? 0, commits: [] }
+    const lastHead = state.commits[state.commits.length - 1] ?? head12
+    for (const f of parsed.findings) if (f.file && !f.base) f.base = lastHead
+    const afterNotice = !!found && isNoticeSummary(body)
+    const completed = afterNotice ? parseHistory(body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
+    const summaryRootId = found?.comment.id
+    const fold = foldRecorded(parsed.findings, summaryAnswers(threads, summaryRootId, identity.ids), parsed.ledger.seen, completed)
+    parsed.ledger.seen = fold.seen
+
+    this.s = {
+      identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
+      ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
+    }
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead }
+    this.openAnchors = parsed.findings.filter(f => isOpen(f) && f.file).map(f => ({ file: f.file!, ...(f.lines ? { lines: f.lines } : {}) }))
+    rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
+    console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`)
+    this.warnCompact(identity)
+    if (ctx.dryRun) {
+      const ids = new Set(identity.ids)
+      const names = new Set(identity.names)
+      for (const c of threads.find(t => t.root.id === summaryRootId)?.comments ?? []) {
+        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names) ? 'yes' : 'no'}`)
+      }
+    }
+
+    if (!forced(ctx) && valid && state.commits.includes(head12)) {
+      console.log(`  Head ${head12} was already reviewed - checking for unanswered questions...`)
+      if (ctx.checkedCommit && headMatches(ctx.checkedCommit, head)) ctx.dedupHit = 'checked_commit'
+      deps.markHeadChecked(ctx)
+      this.rec.completed = true
+      ctx.reviewNumber = state.n
+      ctx.previousReviews = []
+      return this.repliesOnly(ctx, deps, 'dedup')
+    }
+
+    let unchanged = false
+    if (!forced(ctx) && valid && state.commits.length > 0 && !afterNotice) unchanged = await this.deltaUnchanged(ctx, deps, state.commits[state.commits.length - 1], head, head12)
+    this.cs.deltaDiff = ctx.deltaDiff ?? ''
+    this.cs.claimsOk = ctx.force === 'off' && !salvaged && !afterNotice && !unchanged && !!ctx.deltaDiff
+
+    ctx.previousReviews = []
+    ctx.reviewNumber = completed + 1
+    if (unchanged) {
+      console.log('  No reviewable changes since the last review - refreshing the summary')
+      return this.writeRun(ctx, deps, this.noChangeSource())
+    }
+    const discussion = contextReplies(threads, this.s.who, summaryRootId)
+    if (discussion.length > 0) {
+      ctx.replies = discussion
+      console.log(`  Found ${discussion.length} discussion comment(s) - will include in review context`)
+    }
+    if (ctx.force !== 'clean') this.prior = priorBlock(parsed.findings, state.n, lastHead)
+    return State.LOAD_PROMPT
+  }
+
+  private warnCompact(identity: OkIdentity): void {
+    // Picker mentions carry the account id, so an id that is neither shape cannot match one.
+    if (!identity.ids.some(i => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i))) {
+      console.warn('  Compact view: none of the agent ids looks like a mention id (24 hex or NNN:uuid); set AGENT_ACCOUNT_ID so picker mentions are recognised')
+    }
+    if (activeSectionLenses().length > 0) console.warn('  Compact view has no Cleanup block: the section lens still runs but its rows are not shown')
+  }
+
+  private gate(claims: ReadonlyArray<{ id: string; evidence: string }>, candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>, noChange: boolean): void {
+    const cs = this.cs!
+    const rows = new Map(cs.findings.map(f => [f.id, f]))
+    const results: GateResult[] = cs.claimsOk && !noChange
+      ? gateClaims({ claims, rows, deltaDiff: cs.deltaDiff, deltaBase: cs.deltaBase, candidates })
+      : claims.map(c => ({ id: c.id, reason: 'g1' as const, evidence: c.evidence }))
+    for (const r of results) {
+      this.claimLog.set(r.id, { accepted: false, reason: r.reason })
+      if (r.reason === 'ok') this.claims.set(r.id, { row: rows.get(r.id)!, evidence: r.evidence, section: r.section!, path: r.file! })
+    }
+  }
+
+  private claimsBlock(entries: ReadonlyArray<[string, ClaimState]>): string {
+    return confirmBlock(entries.map(([, c]) => ({ row: c.row, evidence: c.evidence, section: c.section, base: this.cs!.deltaBase })))
+  }
+
+  // The reviewer proposes, the gates and the judge confirm: a claim nobody judged yet gets one call of its own.
+  private async resolveClaims(ctx: ReviewContext, n: number): Promise<void> {
+    const cs = this.cs!
+    const rec = this.rec.compact!
+    if (ctx.priorStatus && cs.claimsOk) {
+      const fresh = ctx.priorStatus.filter(p => p.status === 'fixed' && !this.claimLog.has(p.id))
+      const reported = [...(ctx.reviewObject?.findings ?? []), ...(ctx.breadthFindings ?? []), ...(ctx.secondLookFindings ?? []), ...(ctx.lensRuns ?? []).flatMap(r => r.findings)]
+      if (fresh.length > 0) this.gate(fresh, reported, ctx.reviewObject?.no_change === true)
+    }
+    const pending = [...this.claims.entries()].filter(([, c]) => c.verdict === undefined)
+    if (pending.length > 0 && config.judge.model) {
+      const model = config.judge.model
+      const sections = splitDiffByFile(ctx.filteredDiff ?? '')
+      const diff = [...new Set(pending.map(([, c]) => c.path))].map(p => sections.get(p) ?? '').join('')
+      try {
+        const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: this.claimsBlock(pending), ids: pending.map(([id]) => id) }, config.review.lineNumbers)
+        addUsage(ctx, r.usage)
+        ;(ctx.remainderRequests ??= []).push({ usage: r.usage, model })
+        for (const [id, c] of pending) c.verdict = r.confirmations.find(e => e.id === id)?.verdict ?? 'missing'
+        const u = r.usage
+        rec.fixed_confirm = { status: 'succeeded', model, tokens: { input: u.input_tokens, output: u.output_tokens }, cost_usd: u.cost_usd ?? (u.attempts ? estimateAttemptsCost(u.attempts, model) : estimateCost({ input: u.input_tokens, output: u.output_tokens, cache_read: u.cache_read_input_tokens ?? 0, cache_write: u.cache_creation_input_tokens ?? 0 }, model)) }
+      } catch (err: unknown) {
+        const refused = err instanceof ContentFilterError
+        if (refused) refuseCall(ctx, 'fixed_confirm', err, model)
+        else {
+          const spent = (err as { usage?: LLMUsage }).usage
+          if (spent) { addUsage(ctx, spent); (ctx.remainderRequests ??= []).push({ usage: spent, model }) }
+        }
+        rec.fixed_confirm = { status: refused ? 'refused' : 'failed', model, tokens: null, cost_usd: null }
+        console.warn(`  Fixed-claim confirmation ${refused ? 'declined by the content filter' : `failed (${(err as Error)?.message})`} - nothing is closed`)
+        for (const [, c] of pending) c.verdict = 'missing'
+      }
+    }
+    for (const [id, c] of this.claims) {
+      const ok = c.verdict === 'confirmed'
+      this.claimLog.set(id, { accepted: ok, reason: ok ? 'ok' : c.verdict === 'not_fixed' ? 'judge_not_fixed' : c.verdict === 'unsure' ? 'judge_unsure' : 'judge_missing' })
+      if (ok && isOpen(c.row)) {
+        Object.assign(c.row, { status: 'fixed', closed: n, evidence: gutterless(c.evidence) })
+        delete c.row.body
+      }
+    }
+    rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v }))
+  }
+
+  private async writeRunCompact(ctx: ReviewContext, deps: InlineDeps, src: RunSource): Promise<State> {
+    const s = this.s!
+    const cs = this.cs!
+    const rec = this.rec.compact!
+    const n = ctx.reviewNumber
+    const mapper = createDeltaMapper(base => ctx.adapter.getCommitDiff(base, s.head), s.head12)
+    const finds = cs.findings
+    const mapped = await mapEntries(finds.map(entryOf), mapper)
+    const paths = new Set((ctx.changedFiles ?? []).map(f => f.path))
+    const closedNow = new Set<string>()
+
+    for (const [i, f] of finds.entries()) {
+      if (!isOpen(f) || !f.file) continue
+      const delta = f.base && f.base !== s.head12 ? await mapper.delta(f.base) : null
+      // A file the delta never touched may only be file context, so absence from the PR counts only when the delta touched it.
+      if (delta?.get(f.file)?.deleted === true || (!!delta?.has(f.file) && mapped[i].loc.mapped && paths.size > 0 && !paths.has(mapped[i].loc.file))) {
+        Object.assign(f, { status: 'removed', closed: n })
+        delete f.body
+        closedNow.add(f.id)
+      }
+    }
+    if (!src.compact?.noClaims) {
+      const before = new Set(finds.filter(isClosed).map(f => f.id))
+      await this.resolveClaims(ctx, n)
+      for (const f of finds) if (isClosed(f) && !before.has(f.id)) closedNow.add(f.id)
+    }
+
+    const live = mapped.filter((_, i) => (isOpen(finds[i]) || finds[i].status === 'ignored') && !closedNow.has(finds[i].id))
+    const back = mapped.filter((_, i) => isClosed(finds[i]) && finds[i].title !== undefined && !closedNow.has(finds[i].id))
+    const plan = planRun(
+      { findings: src.findings, entries: live, diff: '', nextK: Math.max(cs.ledger.ids, ...finds.map(f => f.k)) + 1, lowThreads: true },
+      { anchors: false, cap: Infinity, twinsAsRows: true, closed: back },
+    )
+    this.rec.suppressed = { open_duplicate: plan.suppressed.open.length, resolved: plan.suppressed.resolved.length, in_run_duplicate: 0 }
+    const placed = (f: PlanFinding): Pick<Finding, 'severity' | 'title' | 'body' | 'file' | 'lines' | 'base'> => ({
+      severity: f.severity, title: sanitizeTitle(f.title), body: f.body,
+      ...(f.file ? { file: f.file, base: s.head12 } : {}), ...(rangeString(f.lines) ? { lines: rangeString(f.lines) } : {}),
+    })
+    const newIds = new Set<string>()
+    for (const root of plan.create) {
+      newIds.add(root.id)
+      finds.push({ id: root.id, k: Number(root.id.slice(1)), found: n, status: 'open', ...placed(root.finding), ...(root.was ? { was: root.was } : {}) })
+    }
+    const reopened = new Set<string>()
+    for (const { finding, id } of plan.reopen ?? []) {
+      const row = finds.find(f => f.id === id)
+      if (!row || reopened.has(id)) continue
+      reopened.add(id)
+      Object.assign(row, { status: 'reopened', closed: n, ...placed(finding) })
+      delete row.evidence
+      delete row.by
+    }
+    rec.reopened = reopened.size
+    this.rec.raised_over_resolved = plan.create.filter(r => r.was).length
+
+    const replies = await this.replyPlan(ctx, mapper)
+    for (const f of finds) {
+      if (!f.file || !f.base || f.base === s.head12 || f.status === 'removed' || newIds.has(f.id) || reopened.has(f.id)) continue
+      const m = await mapper.map(f.file, f.lines, f.base)
+      if (!m) continue
+      const lines = lineString(m)
+      Object.assign(f, { file: m.file, base: s.head12 })
+      if (lines) f.lines = lines
+      else delete f.lines
+    }
+
+    const res = await this.write(ctx, deps, {
+      mode: 'review', nextN: s.state.n + 1, roots: [], rootText: () => '', answers: replies.answers, notes: replies.notes,
+      buildSummary: (roots, state, created) => this.renderCompact(ctx, roots, state, { newIds, src, created }),
+    })
+    return this.settle(ctx, res)
+  }
+
+  private renderCompact(ctx: ReviewContext, roots: RootsResult, state: SummaryState, o: { newIds: ReadonlySet<string>; src?: RunSource; refresh?: boolean; created?: boolean }): string {
+    const s = this.s!
+    const cs = this.cs!
+    const rec = this.rec.compact!
+    const rows = cs.findings.map(f => ({ ...f }))
+    // Comment ids may restart in a new root, so a recreated summary cannot keep the old thread's watermark.
+    let seen = o.created ? 0 : cs.ledger.seen
+    const decided = cs.decisions
+    const posted = decided ? roots.postedAnswers?.find(p => p.through === decided.through) : undefined
+    if (decided && posted) {
+      for (const d of decided.applied) { const f = rows.find(x => x.id === d.id); if (f) applyDecision(f, d, s.completed) }
+      seen = Math.max(seen, Number(posted.commentId) || 0)
+    }
+    const n = ctx.reviewNumber
+    const count = (pick: (f: Finding) => boolean): number => rows.filter(pick).length
+    const text = (listed: number, made: number): string => [
+      made === 0 ? 'no findings' : `${made} finding${made === 1 ? '' : 's'}`,
+      listed > 0 ? `${listed} new` : '',
+      ...([
+        [count(f => f.status === 'reopened' && !f.by && f.closed === n), 'reopened'], [count(f => f.status === 'fixed' && f.closed === n), 'fixed'],
+        [count(f => f.status === 'removed' && f.closed === n), 'code removed'], [count(f => f.status === 'ignored' && f.closed === n - 1), 'ignored by developers'],
+        [count(isOpen), 'open'],
+      ] as const).map(([c, what]) => (c > 0 ? `${c} ${what}` : '')),
+    ].filter(Boolean).join(' · ')
+    const made = o.src?.findings.length ?? 0
+    const compose = (ids: ReadonlySet<string>, unlisted: number) => composeCompact({
+      findings: rows, newIds: ids, ledger: { ...cs.ledger, seen }, history: s.history, historyText: o.src?.compact?.label ?? text(ids.size - unlisted, made - unlisted),
+      head12: o.refresh ? cs.lastHead : s.head12, state, agentId: s.identity.agentId,
+      ...(o.src?.notice ? { notice: true } : {}), ...(o.src?.declined ? { declined: true } : {}), ...(o.refresh ? { refresh: true } : {}),
+    })
+    let composed = compose(o.newIds, 0)
+    // Findings the full comment could not list are not counted as new, so the history never claims rows nobody can see.
+    if (composed.unlisted > 0) composed = compose(o.newIds, composed.unlisted)
+    rec.unlisted = composed.unlisted
+    if (!o.refresh) rec.new = o.newIds.size - composed.unlisted
+    rec.rows = { open: rows.filter(isOpen).length, fixed: rows.filter(isClosed).length, ignored: rows.filter(f => f.status === 'ignored').length }
+    rec.ledger_entries = composed.ledgerEntries
+    rec.dropped = composed.dropped
+    if (composed.ledgerFull) rec.ledger_full = true
+    else delete rec.ledger_full
+    this.rec.rows_collapsed = composed.collapsed
+    return composed.body
   }
 
   private skipFor(ctx: ReviewContext, outcome: InlineOutcome, res: WriteResult): State {

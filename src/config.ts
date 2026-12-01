@@ -33,6 +33,14 @@ function trueUnlessFalse(name: string): boolean {
   return true
 }
 
+// Anything but `compact` means threads, so a typo can never move a PR onto the new view.
+function parseInlineView(value: string): 'threads' | 'compact' {
+  const v = value.trim().toLowerCase()
+  if (v === 'compact') return 'compact'
+  if (v !== '' && v !== 'threads') console.warn(`INLINE_VIEW=${value.trim()} is not threads or compact - using threads`)
+  return 'threads'
+}
+
 function parseInlineHide(value: string): InlineHide[] {
   const wanted = [...new Set(value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean))]
   const unknown = wanted.filter(v => !(INLINE_HIDE_VALUES as readonly string[]).includes(v))
@@ -221,6 +229,7 @@ export const config = {
     // Overrides the adapter's identity lookup; empty = use the lookup.
     inlineAgentAccountId: optional('AGENT_ACCOUNT_ID', '').trim(),
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
+    inlineView: parseInlineView(optional('INLINE_VIEW', '')),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',
     todoScan: optional('ENABLE_TODO_SCAN', 'true') !== 'false',
