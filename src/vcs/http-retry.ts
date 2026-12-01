@@ -9,7 +9,7 @@ export const OPTIONAL_RETRY_DELAYS_MS = [3_000, 8_000, 24_000]
 export const OPTIONAL_RETRY_BUDGET_MS = 30_000
 // A file the probes already found exists, so its fetch gets the whole optional schedule on a budget of its own.
 export const FOUND_FILE_RETRY_BUDGET_MS = 35_000
-const METHODS = new Set(['get', 'post', 'put', 'delete'])
+const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete'])
 
 interface HttpError {
   code?: string
@@ -123,4 +123,29 @@ export function withRetry<T extends object>(client: T, label: string, sleep: (ms
       }
     }
   })
+}
+
+interface VcsClientOptions<R extends object> {
+  lookupRetry?: boolean
+  // Hops to another host must not inherit the API client's baseURL or auth defaults.
+  redirectBase?: R
+  sleep?: (ms: number) => Promise<void>
+}
+
+// One factory so a new adapter cannot skip the policy; the budgets are separate so optional calls never spend a required call's waits.
+export function createVcsClients<T extends object, R extends object = object>(base: T, label: string, opts: VcsClientOptions<R> = {}) {
+  const { lookupRetry = true, redirectBase, sleep } = opts
+  const logged = withCallLog(base, label)
+  const optional = withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, lookupRetry ? OPTIONAL_RETRY_DELAYS_MS : undefined)
+  const redirectLogged = redirectBase ? withCallLog(redirectBase, label) : undefined
+  return {
+    required: withRetry(logged, label, sleep),
+    optional,
+    foundFile: lookupRetry ? withRetry(logged, label, sleep, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : optional,
+    mergeCheck: withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    // Best-effort lookup with its own instance, so repeated 429s on it never spend the required or lookup budgets.
+    identity: withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    redirect: redirectLogged && withRetry(redirectLogged, label, sleep),
+    mergeCheckRedirect: redirectLogged && withRetry(redirectLogged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+  }
 }

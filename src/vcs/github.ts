@@ -4,7 +4,7 @@ import { isContentFilterNotice } from '../review/content-filter.js'
 import { PrTooLargeError } from './adapter.js'
 import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR } from './adapter.js'
-import { withCallLog } from './http-retry.js'
+import { createVcsClients, withCallLog } from './http-retry.js'
 
 // Fail a hung request fast instead of stalling the whole run.
 const REQUEST_TIMEOUT_MS = 30_000
@@ -22,11 +22,12 @@ const MAX_CHANGED_FILES = 3000
 
 export class GitHubAdapter implements VCSAdapter {
   private readonly client: AxiosInstance
+  private readonly lookupClient: AxiosInstance
   private readonly owner: string
 
   constructor(baseUrl: string, owner: string, token: string, private readonly agentIdentity = '') {
     this.owner = owner
-    this.client = withCallLog(axios.create({
+    const base = axios.create({
       baseURL: baseUrl,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
@@ -35,7 +36,10 @@ export class GitHubAdapter implements VCSAdapter {
         'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type': 'application/json',
       },
-    }), 'github')
+    })
+    this.client = createVcsClients(base, 'github').required
+    // The instructions lookup keeps failing at once on a 5xx, as before; only required calls retry.
+    this.lookupClient = withCallLog(base, 'github')
   }
 
   async getPullRequestInfo(prId: string): Promise<PRInfo> {
@@ -117,7 +121,7 @@ export class GitHubAdapter implements VCSAdapter {
 
   async getRepoFileContent(filePath: string, ref?: string): Promise<string | null> {
     try {
-      const { data } = await this.client.get(this.contentsUrl(filePath), {
+      const { data } = await this.lookupClient.get(this.contentsUrl(filePath), {
         // Omitting ref makes GitHub resolve the repo's default branch
         params: ref ? { ref } : undefined,
         headers: { Accept: RAW_ACCEPT },

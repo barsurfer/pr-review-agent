@@ -18,7 +18,7 @@ import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
-import { withCallLog } from './http-retry.js'
+import { createVcsClients } from './http-retry.js'
 
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
 // size thresholds without adding review value (mirrors the context-fetch caps).
@@ -61,6 +61,10 @@ interface AzureCommitDiff {
 
 export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private readonly client: AxiosInstance
+  private readonly optionalClient: AxiosInstance
+  private readonly foundFileClient: AxiosInstance
+  private readonly mergeCheckClient: AxiosInstance
+  private readonly identityClient: AxiosInstance
   private readonly authHeader: string
   private repoSlug = ''
   private prId = ''
@@ -70,7 +74,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private readonly configuredAgentId: string
 
   // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
-  constructor(private readonly baseUrl: string, private readonly org: string, private readonly project: string, pat: string, accessToken = '', private readonly deltaIndex = false, private readonly pageSize = DIFF_PAGE_SIZE, agentAccountId = '') {
+  constructor(private readonly baseUrl: string, private readonly org: string, private readonly project: string, pat: string, accessToken = '', private readonly deltaIndex = false, private readonly pageSize = DIFF_PAGE_SIZE, agentAccountId = '', lookupRetry = true) {
     this.configuredAgentId = agentAccountId.trim().toLowerCase()
     // Auth precedence: AZURE_ACCESS_TOKEN (OAuth Bearer — e.g. an Azure Pipelines
     // System.AccessToken, no PAT needed) wins over AZURE_PAT (HTTP Basic with an
@@ -78,14 +82,19 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     this.authHeader = accessToken
       ? `Bearer ${accessToken}`
       : 'Basic ' + Buffer.from(`:${pat}`).toString('base64')
-    this.client = withCallLog(axios.create({
+    const clients = createVcsClients(axios.create({
       baseURL: `${baseUrl}/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git`,
       headers: {
         Authorization: this.authHeader,
         'Content-Type': 'application/json',
       },
       params: { 'api-version': '7.1' },   // required on every Azure DevOps call
-    }), 'azure')
+    }), 'azure', { lookupRetry })
+    this.client = clients.required
+    this.optionalClient = clients.optional
+    this.foundFileClient = clients.foundFile
+    this.mergeCheckClient = clients.mergeCheck
+    this.identityClient = clients.identity
     console.warn('Azure DevOps adapter is experimental (WIP) — validated live on cloud Services (reviews + reply flow); on-prem Server is unverified.')
   }
 
@@ -133,14 +142,14 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
 
   // Blob ids only, no file content: the target-merge check compares `index` lines, so one diffs/commits call per pinned diff is enough.
   async getPrDiffAt(sourceCommit: string, targetCommit: string): Promise<string> {
-    const src = await this.resolveCommit(sourceCommit, this.prHead)
-    const { changes } = await this.fetchCommitDiff(targetCommit, src, true)
+    const src = await this.resolveCommit(sourceCommit, this.prHead, this.mergeCheckClient)
+    const { changes } = await this.fetchCommitDiff(targetCommit, src, true, this.mergeCheckClient)
     return changes.map(blobOnlySection).join('')
   }
 
   async getCommitParents(commit: string): Promise<string[]> {
     const repo = this.getRepoSlug()
-    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/commits/${commit}`)
+    const { data } = await this.mergeCheckClient.get(`/repositories/${encodeURIComponent(repo)}/commits/${commit}`)
     return (data.parents ?? []).filter((p: unknown): p is string => typeof p === 'string')
   }
 
@@ -164,7 +173,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return data as string
   }
 
-  async getRepoFileContent(filePath: string, ref = 'HEAD'): Promise<string | null> {
+  async getRepoFileContent(filePath: string, ref = 'HEAD', opts?: { found?: boolean }): Promise<string | null> {
     const repo = this.getRepoSlug()
     const params: Record<string, string> = { path: withLeadingSlash(filePath) }
     // 'HEAD' is not an Azure version type — omit the descriptor to hit the default branch tip.
@@ -175,7 +184,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       params['versionDescriptor.versionType'] = /^[0-9a-f]{7,40}$/i.test(ref) ? 'commit' : 'branch'
     }
     try {
-      const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
+      const { data } = await (opts?.found ? this.foundFileClient : this.optionalClient).get(`/repositories/${encodeURIComponent(repo)}/items`, {
         params,
         headers: { Accept: 'text/plain' },
         responseType: 'text',
@@ -261,7 +270,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   async getAgentIdentity(): Promise<AgentIdentity> {
     try {
       // connectionData answers 400 to the instance's api-version 7.1, so the preview version is set per call.
-      const { data } = await this.client.get(`${this.baseUrl}/${encodeURIComponent(this.org)}/_apis/connectionData`, { params: { 'api-version': '7.1-preview' } })
+      const { data } = await this.identityClient.get(`${this.baseUrl}/${encodeURIComponent(this.org)}/_apis/connectionData`, { params: { 'api-version': '7.1-preview' } })
       const user = data?.authenticatedUser
       return { ids: lowerId(user?.id), names: typeof user?.providerDisplayName === 'string' && user.providerDisplayName ? [user.providerDisplayName.toLowerCase()] : [] }
     } catch (err: unknown) {
@@ -373,18 +382,18 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   /** Azure's diffs/commits requires full 40-char SHAs, but review footers carry an abbreviated
    *  hash. Resolve it by prefix-matching the commits reachable from `reachableFrom` — a full SHA
    *  we already hold (the current PR source commit) — then the PR's pushed heads. */
-  private async resolveCommit(ref: string, reachableFrom: string): Promise<string> {
+  private async resolveCommit(ref: string, reachableFrom: string, via: AxiosInstance = this.client): Promise<string> {
     if (/^[0-9a-f]{40}$/i.test(ref)) return ref
     const known = this.resolved.get(ref)
     if (known) return known
-    const full = await this.lookupCommit(ref, reachableFrom)
+    const full = await this.lookupCommit(ref, reachableFrom, via)
     this.resolved.set(ref, full)
     return full
   }
 
-  private async lookupCommit(ref: string, reachableFrom: string): Promise<string> {
+  private async lookupCommit(ref: string, reachableFrom: string, via: AxiosInstance): Promise<string> {
     const repo = this.getRepoSlug()
-    const { data }: { data: any } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
+    const { data }: { data: any } = await via.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
         'searchCriteria.itemVersion.version': reachableFrom,
         'searchCriteria.itemVersion.versionType': 'commit',
@@ -400,7 +409,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     // A rebase or force-push removes the reviewed head from the branch history; the PR's iterations still list it.
     let iterationHead: string | undefined
     try {
-      iterationHead = await this.findIterationHead(this.prId, ref)
+      iterationHead = await this.findIterationHead(this.prId, ref, via)
     } catch (err: unknown) {
       throw new Error(`${notFound}; PR iterations lookup failed (${(err as Error).message})`)
     }
@@ -408,9 +417,9 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return iterationHead
   }
 
-  private async findIterationHead(prId: string, prefix: string): Promise<string | undefined> {
+  private async findIterationHead(prId: string, prefix: string, via: AxiosInstance): Promise<string | undefined> {
     const repo = this.getRepoSlug()
-    const { data }: { data: any } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/iterations`)
+    const { data }: { data: any } = await via.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/iterations`)
     for (const iteration of data.value ?? []) {
       const id = iteration.sourceRefCommit?.commitId
       if (typeof id === 'string' && id.startsWith(prefix)) return id
@@ -436,7 +445,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   }
 
   /** GET diffs/commits and normalize to blob-only changes (folders/trees dropped). */
-  private async fetchCommitDiff(baseVersion: string, targetVersion: string, diffCommonCommit: boolean): Promise<AzureCommitDiff> {
+  private async fetchCommitDiff(baseVersion: string, targetVersion: string, diffCommonCommit: boolean, via: AxiosInstance = this.client): Promise<AzureCommitDiff> {
     const repo = this.getRepoSlug()
     const changes: AzureChange[] = []
     let baseCommit = baseVersion
@@ -447,7 +456,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     // Live Azure omits allChangesIncluded on every page but the last, so only an explicit true (or an empty page) ends the loop.
     for (let page = 0; ; page++) {
       if (page >= MAX_DIFF_PAGES) throw new DiffPageCapError(`diffs/commits still returned changes after ${MAX_DIFF_PAGES} pages`)
-      const { data }: { data: any } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/diffs/commits`, {
+      const { data }: { data: any } = await via.get(`/repositories/${encodeURIComponent(repo)}/diffs/commits`, {
         params: {
           baseVersion, baseVersionType: 'commit',
           targetVersion, targetVersionType: 'commit',
