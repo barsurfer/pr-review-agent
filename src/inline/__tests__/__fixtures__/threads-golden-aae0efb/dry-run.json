@@ -1,0 +1,293 @@
+{
+  "steps": [
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "8ac84bc9ce9e9659",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        },
+        {
+          "system": "3c4bdfdaba163339",
+          "user": "c8c709c6f3604662",
+          "schema": "40f6be83e39a3172",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "record": {
+        "run_id": "bitbucket-repo-7-a1b2c3d4e5f6",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REVIEW",
+        "skip_reason": null,
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 2000,
+          "output": 1000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 1098
+        },
+        "cost_usd": 0.0074,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": {
+          "input": 1000,
+          "output": 500
+        },
+        "judge_cost_usd": 0.0004,
+        "dry_run": true,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_status": "succeeded",
+        "verdict_score": 70,
+        "computed_score": 84,
+        "review_findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 1
+        },
+        "findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 1
+        },
+        "finding_scores": [
+          {
+            "title": "Pool leaks connections",
+            "severity": "HIGH",
+            "score": 8,
+            "file": "src/one.ts",
+            "lines": "5"
+          },
+          {
+            "title": "Missing null check on user",
+            "severity": "MEDIUM",
+            "score": 8,
+            "file": "src/two.ts",
+            "lines": "10"
+          },
+          {
+            "title": "Inconsistent naming",
+            "severity": "LOW",
+            "score": 8,
+            "file": "src/two.ts",
+            "lines": "20"
+          }
+        ],
+        "min_finding_score": 8,
+        "anchored_findings": [
+          {
+            "anchor": "src/one.ts:5",
+            "severity": "HIGH",
+            "type": "other",
+            "description": "Connections are never released."
+          },
+          {
+            "anchor": "src/two.ts:10",
+            "severity": "MEDIUM",
+            "type": "other",
+            "description": "The user can be null here."
+          },
+          {
+            "anchor": "src/two.ts:20",
+            "severity": "LOW",
+            "type": "other",
+            "description": "Mixed naming styles."
+          }
+        ],
+        "review_candidates": [
+          {
+            "id": "c0",
+            "origin": "review",
+            "severity": "HIGH",
+            "title": "Pool leaks connections",
+            "file": "src/one.ts",
+            "lines": "5",
+            "body": "Connections are never released."
+          },
+          {
+            "id": "c1",
+            "origin": "review",
+            "severity": "MEDIUM",
+            "title": "Missing null check on user",
+            "file": "src/two.ts",
+            "lines": "10",
+            "body": "The user can be null here."
+          },
+          {
+            "id": "c2",
+            "origin": "review",
+            "severity": "LOW",
+            "title": "Inconsistent naming",
+            "file": "src/two.ts",
+            "lines": "20",
+            "body": "Mixed naming styles."
+          }
+        ],
+        "judge_decisions": [
+          {
+            "candidate_id": "c0",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "HIGH",
+            "final_severity": "HIGH",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/one.ts",
+            "anchor_lines": "5"
+          },
+          {
+            "candidate_id": "c1",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "MEDIUM",
+            "final_severity": "MEDIUM",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/two.ts",
+            "anchor_lines": "10"
+          },
+          {
+            "candidate_id": "c2",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "LOW",
+            "final_severity": "LOW",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/two.ts",
+            "anchor_lines": "20"
+          }
+        ],
+        "judge_anomalies": {
+          "unknown_ids": 0,
+          "undecided": 0,
+          "duplicate_ids": 0,
+          "drop_without_evidence": 0
+        },
+        "judge_policy": {
+          "keep_minor": true,
+          "keep_unverified": true,
+          "file_context": false
+        },
+        "breadth_status": "disabled",
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": "disabled",
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "inline": {
+          "active": true,
+          "completed": false,
+          "identity": "api",
+          "summary_check": "missing",
+          "summary": "not_written",
+          "roots": {
+            "posted": 0,
+            "failed": 0,
+            "summary_only": {
+              "low": 1,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 0,
+            "posted": 0,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 0
+          },
+          "reply_usage": null,
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "outcome": "dry_run"
+        },
+        "jenkins": null,
+        "error": null
+      },
+      "dry": "\nStarting review for PR #7\nFetching PR info...\n  \"A change\" (feature/x → main)\nFetching diff...\nFetching changed files...\n  3 changed file(s), 3 reviewable\n  120 changed line(s), 120 reviewable\nLoading inline review state...\n  Summary missing, 0 finding thread(s), review 0 completed\nLoading prompt...\n  Prompt source: repo\nFetching file context...\n  Fetched full content for 0 file(s)\n  Estimated input: ~1,098 tokens  [prompt 5 | diff 1,094 | delta 0 | files 0 (0) | prev_reviews 0 (0) | replies 0 (0)]\nSending request to the model (claude-sonnet-5-5, maxRetries: 1)...\nReview received (1000 in / 500 out tokens, 3 findings)\n  Reviewer findings: 1H / 1M / 1L\nSending to judge (claude-haiku-5-5, maxRetries: 1)...\nJudge received (1000 in / 500 out tokens)\n  Judge notes (not posted): c0 validated → keep 8/10: ok\nc1 validated → keep 8/10: ok\nc2 validated → keep 8/10: ok\n  Judge finding scores: HIGH 8/10, MEDIUM 8/10, LOW 8/10\n  Code-change notes: 0 open thread(s) checked, 0 line, 0 file, 0 deleted, 0 unknown\n\n=== DRY RUN - Inline writes (not posted) ===\n\n--- root F1 at src/one.ts:5\n**HIGH – Pool leaks connections**\n\nConnections are never released.\n\n*Finding F1 | opened at a1b2c3d4e5f6 | claude-sonnet-5-5 | Build <commit>*\n\n--- root F2 at src/two.ts:10\n**MEDIUM – Missing null check on user**\n\nThe user can be null here.\n\n*Finding F2 | opened at a1b2c3d4e5f6 | claude-sonnet-5-5 | Build <commit>*\n\n--- summary\n### Review summary *(inline)*\n\nA judged summary long enough.\n\n### Findings\n**Open threads: resolve when fixed**\n\n- **HIGH – Pool leaks connections** (`src/one.ts:5@a1b2c3d4e5f6`) · F1 · [thread]((dry run))\n- **MEDIUM – Missing null check on user** (`src/two.ts:10@a1b2c3d4e5f6`) · F2 · [thread]((dry run))\n\n**Not posted as threads**\n\n- **LOW – Inconsistent naming** (`src/two.ts:20`) · no thread\n  Mixed naming styles.\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · 3 findings, 2 new threads · 2 open\n\n---\n*Inline review by review-bot (claude-sonnet-5-5) | Review 1 | Commit a1b2c3d4e5f6 | Build <commit>*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=c32da59836bf1811*\n\n=== End of inline writes ===\n\n\n=== Usage ===\n{\n  \"run_id\": \"bitbucket-repo-7-a1b2c3d4e5f6\",\n  \"timestamp\": \"2026-01-01T00:00:00.000Z\",\n  \"agent_version\": \"<version>\",\n  \"vcs\": \"bitbucket\",\n  \"workspace\": \"test\",\n  \"repo_slug\": \"repo\",\n  \"pr_id\": \"7\",\n  \"pr_author\": \"dev\",\n  \"source_commit\": \"a1b2c3d4e5f60000000000000000000000000000\",\n  \"source_branch\": \"feature/x\",\n  \"target_branch\": \"main\",\n  \"changed_files\": 3,\n  \"changed_lines\": 120,\n  \"diff_size\": {\n    \"files\": {\n      \"added\": 3,\n      \"modified\": 0,\n      \"deleted\": 0,\n      \"renamed\": 0\n    },\n    \"lines_added\": 120,\n    \"lines_removed\": 0,\n    \"reviewable_files\": 3,\n    \"reviewable_lines_added\": 120,\n    \"reviewable_lines_removed\": 0\n  },\n  \"context_files_fetched\": 0,\n  \"degraded\": false,\n  \"review_number\": 1,\n  \"action\": \"REVIEW\",\n  \"skip_reason\": null,\n  \"model\": \"claude-sonnet-5-5\",\n  \"effort\": null,\n  \"tokens\": {\n    \"input\": 2000,\n    \"output\": 1000,\n    \"cache_read\": 0,\n    \"cache_write\": 0,\n    \"estimated_input\": 1098\n  },\n  \"cost_usd\": 0.0074,\n  \"judge_model\": \"claude-haiku-5-5\",\n  \"judge_effort\": null,\n  \"judge_tokens\": {\n    \"input\": 1000,\n    \"output\": 500\n  },\n  \"judge_cost_usd\": 0.0004,\n  \"duration_ms\": 0,\n  \"dry_run\": true,\n  \"force\": \"off\",\n  \"prompt_source\": \"repo\",\n  \"agent_commit\": \"<commit>\",\n  \"prompt_hash\": \"10052f24e175\",\n  \"judge_prompt_hash\": \"3c4bdfdaba16\",\n  \"judge_status\": \"succeeded\",\n  \"verdict_score\": 70,\n  \"computed_score\": 84,\n  \"review_findings\": {\n    \"high\": 1,\n    \"medium\": 1,\n    \"low\": 1\n  },\n  \"findings\": {\n    \"high\": 1,\n    \"medium\": 1,\n    \"low\": 1\n  },\n  \"finding_scores\": [\n    {\n      \"title\": \"Pool leaks connections\",\n      \"severity\": \"HIGH\",\n      \"score\": 8,\n      \"file\": \"src/one.ts\",\n      \"lines\": \"5\"\n    },\n    {\n      \"title\": \"Missing null check on user\",\n      \"severity\": \"MEDIUM\",\n      \"score\": 8,\n      \"file\": \"src/two.ts\",\n      \"lines\": \"10\"\n    },\n    {\n      \"title\": \"Inconsistent naming\",\n      \"severity\": \"LOW\",\n      \"score\": 8,\n      \"file\": \"src/two.ts\",\n      \"lines\": \"20\"\n    }\n  ],\n  \"min_finding_score\": 8,\n  \"anchored_findings\": [\n    {\n      \"anchor\": \"src/one.ts:5\",\n      \"severity\": \"HIGH\",\n      \"type\": \"other\",\n      \"description\": \"Connections are never released.\"\n    },\n    {\n      \"anchor\": \"src/two.ts:10\",\n      \"severity\": \"MEDIUM\",\n      \"type\": \"other\",\n      \"description\": \"The user can be null here.\"\n    },\n    {\n      \"anchor\": \"src/two.ts:20\",\n      \"severity\": \"LOW\",\n      \"type\": \"other\",\n      \"description\": \"Mixed naming styles.\"\n    }\n  ],\n  \"review_candidates\": [\n    {\n      \"id\": \"c0\",\n      \"origin\": \"review\",\n      \"severity\": \"HIGH\",\n      \"title\": \"Pool leaks connections\",\n      \"file\": \"src/one.ts\",\n      \"lines\": \"5\",\n      \"body\": \"Connections are never released.\"\n    },\n    {\n      \"id\": \"c1\",\n      \"origin\": \"review\",\n      \"severity\": \"MEDIUM\",\n      \"title\": \"Missing null check on user\",\n      \"file\": \"src/two.ts\",\n      \"lines\": \"10\",\n      \"body\": \"The user can be null here.\"\n    },\n    {\n      \"id\": \"c2\",\n      \"origin\": \"review\",\n      \"severity\": \"LOW\",\n      \"title\": \"Inconsistent naming\",\n      \"file\": \"src/two.ts\",\n      \"lines\": \"20\",\n      \"body\": \"Mixed naming styles.\"\n    }\n  ],\n  \"judge_decisions\": [\n    {\n      \"candidate_id\": \"c0\",\n      \"reason_category\": \"validated\",\n      \"reclassified_from\": null,\n      \"action\": \"keep\",\n      \"original_severity\": \"HIGH\",\n      \"final_severity\": \"HIGH\",\n      \"score\": 8,\n      \"evidence\": \"src/one.ts:5\",\n      \"note\": \"ok\",\n      \"rewritten\": false,\n      \"anchor_source\": \"reviewer\",\n      \"anchor_file\": \"src/one.ts\",\n      \"anchor_lines\": \"5\"\n    },\n    {\n      \"candidate_id\": \"c1\",\n      \"reason_category\": \"validated\",\n      \"reclassified_from\": null,\n      \"action\": \"keep\",\n      \"original_severity\": \"MEDIUM\",\n      \"final_severity\": \"MEDIUM\",\n      \"score\": 8,\n      \"evidence\": \"src/one.ts:5\",\n      \"note\": \"ok\",\n      \"rewritten\": false,\n      \"anchor_source\": \"reviewer\",\n      \"anchor_file\": \"src/two.ts\",\n      \"anchor_lines\": \"10\"\n    },\n    {\n      \"candidate_id\": \"c2\",\n      \"reason_category\": \"validated\",\n      \"reclassified_from\": null,\n      \"action\": \"keep\",\n      \"original_severity\": \"LOW\",\n      \"final_severity\": \"LOW\",\n      \"score\": 8,\n      \"evidence\": \"src/one.ts:5\",\n      \"note\": \"ok\",\n      \"rewritten\": false,\n      \"anchor_source\": \"reviewer\",\n      \"anchor_file\": \"src/two.ts\",\n      \"anchor_lines\": \"20\"\n    }\n  ],\n  \"judge_anomalies\": {\n    \"unknown_ids\": 0,\n    \"undecided\": 0,\n    \"duplicate_ids\": 0,\n    \"drop_without_evidence\": 0\n  },\n  \"judge_policy\": {\n    \"keep_minor\": true,\n    \"keep_unverified\": true,\n    \"file_context\": false\n  },\n  \"breadth_status\": \"disabled\",\n  \"breadth_model\": null,\n  \"breadth_prompt_hash\": null,\n  \"breadth_tokens\": null,\n  \"breadth_cost_usd\": null,\n  \"second_look_status\": \"disabled\",\n  \"second_look_prompt_hash\": null,\n  \"second_look_tokens\": null,\n  \"second_look_cost_usd\": null,\n  \"untouched_files\": null,\n  \"recall_levers\": {\n    \"j_quality\": false,\n    \"sl_breadth\": false,\n    \"j_shown_anchor\": false,\n    \"b_priority\": false\n  },\n  \"touch_rate\": null,\n  \"delta\": null,\n  \"inline\": {\n    \"active\": true,\n    \"completed\": false,\n    \"identity\": \"api\",\n    \"summary_check\": \"missing\",\n    \"summary\": \"not_written\",\n    \"roots\": {\n      \"posted\": 0,\n      \"failed\": 0,\n      \"summary_only\": {\n        \"low\": 1,\n        \"no_line\": 0,\n        \"out_of_hunk\": 0,\n        \"old_side\": 0,\n        \"over_cap\": 0,\n        \"duplicate\": 0\n      }\n    },\n    \"suppressed\": {\n      \"open_duplicate\": 0,\n      \"resolved\": 0,\n      \"in_run_duplicate\": 0\n    },\n    \"raised_over_resolved\": 0,\n    \"answers\": {\n      \"threads\": 0,\n      \"posted\": 0,\n      \"failed\": 0,\n      \"deferred_cap\": 0,\n      \"limit_notes\": 0,\n      \"summary\": 0\n    },\n    \"reply_usage\": null,\n    \"untrusted_markers\": 0,\n    \"writes_reconciled\": 0,\n    \"rows_collapsed\": 0,\n    \"footer_lines_removed\": 0,\n    \"outcome\": \"dry_run\"\n  },\n  \"jenkins\": null,\n  \"error\": null\n}"
+    }
+  ],
+  "comments": [],
+  "edits": [],
+  "calls": [
+    "head",
+    "list"
+  ]
+}

@@ -1,0 +1,405 @@
+{
+  "steps": [
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "8ac84bc9ce9e9659",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "record": {
+        "run_id": "bitbucket-repo-7-a1b2c3d4e5f6",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "SKIP",
+        "skip_reason": "The model's safety filters declined the review; a notice was posted",
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 4000,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 1098
+        },
+        "cost_usd": 0.004,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": null,
+        "judge_cost_usd": null,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": null,
+        "judge_status": null,
+        "verdict_score": null,
+        "computed_score": null,
+        "review_findings": null,
+        "findings": null,
+        "finding_scores": null,
+        "min_finding_score": null,
+        "anchored_findings": null,
+        "review_candidates": null,
+        "judge_decisions": null,
+        "judge_anomalies": null,
+        "judge_policy": null,
+        "breadth_status": null,
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": null,
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "checked_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "content_filter": [
+          {
+            "stage": "review",
+            "signal": "native_refusal",
+            "native_finish_reason": "refusal"
+          }
+        ],
+        "inline": {
+          "active": true,
+          "completed": true,
+          "identity": "api",
+          "summary_check": "missing",
+          "summary": "created",
+          "roots": {
+            "posted": 0,
+            "failed": 0,
+            "summary_only": {
+              "low": 0,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 0,
+            "posted": 0,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 0
+          },
+          "reply_usage": null,
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "outcome": "written"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    },
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "8ac84bc9ce9e9659",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        },
+        {
+          "system": "3c4bdfdaba163339",
+          "user": "a50e54b6a1ec4118",
+          "schema": "40f6be83e39a3172",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "record": {
+        "run_id": "bitbucket-repo-7-bbbbbbbbbbbb",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "bbbbbbbbbbbb0000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REVIEW",
+        "skip_reason": null,
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 2000,
+          "output": 1000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 1098
+        },
+        "cost_usd": 0.0074,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": {
+          "input": 1000,
+          "output": 500
+        },
+        "judge_cost_usd": 0.0004,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_status": "succeeded",
+        "verdict_score": 70,
+        "computed_score": 88,
+        "review_findings": {
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "findings": {
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "finding_scores": [
+          {
+            "title": "Pool leaks connections",
+            "severity": "HIGH",
+            "score": 8,
+            "file": "src/one.ts",
+            "lines": "5"
+          }
+        ],
+        "min_finding_score": 8,
+        "anchored_findings": [
+          {
+            "anchor": "src/one.ts:5",
+            "severity": "HIGH",
+            "type": "other",
+            "description": "Connections are never released."
+          }
+        ],
+        "review_candidates": [
+          {
+            "id": "c0",
+            "origin": "review",
+            "severity": "HIGH",
+            "title": "Pool leaks connections",
+            "file": "src/one.ts",
+            "lines": "5",
+            "body": "Connections are never released."
+          }
+        ],
+        "judge_decisions": [
+          {
+            "candidate_id": "c0",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "HIGH",
+            "final_severity": "HIGH",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/one.ts",
+            "anchor_lines": "5"
+          }
+        ],
+        "judge_anomalies": {
+          "unknown_ids": 0,
+          "undecided": 0,
+          "duplicate_ids": 0,
+          "drop_without_evidence": 0
+        },
+        "judge_policy": {
+          "keep_minor": true,
+          "keep_unverified": true,
+          "file_context": false
+        },
+        "breadth_status": "disabled",
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": "disabled",
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "checked_commit": "bbbbbbbbbbbb0000000000000000000000000000",
+        "inline": {
+          "active": true,
+          "completed": true,
+          "identity": "api",
+          "summary_check": "valid",
+          "summary": "edited",
+          "roots": {
+            "posted": 1,
+            "failed": 0,
+            "summary_only": {
+              "low": 0,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 0,
+            "posted": 0,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 0
+          },
+          "reply_usage": null,
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "outcome": "written"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    }
+  ],
+  "comments": [
+    {
+      "id": 1,
+      "parentId": null,
+      "inline": null,
+      "resolved": false,
+      "authorIds": [
+        "acc-1"
+      ],
+      "body": "### Review summary *(inline)*\n\nA judged summary long enough.\n\n### Findings\n**Open threads: resolve when fixed**\n\n- **HIGH – Pool leaks connections** (`src/one.ts:5@bbbbbbbbbbbb`) · F1 · [thread](https://x/c/2)\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n- Review 2 · bbbbbbbbbbbb · 1 finding, 1 new thread · 1 open\n\n---\n*Inline review by review-bot (claude-sonnet-5-5) | Review 2 | Commit bbbbbbbbbbbb | Build <commit>*\n\n*inline-state v1 | n=2 | commits=a1b2c3d4e5f6,bbbbbbbbbbbb | sig=e31b41ccc1af5572*"
+    },
+    {
+      "id": 2,
+      "parentId": null,
+      "inline": {
+        "path": "src/one.ts",
+        "line": 5
+      },
+      "resolved": false,
+      "authorIds": [
+        "acc-1"
+      ],
+      "body": "**HIGH – Pool leaks connections**\n\nConnections are never released.\n\n*Finding F1 | opened at bbbbbbbbbbbb | claude-sonnet-5-5 | Build <commit>*"
+    }
+  ],
+  "edits": [
+    "### Review summary *(inline)*\n\n*Review not completed: content filter*\n\n**Automated review not completed**\n\nThe review model's safety filters declined to process this pull request, so no review was produced. This usually happens when a change includes code that resembles security-sensitive behaviour, for example collecting credentials from browser storage or replaying authentication headers.\n\nPlease take a look at those areas and consider a different approach, such as authenticating through the API layer or test fixtures. The next push will be reviewed again.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n\n---\n*Inline review by review-bot (claude-sonnet-5-5) | Review 1 | Commit a1b2c3d4e5f6 | Build <commit>*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=1b2958cd164da90b*",
+    "### Review summary *(inline)*\n\nA judged summary long enough.\n\n### Findings\n**Open threads: resolve when fixed**\n\n- **HIGH – Pool leaks connections** (`src/one.ts:5@bbbbbbbbbbbb`) · F1 · [thread](https://x/c/2)\n\n### Behavioral Diff\nNone.\n\n### Production Risk\nNone.\n\n### Unresolved Questions\nNone.\n\n### Merge Confidence: 70%\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n- Review 2 · bbbbbbbbbbbb · 1 finding, 1 new thread · 1 open\n\n---\n*Inline review by review-bot (claude-sonnet-5-5) | Review 2 | Commit bbbbbbbbbbbb | Build <commit>*\n\n*inline-state v1 | n=2 | commits=a1b2c3d4e5f6,bbbbbbbbbbbb | sig=e31b41ccc1af5572*"
+  ],
+  "calls": [
+    "head",
+    "list",
+    "head",
+    "list",
+    "head",
+    "summary",
+    "edit",
+    "head",
+    "list",
+    "head",
+    "list",
+    "head",
+    "root",
+    "head",
+    "list",
+    "head",
+    "edit"
+  ]
+}
