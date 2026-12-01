@@ -29,7 +29,8 @@ const cfg = vi.hoisted(() => ({
 vi.mock('../../config.js', () => ({ config: cfg, modelContextWindow: () => 1_000_000 }))
 vi.mock('../../prompt/loader.js', () => ({ loadPrompt: vi.fn() }))
 vi.mock('../../context/fetcher.js', () => ({ fetchContext: vi.fn() }))
-vi.mock('../../review/usage.js', async importOriginal => ({ ...(await importOriginal() as object), logUsageRecord: vi.fn() }))
+vi.mock('../../review/usage.js', async importOriginal => ({ ...(await importOriginal() as object), logUsageRecord: vi.fn(), getBuildCommit: () => 'aae0efb-dirty', getAgentVersion: () => '0.0.66' }))
+const real = await vi.importActual<typeof import('../../review/usage.js')>('../../review/usage.js')
 const completeStructured = vi.fn()
 const complete = vi.fn()
 vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn(() => ({ complete, completeStructured })) }))
@@ -43,6 +44,7 @@ import { renderReview, buildReviewFooter, type ReviewObject } from '../../review
 import { SUMMARY_HEADER } from '../markers.js'
 import { makeFake, ME, HEAD, type Fake } from './fake-bitbucket.js'
 
+// Build commit and version are pinned to the recording-time values because the state-line sig hashes text containing them.
 // Recorded once at aae0efb with RECORD_THREADS_GOLDEN=1 and compared read-only after that; it must never be re-recorded.
 const DIR = new URL('./__fixtures__/threads-golden-aae0efb/', import.meta.url)
 const HEAD_B = 'b'.repeat(12) + '0'.repeat(28)
@@ -110,7 +112,8 @@ const visible = (_k: string, v: unknown) => (v === undefined ? '<undefined>' : t
 const callsFrom = (from: number) => completeStructured.mock.calls.slice(from).map(([system, user, schema, opts]) => ({
   system: sha(system), user: sha(typeof user === 'string' ? user : JSON.stringify(user)), schema: sha(JSON.stringify(schema)), opts: JSON.parse(JSON.stringify(opts, visible)),
 }))
-const scrub = (s: string) => s.split(getBuildCommit()).join('<commit>').split(getAgentVersion()).join('<version>')
+// The usage record is built inside usage.ts, past the mock, so the real HEAD-dependent values need scrubbing too.
+const scrub = (s: string) => [getBuildCommit(), real.getBuildCommit()].reduce((a, c) => a.split(c).join('<commit>'), s).split(getAgentVersion()).join('<version>').split(real.getAgentVersion()).join('<version>')
 
 const logSpy = vi.spyOn(console, 'log')
 const warnSpy = vi.spyOn(console, 'warn')
