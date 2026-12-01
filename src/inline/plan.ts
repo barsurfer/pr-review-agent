@@ -18,22 +18,26 @@ export interface PlanInput {
   maxNewRoots?: number
 }
 
+export interface PlanOptions { anchors: boolean; cap: number; twinsAsRows: boolean; closed?: readonly MappedEntry[] }
+
 export interface PlannedRoot { id: string; finding: PlanFinding; path: string; line: number; was?: string }
 
 export interface RunPlan {
   create: PlannedRoot[]
   summaryOnly: { finding: PlanFinding; reason: SummaryOnlyReason }[]
   suppressed: { open: { finding: PlanFinding; id: string }[]; sameRun: { finding: PlanFinding; id: string }[]; resolved: { finding: PlanFinding; id: string }[] }
+  reopen?: { finding: PlanFinding; id: string }[]
 }
 
-export function planRun(input: PlanInput): RunPlan {
-  const cap = input.maxNewRoots ?? MAX_NEW_ROOTS_PER_RUN
+export function planRun(input: PlanInput, options?: PlanOptions): RunPlan {
+  const cap = options?.cap ?? input.maxNewRoots ?? MAX_NEW_ROOTS_PER_RUN
   const anchorOf = createAnchorer(input.diff)
   const open = input.entries.filter(m => !m.entry.resolved)
   const planned: MappedEntry[] = []
   const resolved = input.entries.filter(m => m.entry.resolved)
   const plan: RunPlan = {
     create: [], summaryOnly: [], suppressed: { open: [], sameRun: [], resolved: [] },
+    ...(options?.closed ? { reopen: [] } : {}),
   }
   let k = input.nextK
   // Highest severity first so the per-run cap drops the least important findings; the sort is stable.
@@ -43,8 +47,11 @@ export function planRun(input: PlanInput): RunPlan {
     const dup = open.find(m => matches(m, f, 'open'))
     if (dup) { plan.suppressed.open.push({ finding: f, id: dup.entry.id }); continue }
     // A same-run twin gets no thread but stays a summary-only row, because the strict title match can still join two distinct findings.
-    const twin = planned.find(m => matches(m, f, 'resolved'))
+    const twin = options?.twinsAsRows ? undefined : planned.find(m => matches(m, f, 'resolved'))
     if (twin) { plan.suppressed.sameRun.push({ finding: f, id: twin.entry.id }); plan.summaryOnly.push({ finding: f, reason: 'duplicate' }); continue }
+
+    const back = options?.closed?.find(m => matches(m, f, 'resolved'))
+    if (back && !plan.reopen!.some(r => r.id === back.entry.id)) { plan.reopen!.push({ finding: f, id: back.entry.id }); continue }
 
     let was: string | undefined
     const hits = resolved.filter(m => matches(m, f, 'resolved'))
@@ -55,7 +62,7 @@ export function planRun(input: PlanInput): RunPlan {
     }
 
     if (f.severity === 'LOW' && !input.lowThreads) { plan.summaryOnly.push({ finding: f, reason: 'low' }); continue }
-    const a = anchorOf(f.file, f.lines)
+    const a = options && !options.anchors ? { ok: true as const, path: f.file ?? '', line: 0 } : anchorOf(f.file, f.lines)
     if (!a.ok) { plan.summaryOnly.push({ finding: f, reason: a.reason }); continue }
     if (plan.create.length >= cap) { plan.summaryOnly.push({ finding: f, reason: 'over_cap' }); continue }
     const root: PlannedRoot = { id: `F${k++}`, finding: f, path: a.path, line: a.line, ...(was ? { was } : {}) }

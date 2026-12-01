@@ -4,7 +4,8 @@ import { isTrusted } from './identity.js'
 import { parseRootMarker } from './markers.js'
 import { decide, selectBatch, targetOf, threadView, type ThreadView } from './replies.js'
 import type { CodeSince } from './match.js'
-import { runFindingReplies, runSummaryReplies, type CallArgs } from './replies-call.js'
+import { runFindingReplies, runSummaryReplies, type CallArgs, type ValidAnswer } from './replies-call.js'
+import type { AppliedDecision, DecisionLog } from './compact-replies.js'
 import type { PlannedAnswer, PlannedNote } from './writer.js'
 import { REPLY_DECLINED_TEXT } from '../review/content-filter.js'
 
@@ -18,6 +19,8 @@ export interface ReplyPlanInput {
   maxFinding: number
   maxSummary: number
   skipDirected?: boolean
+  mentionOnly?: boolean
+  summaryRun?: (view: ThreadView) => Promise<{ answer: ValidAnswer | null; usage: LLMUsage; decisions?: AppliedDecision[]; log?: DecisionLog[] }>
   status?: (v: ThreadView) => Promise<CodeSince>
   call: CallArgs
 }
@@ -32,6 +35,8 @@ export interface ReplyPlan {
   callFailed: boolean
   error?: Error
   declined: ContentFilterError[]
+  decisions?: AppliedDecision[]
+  decisionLog?: DecisionLog[]
 }
 
 const usageOf = (err: unknown): LLMUsage | undefined => (err as { usage?: LLMUsage } | null)?.usage
@@ -47,7 +52,7 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
     // A marker-shaped root by anyone else is not our finding, so its thread is never answered.
     if (target !== 'summary' && !isTrusted(input.who.ids, t.root.authorIds)) continue
     if (target !== 'summary' && !parseRootMarker(t.root.body)) continue
-    const view = threadView(t, target, input.who, input.skipDirected)
+    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly)
     views.push(view)
     if (!t.resolved) open.add(target)
   }
@@ -118,9 +123,10 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
   }
   if (summaryView) {
     try {
-      const r = await runSummaryReplies({ ...input.call, view: summaryView })
+      const r: Awaited<ReturnType<NonNullable<ReplyPlanInput['summaryRun']>>> = input.summaryRun ? await input.summaryRun(summaryView) : await runSummaryReplies({ ...input.call, view: summaryView })
       usages.push(r.usage)
       if (r.answer) { plan.answers.push(r.answer); plan.summaryAnswered = true }
+      if (r.decisions || r.log) { plan.decisions = r.decisions ?? []; plan.decisionLog = r.log ?? [] }
     } catch (err: unknown) {
       const u = usageOf(err)
       if (u) usages.push(u)

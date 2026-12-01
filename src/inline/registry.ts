@@ -1,6 +1,7 @@
 import type { MarkedThread } from '../vcs/adapter.js'
 import { SUMMARY_HEADER, LEGACY_HEADER_LINE, LEGACY_HEADER_TAG, parseRootMarker, parseAnswerMarker, parseNoteMarker, lastNonEmptyLine } from './markers.js'
 import { verify } from './state.js'
+import { COMPACT_HEADER } from './compact-rows.js'
 import { parseRows } from './rows.js'
 import { isTrusted } from './identity.js'
 import type { IdentityResult } from './identity.js'
@@ -23,10 +24,15 @@ export const isInlineMarked = (body: string): boolean => parseRootMarker(body) !
 
 export type SummarySelection =
   | { kind: 'none' }
-  | { kind: 'found'; comment: Root; check: 'valid' | 'tampered'; state?: SummaryState; extras: number }
+  | { kind: 'found'; comment: Root; check: 'valid' | 'tampered'; state?: SummaryState; extras: number; compact?: true }
 
-function strictlyValid(body: string, agentId: string): SummaryState | null {
+// A compact summary may be signed by any id the agent is known by, so the signing id is not pinned to the first.
+function strictlyValid(body: string, agentId: string, ids: readonly string[]): SummaryState | null {
   const lines = body.replace(/\r\n/g, '\n').split('\n')
+  if (lines[0] === COMPACT_HEADER) {
+    for (const id of ids) { const s = verify(body, id); if (s) return s }
+    return null
+  }
   if (lines[0] !== SUMMARY_HEADER && (lines[0] !== LEGACY_HEADER_LINE || lines[1]?.trimEnd() !== LEGACY_HEADER_TAG)) return null
   return verify(body, agentId)
 }
@@ -38,10 +44,11 @@ export function selectSummary(threads: readonly MarkedThread[], identity: OkIden
     .sort((a, b) => a.seq - b.seq)
   if (candidates.length === 0) return { kind: 'none' }
   const comment = candidates[0]
-  const state = strictlyValid(comment.body, identity.agentId)
+  const state = strictlyValid(comment.body, identity.agentId, identity.ids)
+  const compact = firstLine(comment.body) === COMPACT_HEADER ? { compact: true as const } : {}
   return state
-    ? { kind: 'found', comment, check: 'valid', state, extras: candidates.length - 1 }
-    : { kind: 'found', comment, check: 'tampered', extras: candidates.length - 1 }
+    ? { kind: 'found', comment, check: 'valid', state, extras: candidates.length - 1, ...compact }
+    : { kind: 'found', comment, check: 'tampered', extras: candidates.length - 1, ...compact }
 }
 
 const FIRST_LINE_RE = /^\*\*(HIGH|MEDIUM|LOW) – (.+?)\*\*(?: \(was (F[1-9][0-9]{0,5}), dismissed\))?$/

@@ -5,7 +5,7 @@
 import { config } from '../config.js'
 import { breadthPass } from './breadth-pass.js'
 import { fetchContext, type FileContext } from '../context/fetcher.js'
-import { runReview, runJudge } from './client.js'
+import { runReview, runJudge, PRIOR_STATUS_ADDON, type ConfirmInput } from './client.js'
 import { ContentFilterError } from '../llm/shared.js'
 import { noteContentFilter } from './content-filter.js'
 import type { JudgeOptions } from './judge-decisions.js'
@@ -26,6 +26,8 @@ const BUNDLE_NOTE_RESERVE_CHARS = 1500
 
 // A legacy_pr fallback keeps ctx.inline set but runs the legacy flow, which must stay unchanged.
 export const inlineActive = (ctx: ReviewContext): boolean => ctx.inline?.record?.().active === true
+
+export const inlineCompact = (ctx: ReviewContext): boolean => ctx.inline?.compact === true
 
 export type BundledOutcome = { ok: true } | { ok: false; reason: string; filtered?: true }
 
@@ -72,6 +74,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
   let judged = false
   const sanity = { retried: false, degenerate_after_retry: false, reasons: [] as string[] }
   const deltaStats = { resolved: 0, still_open: 0, new_findings: 0 }
+  const priorStatus: NonNullable<ReviewContext['priorStatus']> = []
   let sawDelta = false
 
   for (const [i, bundle] of plan.bundles.entries()) {
@@ -102,8 +105,10 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
     content += `\n\n## BUNDLED REVIEW\nThis PR is too large for one pass. You are reviewing bundle ${i + 1} of ${plan.bundles.length}; the diff contains only: ${bundle.files.slice(0, 40).join(', ')}${bundle.files.length > 40 ? ', ...' : ''}. Review only these files and do not flag code you cannot see. Leave \`can_be_split\` empty.`
 
     const prior = ctx.inline?.priorFor(bundle.files)
+    const claimIds = prior ? ctx.inline?.claimIdsFor?.(bundle.files) ?? [] : []
+    if (claimIds.length > 0) content += PRIOR_STATUS_ADDON
     // Padding (false, undefined) keeps `prior` at argument 16 without enabling the recommendation or cache.
-    const inlineTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?] = prior ? [false, undefined, prior] : []
+    const inlineTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?] = prior ? (claimIds.length > 0 ? [false, undefined, prior, claimIds] : [false, undefined, prior]) : []
 
     // Same backstop as CALL_MODEL: the chars/4 estimate can under-count, so on a context-length
     // rejection drop this bundle's file contexts and retry diff-only; if the diff alone won't fit,
@@ -152,6 +157,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
       console.log('  Reviewer: NO_CHANGE for this bundle')
       continue
     }
+    if (result.priorStatus) priorStatus.push(...result.priorStatus)
     if (result.review?.delta_stats) {
       sawDelta = true
       deltaStats.resolved += result.review.delta_stats.resolved
@@ -162,11 +168,12 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
     let text = result.text
     const found = result.review ? countFindings(result.review) : { high: 0, medium: 0, low: 0 }
     console.log(`  Reviewer findings: ${found.high}H / ${found.medium}M / ${found.low}L`)
+    const confirm = result.priorStatus ? ctx.inline?.confirmFor?.({ priorStatus: result.priorStatus, candidates: result.review?.findings ?? [], files: bundle.files }) : undefined
     if (config.judge.model && result.review && found.high + found.medium + found.low > 0) {
       // Shown-context anchors need per-pass provenance a bundle does not carry, so only the quality flag is forwarded here.
       const open = ctx.inline?.judgeOpenFor?.(bundle.files)
       const quality = config.judge.quality ? { quality: true } : undefined
-      const judgeTail: [number?, JudgeOptions?, { block: string }?, boolean?] = inlineActive(ctx) ? [undefined, quality, open, true] : open ? [undefined, quality, open] : quality ? [undefined, quality] : []
+      const judgeTail: [number?, JudgeOptions?, { block: string }?, (boolean | 'undecided')?, ConfirmInput?] = inlineActive(ctx) ? (inlineCompact(ctx) ? [undefined, quality, open, 'undecided', confirm] : [undefined, quality, open, true]) : open ? [undefined, quality, open] : quality ? [undefined, quality] : []
       let judgeRefused = false
       try {
         const verdict = await runJudge(
@@ -182,6 +189,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
         judgeUsage.output_tokens += verdict.usage.output_tokens
         if (verdict.usage.cost_usd !== undefined) judgeUsage.cost_usd = (judgeUsage.cost_usd ?? 0) + verdict.usage.cost_usd
         judgeScores.push(...(verdict.scores ?? []))
+        if (confirm) ctx.inline?.noteConfirmations?.(confirm.ids, verdict.confirmations ?? [])
         if (verdict.retryRefusal) noteContentFilter(ctx, 'judge', verdict.retryRefusal, i + 1)
         if (verdict.sanity) {
           sanity.retried ||= verdict.sanity.retried
@@ -211,6 +219,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
   ctx.remainderRequests = ctx.remainderRequests?.filter(r => !judgeRequests.includes(r.usage))
 
   ctx.declinedBundles = declined || undefined
+  if (priorStatus.length > 0) ctx.priorStatus = priorStatus
 
   if (!reviews.length) {
     if (declined > 0) return { ok: false, reason: 'every bundle was declined by the content filter', filtered: true }

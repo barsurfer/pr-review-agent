@@ -15,7 +15,29 @@ export interface InlineEngine {
   judgeOpenFor?(files: string[]): { block: string } | undefined
   replyUsage?: LLMUsage
   openAnchors?: Array<{ file: string; lines?: string }>
+  compact?: boolean
+  claimIdsFor?(files?: string[]): string[]
+  confirmFor?(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[] } | undefined
+  noteConfirmations?(ids: readonly string[], entries: readonly Confirmation[] | undefined): void
   record(): InlineRecord
+}
+
+export interface PriorStatus { id: string; status: 'fixed' | 'still_open'; evidence: string }
+export interface Confirmation { id: string; verdict: 'confirmed' | 'not_fixed' | 'unsure'; evidence: string }
+
+export interface CompactRecord {
+  rows: { open: number; fixed: number; ignored: number }
+  new: number
+  reopened: number
+  ledger_entries: number
+  dropped: number
+  ledger_full?: true
+  unlisted: number
+  salvaged?: true
+  refreshed?: true
+  fixed_claims: Array<{ id: string; accepted: boolean; reason: string }>
+  fixed_confirm?: { status: 'succeeded' | 'failed' | 'refused'; model: string; tokens: { input: number; output: number } | null; cost_usd: number | null }
+  decisions: Array<{ id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string }>
 }
 
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW'
@@ -36,6 +58,8 @@ export interface ThreadEntry {
   url: string
   resolved: boolean
   humanComments: number
+  titleless?: true
+  compact?: true
 }
 
 export interface SummaryState { n: number; commits: string[] }
@@ -67,4 +91,6 @@ export interface InlineRecord {
   head_moved_at?: string
   footer_lines_removed?: number
   section_rows_hidden?: number
+  view?: 'compact'
+  compact?: CompactRecord
 }

@@ -1,0 +1,276 @@
+import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn() }))
+vi.mock('../../review/client.js', () => ({ getReplyPrompt: () => 'reply prompt' }))
+import { confirmBlock, foldRecorded, gateClaims, priorBlock } from '../compact.js'
+import { answerText, gateDecisions, sentences, type RawDecision } from '../compact-replies.js'
+import { recordedLine, type Finding } from '../compact-rows.js'
+import { planRun } from '../plan.js'
+import { matches, type MappedEntry } from '../match.js'
+import { entryOf } from '../compact.js'
+import { buildAnswerMarker } from '../markers.js'
+import type { ThreadView, Question } from '../replies.js'
+
+const BASE = 'a1b2c3d4e5f6'
+const ROW: Finding = { id: 'F1', k: 1, severity: 'HIGH', found: 1, status: 'open', title: 'Null dereference', file: 'src/config.ts', lines: '40-44', base: BASE, body: 'cfg can be undefined.' }
+const section = (file: string, hunk: string): string => `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n${hunk}\n`
+const gate = (delta: string, evidence: string, over: Partial<Finding> = {}, candidates: Array<{ title: string; file?: string; lines?: string }> = []) =>
+  gateClaims({ claims: [{ id: 'F1', evidence }], rows: new Map([['F1', { ...ROW, ...over }]]), deltaDiff: delta, deltaBase: BASE, candidates })[0]
+
+describe('G2 and G3', () => {
+  const fix = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+
+  it('accepts a quoted added line inside the range', () => {
+    expect(gate(fix, 'if (!cfg) return DEFAULTS')).toMatchObject({ reason: 'ok', file: 'src/config.ts' })
+  })
+
+  it('strips the gutter and the sign from the evidence', () => {
+    expect(gate(fix, '  42 +if (!cfg) return DEFAULTS').reason).toBe('ok')
+    expect(gate(fix, '+  if (!cfg)   return DEFAULTS').reason).toBe('ok')
+  })
+
+  it('accepts the edge at three lines and rejects four', () => {
+    expect(gate(section('src/config.ts', '@@ -47,1 +47,1 @@\n-old\n+const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('ok')
+    expect(gate(section('src/config.ts', '@@ -48,1 +48,1 @@\n-old\n+const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('g3')
+    expect(gate(section('src/config.ts', '@@ -37,1 +37,1 @@\n-old\n+const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('ok')
+    expect(gate(section('src/config.ts', '@@ -36,1 +36,1 @@\n-old\n+const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('g3')
+  })
+
+  it('compares a removed line by its old-side number', () => {
+    expect(gate(section('src/config.ts', '@@ -43,1 +43,0 @@\n-const risky = cfg.timeout'), 'const risky = cfg.timeout').reason).toBe('ok')
+  })
+
+  it('rejects evidence that is not a changed line or is too short', () => {
+    expect(gate(fix, 'something else entirely').reason).toBe('g3')
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+x = 1'), 'x = 1').reason).toBe('g3')
+  })
+
+  it('rejects a row whose base is not the delta base', () => {
+    expect(gate(fix, 'if (!cfg) return DEFAULTS', { base: 'ffffffffffff' }).reason).toBe('g3')
+  })
+
+  it('rejects a row without lines or without the file in the delta', () => {
+    expect(gate(fix, 'if (!cfg) return DEFAULTS', { lines: undefined }).reason).toBe('g2')
+    expect(gate(section('src/other.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS'), 'if (!cfg) return DEFAULTS').reason).toBe('g2')
+  })
+
+  it('follows a rename and maps the range through earlier hunks', () => {
+    const renamed = `diff --git a/src/config.ts b/src/settings.ts\nsimilarity index 90%\nrename from src/config.ts\nrename to src/settings.ts\n--- a/src/config.ts\n+++ b/src/settings.ts\n@@ -1,0 +1,10 @@\n${Array.from({ length: 10 }, (_, i) => `+line ${i}`).join('\n')}\n@@ -42,1 +52,1 @@\n-old\n+if (!cfg) return DEFAULTS\n`
+    expect(gate(renamed, 'if (!cfg) return DEFAULTS')).toMatchObject({ reason: 'ok', file: 'src/settings.ts' })
+  })
+})
+
+describe('G4', () => {
+  const fix = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+  it('rejects a claim the same run also reported again', () => {
+    expect(gate(fix, 'if (!cfg) return DEFAULTS', {}, [{ title: 'Null dereference', file: 'src/config.ts', lines: '42' }]).reason).toBe('g4')
+    expect(gate(fix, 'if (!cfg) return DEFAULTS', {}, [{ title: 'Unrelated thing', file: 'src/other.ts', lines: '42' }]).reason).toBe('ok')
+  })
+})
+
+describe('confirm block and prior block', () => {
+  it('names the finding, the evidence and the file section', () => {
+    const block = confirmBlock([{ row: ROW, evidence: 'if (!cfg) return `x`', section: 'diff --git a/x b/x\n+```\n', base: BASE }])
+    expect(block).toContain('## Fixed Claims to Confirm')
+    expect(block).toContain(`### F1 · HIGH · src/config.ts:40-44 (as of ${BASE})`)
+    expect(block).toContain("Reviewer's evidence (a changed line): `if (!cfg) return 'x'`")
+    expect(block).toContain('````diff')
+  })
+
+  it('lists open and ignored rows with ids and leaves fixed rows out', () => {
+    const rows: Finding[] = [ROW, { ...ROW, id: 'F2', k: 2, status: 'fixed', closed: 2 }, { ...ROW, id: 'F3', k: 3, status: 'ignored', closed: 1, severity: 'LOW' }, { ...ROW, id: 'F4', k: 4, title: undefined }]
+    const p = priorBlock(rows, 2, BASE)!
+    expect(p.ids).toEqual(['F1'])
+    expect(p.block).toContain('[F1] HIGH · src/config.ts:40-44 · Null dereference: cfg can be undefined.')
+    expect(p.block).toContain('[F3] LOW')
+    expect(p.block).not.toContain('F2')
+    expect(p.block).not.toContain('F4')
+    expect(priorBlock(rows, 2, BASE, ['src/other.ts'])).toBeUndefined()
+  })
+})
+
+describe('foldRecorded', () => {
+  const rows = (): Finding[] => [{ ...ROW }, { ...ROW, id: 'F2', k: 2, status: 'fixed', closed: 1 }]
+  const answer = (id: string, line: string) => ({ id, body: `text\n\n${line}\n\n${buildAnswerMarker('summary', id)}` })
+  const ignore = recordedLine(ROW, { action: 'ignored', by: 'Jane', commentId: '9', quote: 'We keep F1.' })
+  const reopen = recordedLine({ ...ROW, id: 'F2' }, { action: 'reopened', by: 'Jane', commentId: '10', quote: 'F2 is not fixed.' })
+
+  it('applies answers newer than seen once, in order, and reports the new seen', () => {
+    const r = rows()
+    expect(foldRecorded(r, [answer('20', ignore), answer('21', reopen)], 0, 3)).toEqual({ seen: 21, applied: 2 })
+    expect(r[0]).toMatchObject({ status: 'ignored', by: 'Jane', closed: 3, reason: 'We keep F1.' })
+    expect(r[1]).toMatchObject({ status: 'reopened', by: 'Jane', closed: 3 })
+    expect(foldRecorded(r, [answer('20', ignore), answer('21', reopen)], 21, 3)).toEqual({ seen: 21, applied: 0 })
+  })
+
+  it('skips an answer at or below seen and a decision that no longer fits the row', () => {
+    const r = rows()
+    expect(foldRecorded(r, [answer('20', ignore)], 20, 3).applied).toBe(0)
+    expect(r[0].status).toBe('open')
+    expect(foldRecorded(r, [answer('30', reopen), answer('31', reopen)], 0, 3).applied).toBe(1)
+  })
+})
+
+describe('plan options', () => {
+  const entry = (f: Finding): MappedEntry => ({ entry: entryOf(f), loc: { file: f.file ?? '', line: 42, g: 0, mapped: true } })
+  const kept = { severity: 'HIGH' as const, title: 'Null dereference', body: 'b', file: 'src/config.ts', lines: '42' }
+
+  it('without options nothing changes, and with them twins become rows and no anchor is needed', () => {
+    const twins = [kept, { ...kept }]
+    const legacy = planRun({ findings: twins, entries: [], diff: '', nextK: 1, lowThreads: true })
+    expect(legacy.create).toHaveLength(0)
+    const compact = planRun({ findings: twins, entries: [], diff: '', nextK: 5, lowThreads: true }, { anchors: false, cap: Infinity, twinsAsRows: true })
+    expect(compact.create.map(r => r.id)).toEqual(['F5', 'F6'])
+    expect(compact.reopen).toBeUndefined()
+  })
+
+  it('a finding strictly matching a closed row reopens it, an open row suppresses it, an ignored one re-raises only when higher', () => {
+    const closed = entry({ ...ROW, status: 'fixed', closed: 2 })
+    const opts = (c: MappedEntry[]) => ({ anchors: false, cap: Infinity, twinsAsRows: true, closed: c })
+    expect(planRun({ findings: [kept], entries: [], diff: '', nextK: 9, lowThreads: true }, opts([closed])).reopen).toEqual([{ finding: kept, id: 'F1' }])
+    expect(planRun({ findings: [kept], entries: [entry(ROW)], diff: '', nextK: 9, lowThreads: true }, opts([])).suppressed.open).toHaveLength(1)
+    const ignored = entry({ ...ROW, status: 'ignored', closed: 1, severity: 'MEDIUM' })
+    expect(planRun({ findings: [{ ...kept, severity: 'MEDIUM' }], entries: [ignored], diff: '', nextK: 9, lowThreads: true }, opts([])).suppressed.resolved).toHaveLength(1)
+    expect(planRun({ findings: [kept], entries: [ignored], diff: '', nextK: 9, lowThreads: true }, opts([])).create[0]).toMatchObject({ id: 'F9', was: 'F1' })
+  })
+
+  it('a title-less entry matches by file and line only', () => {
+    const bare = entry({ ...ROW, title: undefined })
+    expect(matches(bare, { title: 'anything at all', file: 'src/config.ts', lines: '45' }, 'open')).toBe(true)
+    expect(matches(bare, { title: 'anything at all', file: 'src/config.ts', lines: '80' }, 'open')).toBe(false)
+    expect(matches(bare, { title: 'anything at all', file: 'src/other.ts', lines: '42' }, 'open')).toBe(false)
+    expect(matches(bare, { title: 'anything at all', file: 'src/config.ts' }, 'open')).toBe(false)
+  })
+})
+
+// --- decisions ---
+
+const q = (id: string, seq: number, body: string, author = 'Jane Doe'): Question => ({ id, seq, author, body, createdOn: '' })
+const view = (questions: Question[], extra: Partial<ThreadView> = {}): ThreadView => ({
+  target: 'summary', rootId: '1', rootBody: '', comments: questions.map(x => ({ id: x.id, seq: x.seq, body: x.body, author: x.author, authorIds: ['dev'], createdOn: '' })),
+  questions, pending: questions, used: 0, noted: false, ...extra,
+})
+const rows: Finding[] = [
+  { ...ROW, id: 'F1', k: 1, title: 'Null dereference when the config file is missing', file: 'src/config.ts' },
+  { ...ROW, id: 'F3', k: 3, severity: 'LOW', title: 'Timeout is a magic number', file: 'src/net/client.ts', lines: '17' },
+  { ...ROW, id: 'F5', k: 5, title: 'Config cache never expires', file: 'src/cache/config-cache.ts', lines: '9' },
+  { ...ROW, id: 'F8', k: 8, status: 'fixed', closed: 2, title: 'Old fixed thing', file: 'src/old.ts' },
+]
+const decide = (over: Partial<RawDecision> & { id: string }): RawDecision => ({ action: 'ignore', comment_id: '10', matched_by: 'id', quote: '', ...over })
+const run = (raw: RawDecision[], body: string, extra: Partial<ThreadView> = {}) => gateDecisions({ raw, view: view([q('10', 10, body)], extra), throughId: '10', findings: rows, isAgent: () => false })
+
+describe('D1 to D6', () => {
+  it('records an ignore by id, with the leading mention stripped and the sentence as the reason', () => {
+    const out = run([decide({ id: 'F3', quote: 'F3 stays, by design.' })], '@review-bot F3 stays, by design. Thanks')
+    expect(out.applied).toEqual([{ id: 'F3', action: 'ignored', by: 'Jane Doe', commentId: '10', quote: 'F3 stays, by design.' }])
+    expect(out.log[0]).toMatchObject({ accepted: true, reason: 'ok' })
+  })
+
+  it.each([
+    ["don't ignore F3", "Please don't ignore F3."],
+    ['should we ignore F3?', 'Should we ignore F3?'],
+    ['can we ignore F3?', 'Can we ignore F3?'],
+    ['maybe ignore F3', 'Maybe ignore F3.'],
+    ['F3 should not be ignored', 'F3 should not be ignored.'],
+    ['a hedge', 'We could leave F3 as it is.'],
+    ['if', 'If it is cheap, skip F3.'],
+  ])('vetoes %s', (_n, text) => {
+    const out = run([decide({ id: 'F3', quote: text })], `@review-bot ${text}`)
+    expect(out.applied).toEqual([])
+    expect(out.log[0].reason).toBe('d4')
+  })
+
+  it.each([['We won\'t fix F3, by design.'], ['F3 is not an issue.'], ['Leave F3 alone, it is accepted risk.']])('passes %s', text => {
+    expect(run([decide({ id: 'F3', quote: text })], `@review-bot ${text}`).applied).toHaveLength(1)
+  })
+
+  it('D1: the comment must be a pending question at or before through', () => {
+    expect(run([decide({ id: 'F3', comment_id: '99', quote: 'F3 stays.' })], 'F3 stays.').log[0].reason).toBe('d1')
+    expect(run([decide({ id: 'F77', quote: 'F3 stays.' })], 'F3 stays.').log[0].reason).toBe('d1')
+  })
+
+  it('D2: an id the comment does not name, or names another, is rejected', () => {
+    expect(run([decide({ id: 'F3', quote: 'F5 stays, by design.' })], 'F5 stays, by design.').log[0].reason).toBe('d2')
+    expect(run([decide({ id: 'F3', matched_by: 'title', quote: 'F5 stays, by design.' })], 'F5 stays, by design.').log[0].reason).toBe('d2')
+    expect(run([decide({ id: 'F3', quote: 'The timeout stays.' })], 'The timeout stays.').log[0].reason).toBe('d2')
+  })
+
+  it('D2 file: the comment must contain the basename', () => {
+    expect(run([decide({ id: 'F3', matched_by: 'file', quote: 'client.ts stays as it is.' })], 'client.ts stays as it is.').applied).toHaveLength(1)
+    expect(run([decide({ id: 'F3', matched_by: 'file', quote: 'That one stays as it is.' })], 'That one stays as it is.').log[0].reason).toBe('d2')
+  })
+
+  it('D2/D3 keep inline code in the sentence, so a backticked id still counts', () => {
+    expect(run([decide({ id: 'F3', quote: 'We keep `F3` as is.' })], 'We keep `F3` as is.').applied).toHaveLength(1)
+  })
+
+  it('D2 file: a basename shared by two titled rows needs the parent directory too', () => {
+    const twins: Finding[] = [
+      { ...ROW, id: 'F1', title: 'First', file: 'src/a/index.ts' },
+      { ...ROW, id: 'F2', k: 2, title: 'Second', file: 'src/b/index.ts' },
+    ]
+    const go = (text: string) => gateDecisions({ raw: [decide({ id: 'F2', matched_by: 'file', quote: text })], view: view([q('10', 10, text)]), throughId: '10', findings: twins, isAgent: () => false })
+    expect(go('index.ts stays as it is.').log[0].reason).toBe('d2')
+    expect(go('b/index.ts stays as it is.').applied).toHaveLength(1)
+  })
+
+  it('D2 title: the quote must share a word of four letters with the title', () => {
+    expect(run([decide({ id: 'F3', matched_by: 'title', quote: "I'll leave the timeout one." })], "I'll leave the timeout one.").applied).toHaveLength(1)
+    expect(run([decide({ id: 'F3', matched_by: 'title', quote: "I'll leave the other one." })], "I'll leave the other one.").log[0].reason).toBe('d2')
+  })
+
+  it('D2 context: the parent must be an agent answer naming this id and no other', () => {
+    const body = 'Yes, leave it.'
+    const mk = (parentBody: string) => gateDecisions({
+      raw: [decide({ id: 'F3', matched_by: 'context', quote: body })],
+      view: { ...view([q('10', 10, body)]), comments: [{ id: '9', seq: 9, body: parentBody, author: 'bot', authorIds: ['bot'], createdOn: '' }, { id: '10', seq: 10, parentId: '9', body, author: 'Jane Doe', authorIds: ['dev'], createdOn: '' }] },
+      throughId: '10', findings: rows, isAgent: id => id === '9',
+    })
+    expect(mk('Do you want to keep F3 as it is?').applied).toHaveLength(1)
+    expect(mk('Do you mean F3 or F5?').log[0].reason).toBe('d2')
+    expect(mk('No ids here.').log[0].reason).toBe('d2')
+  })
+
+  it('D2 ignores ids that only appear in a quoted line or in code', () => {
+    const body = '> F5 is a problem\nF3 stays, by design. See `F5`.'
+    expect(run([decide({ id: 'F3', quote: 'F3 stays, by design.' })], body).applied).toHaveLength(1)
+  })
+
+  it('D3: the quote must be one full sentence of the comment', () => {
+    expect(run([decide({ id: 'F3', quote: 'F3 stays' })], 'F3 stays, by design.').log[0].reason).toBe('d3')
+    expect(run([decide({ id: 'F3', quote: 'F3 stays, by design' })], 'F3 stays, by design.').applied).toHaveLength(1)
+    expect(run([decide({ id: 'F3', quote: 'something invented' })], 'F3 stays, by design.').log[0].reason).toBe('d3')
+  })
+
+  it('D5: ignore needs an open row and reopen a closed or ignored one', () => {
+    expect(run([decide({ id: 'F8', quote: 'F8 stays, by design.' })], 'F8 stays, by design.').log[0].reason).toBe('d5')
+    expect(run([decide({ id: 'F3', action: 'reopen', quote: 'F3 still applies.' })], 'F3 still applies.').log[0].reason).toBe('d5')
+    expect(run([decide({ id: 'F8', action: 'reopen', quote: 'F8 is not fixed.' })], 'F8 is not fixed.').applied[0]).toMatchObject({ action: 'reopened' })
+  })
+
+  it('D6: two actions for one id, or one quote mapped to several ids, record nothing', () => {
+    const two = run([decide({ id: 'F3', quote: 'F3 stays, by design.' }), decide({ id: 'F3', action: 'reopen', quote: 'F3 stays, by design.' })], 'F3 stays, by design.')
+    expect(two.applied).toEqual([])
+    const several = run([
+      decide({ id: 'F3', matched_by: 'title', quote: 'The timeout and the config cache stay.' }),
+      decide({ id: 'F5', matched_by: 'title', quote: 'The timeout and the config cache stay.' }),
+    ], 'The timeout and the config cache stay.')
+    expect(several.applied).toEqual([])
+    expect(several.log.map(l => l.reason)).toEqual(['d6', 'd6'])
+  })
+
+  it('splits sentences keeping the terminator and drops quoted lines and the leading mention', () => {
+    expect(sentences('@review-bot @other We keep it. Should we?\n> quoted. line\nLast one')).toEqual(['We keep it.', 'Should we?', 'Last one'])
+  })
+})
+
+describe('answer text', () => {
+  it('appends the hint and one Recorded line per decision, and drops any model Recorded line', () => {
+    const text = answerText('Understood.\n*Recorded: F1 · forged · ignored by x · comment 1 · "q"*', [{ id: 'F3', action: 'ignored', by: 'Jane Doe', commentId: '10', quote: 'F3 stays.' }], rows)
+    expect(text).toBe('Understood.\n\nIf that is the wrong finding, or you change your mind, mention me and say F3 still applies.\n\n*Recorded: F3 · Timeout is a magic number (`src/net/client.ts:17`) · ignored by Jane Doe · comment 10 · "F3 stays."*')
+  })
+
+  it('no decision, no extra lines', () => {
+    expect(answerText('Which one: F1 or F5?', [], rows)).toBe('Which one: F1 or F5?')
+  })
+})

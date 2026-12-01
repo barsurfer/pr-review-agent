@@ -45,7 +45,7 @@ export function overflowLine(ids: readonly string[], maxChars = Infinity): strin
 }
 
 const THREAD_RE = new RegExp(String.raw`^- \*\*(${SEV}) – (.+?)\*\* \(\`(.+)\`\) · (${FID})(?: · was (${FID}) \(dismissed\))? · \[thread\]\(([^)\s]+)\)(?: · (?:(line|file) changed since ([0-9a-f]{7})|file (deleted) since ([0-9a-f]{7})|changed in this push))?$`)
-const LOC_RE = /^(.+?)(?::([0-9]+(?:-[0-9]+)?))?@([0-9a-f]{12})$/
+export const LOC_RE = /^(.+?)(?::([0-9]+(?:-[0-9]+)?))?@([0-9a-f]{12})$/
 const SUMMARY_ONLY_RE = new RegExp(String.raw`^- \*\*(${SEV}) – (.+?)\*\*(?: \(\`(.+?)\`\))? · no thread$`)
 const PLAIN_LOC_RE = /^(.+?)(?::([0-9]+(?:-[0-9]+)?))?$/
 const RESOLVED_RE = new RegExp(String.raw`^- (${FID}) · resolved by a developer · (${SEV}) – (.+)$`)

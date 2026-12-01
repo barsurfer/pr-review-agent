@@ -19,7 +19,7 @@ export interface PlannedNote { target: string; rootId: string; max: number }
 export interface PostedRoot { root: PlannedRoot; commentId: string; url: string }
 export interface RootFailure { root: PlannedRoot; reason: 'post_failed' | 'post_uncertain' }
 
-export interface RootsResult { posted: PostedRoot[]; failed: RootFailure[]; cancelled: PlannedRoot[]; entries: ThreadEntry[] }
+export interface RootsResult { posted: PostedRoot[]; failed: RootFailure[]; cancelled: PlannedRoot[]; entries: ThreadEntry[]; postedAnswers?: Array<{ through: string; commentId: string }> }
 
 export interface WriteInput {
   adapter: WriterAdapter
@@ -38,8 +38,10 @@ export interface WriteInput {
   notes: readonly PlannedNote[]
   answerMeta?: MarkerMeta
   coveredByOpen?: (root: PlannedRoot, openIds: ReadonlySet<string>) => boolean
-  buildSummary?: (r: RootsResult, state: SummaryState) => string
+  buildSummary?: (r: RootsResult, state: SummaryState, created?: boolean) => string
   markHeadChecked: () => void
+  keepState?: boolean
+  writeAlways?: boolean
 }
 
 export interface WriteResult extends RootsResult {
@@ -191,10 +193,12 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       if (target && trusted(t.root.authorIds)) byTarget.set(target, t)
     }
     const uncertainTargets = new Set<string>()
+    let postedId = ''
     const post = async (t: MarkedThread, body: string, target: string): Promise<'ok' | 'refused' | 'uncertain' | 'identity_mismatch'> => {
       try {
         const posted = await adapter.postThreadComment(prId, t.root.id, body)
         touched = true
+        postedId = posted.id
         return trusted(posted.authorIds) ? 'ok' : 'identity_mismatch'
       } catch (err: unknown) {
         console.warn(`  Reply on ${target} ${refused(err) ? 'refused' : 'outcome unknown, not resent'} (${msg(err)})`)
@@ -227,7 +231,10 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       }
       const r = await post(t, answerBody(a.target, a.through, a.text, input.answerMeta), a.target)
       if (r === 'identity_mismatch') return stop(r)
-      if (r === 'ok') { res.answers.posted++; if (a.target === 'summary') res.answers.summaryPosted++ }
+      if (r === 'ok') {
+        res.answers.posted++
+        if (a.target === 'summary') { res.answers.summaryPosted++; (res.postedAnswers ??= []).push({ through: a.through, commentId: postedId }) }
+      }
       else if (r === 'refused') res.answers.failed++
     }
     for (const n of input.notes) {
@@ -240,7 +247,8 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     res.answers.uncertain = uncertainTargets.size
   }
 
-  if (input.mode === 'review' && input.buildSummary) {
+  // A refresh only applies decisions carried by answers, so with none posted the summary stays as it is.
+  if (input.mode === 'review' && input.buildSummary && !(input.keepState && res.answers.posted === 0 && !input.writeAlways)) {
     if (await headMoved()) return stop(moved())
     const listed = await relist()
     if (!listed.ok) return stop(listed.outcome)
@@ -251,9 +259,9 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     res.reconciled = settled.length
 
     const base = invalidated ? loaded.commits.filter(c => c !== head12) : loaded.commits
-    const recordHead = !uncertain
-    const stateFor = (withHead: boolean): SummaryState => ({ n: input.nextN, commits: withHead ? addCommit({ n: input.nextN, commits: base }, head12).commits : base })
-    const bodyFor = (withHead: boolean): string => input.buildSummary!(res, stateFor(withHead))
+    const recordHead = !uncertain && !input.keepState
+    const stateFor = (withHead: boolean): SummaryState => (input.keepState ? { n: input.nextN, commits: loaded.commits } : { n: input.nextN, commits: withHead ? addCommit({ n: input.nextN, commits: base }, head12).commits : base })
+    const bodyFor = (withHead: boolean, created = false): string => input.buildSummary!(res, stateFor(withHead), created)
     headInSummary = recordHead
     const written = await writeSummary(bodyFor, listed.reg.summary, recordHead)
     if (written === 'identity_mismatch') return stop('identity_mismatch')
@@ -267,13 +275,13 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
   res.outcome = uncertain ? 'write_uncertain' : input.mode === 'review' ? 'written' : 'replies_only'
   return res
 
-  async function writeSummary(bodyFor: (withHead: boolean) => string, current: Selection, withHead: boolean): Promise<'ok' | 'uncertain' | 'identity_mismatch' | 'concurrent_run' | 'head_moved'> {
+  async function writeSummary(bodyFor: (withHead: boolean, created?: boolean) => string, current: Selection, withHead: boolean): Promise<'ok' | 'uncertain' | 'identity_mismatch' | 'concurrent_run' | 'head_moved'> {
     const fail = (why: string): never => { throw new InlineWriteError(why, { ...res, outcome: uncertain ? 'write_uncertain' : 'write_failed' }) }
     const create = async (): Promise<'ok' | 'uncertain' | 'identity_mismatch'> => {
       let posted: Awaited<ReturnType<WriterAdapter['postTopLevelComment']>>
       try {
         // A create whose response is lost may still have landed, so it never carries the head; the head goes in by edit once the create is acknowledged.
-        posted = await adapter.postTopLevelComment(prId, bodyFor(false))
+        posted = await adapter.postTopLevelComment(prId, bodyFor(false, true))
       } catch (err: unknown) {
         if (refused(err)) return fail(`Summary create refused (${msg(err)})`)
         touched = true
@@ -286,7 +294,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       res.summary = 'created'
       if (!withHead) return 'ok'
       try {
-        await adapter.editComment(prId, posted.id, bodyFor(true))
+        await adapter.editComment(prId, posted.id, bodyFor(true, true))
         return 'ok'
       } catch (err: unknown) {
         headInSummary = false
@@ -330,8 +338,11 @@ function dryRun(input: WriteInput, res: WriteResult, loaded: SummaryState, head1
   for (const a of input.answers) console.log(`--- answer on ${a.target}\n${answerBody(a.target, a.through, a.text, input.answerMeta)}\n`)
   for (const n of input.notes) console.log(`--- note on ${n.target}\n${noteBody(n.target, n.max)}\n`)
   if (input.mode === 'review' && input.buildSummary) {
-    const synthetic: RootsResult = { posted: input.roots.map(root => ({ root, commentId: 'dry-run', url: '(dry run)' })), failed: [], cancelled: [], entries: res.entries }
-    const state: SummaryState = { n: input.nextN, commits: addCommit({ n: input.nextN, commits: loaded.commits }, head12).commits }
+    const synthetic: RootsResult = {
+      posted: input.roots.map(root => ({ root, commentId: 'dry-run', url: '(dry run)' })), failed: [], cancelled: [], entries: res.entries,
+      ...(input.keepState || input.answers.some(a => a.target === 'summary') ? { postedAnswers: input.answers.filter(a => a.target === 'summary').map(a => ({ through: a.through, commentId: '0' })) } : {}),
+    }
+    const state: SummaryState = input.keepState ? { n: input.nextN, commits: loaded.commits } : { n: input.nextN, commits: addCommit({ n: input.nextN, commits: loaded.commits }, head12).commits }
     console.log(`--- summary\n${input.buildSummary(synthetic, state)}\n`)
   }
   console.log('=== End of inline writes ===\n')
