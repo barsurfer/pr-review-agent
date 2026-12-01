@@ -189,7 +189,7 @@ async function main(): Promise<void> {
     config.github.baseUrl = cliOrEnv(opts.vcsBaseUrl, config.github.baseUrl)
     validateGitHubConfig()
 
-    const gh = new GitHubAdapter(config.github.baseUrl, config.github.owner, config.github.token)
+    const gh = new GitHubAdapter(config.github.baseUrl, config.github.owner, config.github.token, config.agentIdentity)
 
     if (!opts.repoSlug) {
       console.error('Error: --repo-slug is required for GitHub')

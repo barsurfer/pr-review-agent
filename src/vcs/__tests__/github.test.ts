@@ -479,6 +479,26 @@ describe('replyAgentIdentity and the @login mention', () => {
     expect(mentionsAgent('@github-actionsx why?', ids, names)).toBe(false)
   })
 
+  it('ignores a human who quotes a footer, and counts the AGENT_IDENTITY login of a PAT user bot', async () => {
+    const quoted = (id: number, login: string, type: string) => ({ id, body: `quote:\n${REVIEW_BODY}`, created_at: '2026-07-01T10:30:00Z', user: { login, type } })
+    clientMock.get.mockResolvedValue({ headers: {}, data: [thread[0], quoted(3, 'Dev1', 'User'), quoted(4, 'review-pat', 'User')] })
+    const human = makeAdapter()
+    await human.getRepliesToReviewComments('7', ['1'])
+    expect(human.replyAgentIdentity()!.names).toEqual(['github-actions'])
+
+    const pat = new GitHubAdapter('https://api.github.com', 'org', 'token', 'Review-PAT')
+    pat.setRepoSlug('repo')
+    await pat.getRepliesToReviewComments('7', ['1'])
+    expect(pat.replyAgentIdentity()!.names).toEqual(['github-actions', 'review-pat'])
+  })
+
+  it('is null when only a human quotes an agent footer', async () => {
+    clientMock.get.mockResolvedValue({ headers: {}, data: [{ id: 3, body: REVIEW_BODY, created_at: '2026-07-01T10:30:00Z', user: { login: 'dev1', type: 'User' } }] })
+    const adapter = makeAdapter()
+    await adapter.getRepliesToReviewComments('7', [])
+    expect(adapter.replyAgentIdentity()).toBeNull()
+  })
+
   it('is null when no comment carries an agent footer', async () => {
     clientMock.get.mockResolvedValue({ headers: {}, data: [thread[1]] })
     const adapter = makeAdapter()

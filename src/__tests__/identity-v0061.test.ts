@@ -699,6 +699,17 @@ describe('REPLY_MODE follow-ups', () => {
     expect(user).toContain('chatter-11')
   })
 
+  it('mention: a single huge context comment is truncated to keep the block within the cap', async () => {
+    cfg.reply.mode = 'mention'
+    world.comments = [reviewComment(1, REVIEWED, 1, '2026-01-01T10:00:00Z'), humanReply(10, 1, 'x'.repeat(20000), '2026-01-01T10:30:00Z'), humanReply(40, 1, '@reviewbot question?', '2026-01-01T11:00:00Z')]
+    await legacy()
+    const user = complete.mock.calls[0][1] as string
+    const start = user.indexOf('## Other replies (context only, do not answer):')
+    const block = user.slice(start, user.indexOf('## Developer Replies (answer all of these):'))
+    expect(block).toContain('…[truncated]')
+    expect(block.length).toBeLessThan(4300)
+  })
+
   it('off keeps the checked-commit prefix', async () => {
     cfg.reply.mode = 'off'
     world.comments = [reviewComment(1, OLD.slice(0, 12), 1, '2026-01-01T10:00:00Z'), humanReply(2, 1, 'Why?', '2026-01-01T10:05:00Z')]
