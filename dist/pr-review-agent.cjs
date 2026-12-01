@@ -36250,6 +36250,19 @@ var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var EFFORT_AFTER_MODELS = /^claude-(opus-5|opus-5-5|fable-5-[12]|mythos-5-[12]|sonnet-5-5|haiku-5-5)$/;
 var takesEffortAfter = (model) => EFFORT_AFTER_MODELS.test(baseModelId(model));
 
+// src/review/reply-mode.ts
+init_define_STACK_PROMPTS();
+function parseReplyMode(value) {
+  const v = value.trim().toLowerCase();
+  if (v === "") return void 0;
+  if (v === "on" || v === "mention" || v === "off") return v;
+  console.warn(`REPLY_MODE=${value.trim().slice(0, 64)} is not on, mention or off - using the default`);
+  return void 0;
+}
+function replyModeFor(view, configured) {
+  return configured ?? (view === "compact" ? "mention" : "on");
+}
+
 // src/config.ts
 function required(name) {
   const value = process.env[name];
@@ -36417,6 +36430,7 @@ var config = {
   // Reviewed repo slug — set from --repo-slug at runtime; sent as OpenRouter's `user` for segmentation.
   repoSlug: optional("REPO_SLUG", ""),
   reply: {
+    mode: parseReplyMode(optional("REPLY_MODE", "")),
     maxComments: parseInt(optional("MAX_REPLY_COMMENTS", "5"), 10),
     // Answering a dev question needs less than reviewer-grade depth; route replies to a cheaper model. Empty = reviewer model.
     model: optional("REPLY_MODEL", ""),
@@ -42378,15 +42392,22 @@ function isIdShaped(token) {
 function stripCode(body) {
   return body.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
 }
-function mentionsAgent(body, agentIds, agentNames) {
-  for (const m of body.matchAll(MENTION_TOKEN)) {
-    if (isIdShaped(m[1]) && agentIds.has(m[1])) return true;
+function mentionsAgent(body, agentIds, agentNames, syntax) {
+  if (syntax) {
+    if (syntax(body).some((id) => agentIds.has(id))) return true;
+  } else {
+    for (const m of body.matchAll(MENTION_TOKEN)) {
+      if (isIdShaped(m[1]) && agentIds.has(m[1])) return true;
+    }
   }
   const lower = body.toLowerCase();
   for (const name of agentNames) {
     if (name && mentionsName(lower, "@" + name)) return true;
   }
   return false;
+}
+function hasMentionShapedId(ids) {
+  return ids.some((i) => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i));
 }
 function mentionsName(lower, needle) {
   const wordChar = /[\p{L}\p{N}_-]/u;
@@ -42430,7 +42451,7 @@ var RETRY_BUDGET_MS = 18e4;
 var OPTIONAL_RETRY_DELAYS_MS = [3e3, 8e3, 24e3];
 var OPTIONAL_RETRY_BUDGET_MS = 3e4;
 var FOUND_FILE_RETRY_BUDGET_MS = 35e3;
-var METHODS = /* @__PURE__ */ new Set(["get", "post", "put", "delete"]);
+var METHODS = /* @__PURE__ */ new Set(["get", "post", "put", "patch", "delete"]);
 function header(err, name) {
   const v = err.response?.headers?.[name];
   return v == null || v === "" ? void 0 : String(v);
@@ -42522,6 +42543,22 @@ function withRetry(client, label, sleep2 = delay, budgetMs = RETRY_BUDGET_MS, de
     }
   });
 }
+function createVcsClients(base, label, opts2 = {}) {
+  const { lookupRetry = true, redirectBase, sleep: sleep2 } = opts2;
+  const logged = withCallLog(base, label);
+  const optional2 = withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, lookupRetry ? OPTIONAL_RETRY_DELAYS_MS : void 0);
+  const redirectLogged = redirectBase ? withCallLog(redirectBase, label) : void 0;
+  return {
+    required: withRetry(logged, label, sleep2),
+    optional: optional2,
+    foundFile: lookupRetry ? withRetry(logged, label, sleep2, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : optional2,
+    mergeCheck: withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    // Best-effort lookup with its own instance, so repeated 429s on it never spend the required or lookup budgets.
+    identity: withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    redirect: redirectLogged && withRetry(redirectLogged, label, sleep2),
+    mergeCheckRedirect: redirectLogged && withRetry(redirectLogged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS)
+  };
+}
 
 // src/vcs/bitbucket.ts
 var REQUEST_TIMEOUT_MS = 3e4;
@@ -42564,6 +42601,7 @@ var BitbucketAdapter = class {
   // Own small budgets, so the optional target-merge check never spends the retry budget of required calls or of the instructions lookup.
   mergeCheckClient;
   mergeCheckRedirectClient;
+  identityClient;
   workspace;
   authHeader;
   baseHost;
@@ -42575,20 +42613,21 @@ var BitbucketAdapter = class {
     } catch {
       this.baseHost = "";
     }
-    const logged = withCallLog(axios_default.create({
+    const clients = createVcsClients(axios_default.create({
       baseURL: baseUrl,
       timeout: REQUEST_TIMEOUT_MS,
       headers: {
         Authorization: this.authHeader,
         "Content-Type": "application/json"
       }
-    }), "bitbucket");
-    this.client = withRetry(logged, "bitbucket");
-    this.optionalClient = withRetry(logged, "bitbucket", void 0, OPTIONAL_RETRY_BUDGET_MS, lookupRetry ? OPTIONAL_RETRY_DELAYS_MS : void 0);
-    this.foundFileClient = lookupRetry ? withRetry(logged, "bitbucket", void 0, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : this.optionalClient;
-    this.redirectClient = withRetry(withCallLog(axios_default, "bitbucket"), "bitbucket");
-    this.mergeCheckClient = withRetry(logged, "bitbucket", void 0, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS);
-    this.mergeCheckRedirectClient = withRetry(withCallLog(axios_default, "bitbucket"), "bitbucket", void 0, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS);
+    }), "bitbucket", { lookupRetry, redirectBase: axios_default });
+    this.client = clients.required;
+    this.optionalClient = clients.optional;
+    this.foundFileClient = clients.foundFile;
+    this.redirectClient = clients.redirect;
+    this.mergeCheckClient = clients.mergeCheck;
+    this.identityClient = clients.identity;
+    this.mergeCheckRedirectClient = clients.mergeCheckRedirect;
   }
   /** Follow 302 redirects while preserving auth (axios strips auth on redirect).
    *  Only re-attach auth on same-host redirects — never leak the token to another host. */
@@ -42758,7 +42797,7 @@ var BitbucketAdapter = class {
       let contextOnly = false;
       if (!agentCommentIds.has(parentId)) {
         if (this.agentIds.size === 0) {
-          if (!identityWarned) console.warn("  Could not derive the agent id-set \u2014 keeping all replies (nested-reply @-mention rule inert this run)");
+          if (!identityWarned) console.warn("  Could not derive the agent id-set (nested-reply @-mention rule inert this run)");
           identityWarned = true;
         } else {
           contextOnly = !mentionsAgent(body, this.agentIds, this.agentNames);
@@ -42821,7 +42860,7 @@ var BitbucketAdapter = class {
   }
   async getAgentIdentity() {
     try {
-      const { data } = await this.client.get("/user");
+      const { data } = await this.identityClient.get("/user");
       const names = [...new Set([data?.display_name, data?.nickname].filter(Boolean).map((n) => String(n).toLowerCase()))];
       return { ids: this.idsOf(data), names };
     } catch {
@@ -42881,6 +42920,10 @@ var BitbucketAdapter = class {
   // caller can only add to the set. Empty set (no identity resolved) fails safe: keep everything + warn.
   agentIds = /* @__PURE__ */ new Set();
   agentNames = /* @__PURE__ */ new Set();
+  replyAgentIdentity() {
+    if (this.agentIds.size === 0 && this.agentNames.size === 0) return null;
+    return { ids: [...this.agentIds], names: [...this.agentNames] };
+  }
   async filterAddressedToAgent(replies, agentIds) {
     const ids = /* @__PURE__ */ new Set([...agentIds, ...this.agentIds]);
     if (ids.size === 0) {
@@ -43323,14 +43366,28 @@ function splitLines(text) {
 
 // src/vcs/azure.ts
 var MAX_DIFF_FILE_CHARS = 4e5;
+var DIFF_PAGE_SIZE = 1e3;
+var MAX_DIFF_PAGES = 50;
+var DiffPageCapError = class extends Error {
+};
+var COMMENT_CAP = 500;
+var rawSize = /* @__PURE__ */ new WeakMap();
+var GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, "gi");
+var MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, "gi");
+var isTextComment = (c) => c.commentType === void 0 || c.commentType === "text" || c.commentType === 1;
+var lowerId = (id) => typeof id === "string" && id ? [id.toLowerCase()] : [];
 var AzureDevOpsAdapter = class {
-  client;
-  authHeader;
-  repoSlug = "";
-  prId = "";
-  constructor(baseUrl, org, project, pat, accessToken = "") {
+  // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
+  constructor(baseUrl, org, project, pat, accessToken = "", deltaIndex = false, pageSize = DIFF_PAGE_SIZE, agentAccountId = "", lookupRetry = true) {
+    this.baseUrl = baseUrl;
+    this.org = org;
+    this.project = project;
+    this.deltaIndex = deltaIndex;
+    this.pageSize = pageSize;
+    this.configuredAgentId = agentAccountId.trim().toLowerCase();
     this.authHeader = accessToken ? `Bearer ${accessToken}` : "Basic " + Buffer.from(`:${pat}`).toString("base64");
-    this.client = withCallLog(axios_default.create({
+    const base = axios_default.create({
       baseURL: `${baseUrl}/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git`,
       headers: {
         Authorization: this.authHeader,
@@ -43338,15 +43395,39 @@ var AzureDevOpsAdapter = class {
       },
       params: { "api-version": "7.1" }
       // required on every Azure DevOps call
-    }), "azure");
+    });
+    const clients = createVcsClients(base, "azure", { lookupRetry });
+    this.client = clients.required;
+    this.optionalClient = lookupRetry ? clients.optional : withCallLog(base, "azure");
+    this.foundFileClient = lookupRetry ? clients.foundFile : this.optionalClient;
+    this.mergeCheckClient = clients.mergeCheck;
+    this.identityClient = clients.identity;
     console.warn("Azure DevOps adapter is experimental (WIP) \u2014 validated live on cloud Services (reviews + reply flow); on-prem Server is unverified.");
   }
+  baseUrl;
+  org;
+  project;
+  deltaIndex;
+  pageSize;
+  client;
+  optionalClient;
+  foundFileClient;
+  mergeCheckClient;
+  identityClient;
+  authHeader;
+  repoSlug = "";
+  prId = "";
+  prHead = "";
+  resolved = /* @__PURE__ */ new Map();
+  agentAuthors = /* @__PURE__ */ new Map();
+  configuredAgentId;
   async getPullRequestInfo(prId) {
     const repo = this.getRepoSlug();
     const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}`);
     const sourceCommit = data.lastMergeSourceCommit?.commitId;
     if (!sourceCommit) throw new Error(`PR ${prId} has no lastMergeSourceCommit \u2014 cannot tell which head to review`);
     this.prId = prId;
+    this.prHead = sourceCommit;
     return {
       id: String(data.pullRequestId),
       title: data.title,
@@ -43354,16 +43435,33 @@ var AzureDevOpsAdapter = class {
       author: data.createdBy?.displayName ?? "Unknown",
       sourceBranch: stripRefsHeads(data.sourceRefName),
       targetBranch: stripRefsHeads(data.targetRefName),
-      sourceCommit
+      sourceCommit,
+      targetCommit: data.lastMergeTargetCommit?.commitId
     };
   }
   async getDiff(prId) {
     const { base, target } = await this.getPrCommits(prId);
-    return this.buildDiff(base, target, true);
+    try {
+      return await this.buildDiff(base, target, true);
+    } catch (err) {
+      if (err instanceof DiffPageCapError) throw new PrTooLargeError(prId, err.message);
+      throw err;
+    }
   }
   async getCommitDiff(fromCommit, toCommit) {
     const base = await this.resolveCommit(fromCommit, toCommit);
-    return this.buildDiff(base, toCommit, false, true);
+    return this.buildDiff(base, toCommit, false, true, this.deltaIndex);
+  }
+  // Blob ids only, no file content: the target-merge check compares `index` lines, so one diffs/commits call per pinned diff is enough.
+  async getPrDiffAt(sourceCommit, targetCommit) {
+    const src = await this.resolveCommit(sourceCommit, this.prHead, this.mergeCheckClient);
+    const { changes } = await this.fetchCommitDiff(targetCommit, src, true, this.mergeCheckClient);
+    return changes.map(blobOnlySection).join("");
+  }
+  async getCommitParents(commit) {
+    const repo = this.getRepoSlug();
+    const { data } = await this.mergeCheckClient.get(`/repositories/${encodeURIComponent(repo)}/commits/${commit}`);
+    return (data.parents ?? []).filter((p) => typeof p === "string");
   }
   async getChangedFiles(prId) {
     const { base, target } = await this.getPrCommits(prId);
@@ -43383,7 +43481,7 @@ var AzureDevOpsAdapter = class {
     });
     return data;
   }
-  async getRepoFileContent(filePath, ref = "HEAD") {
+  async getRepoFileContent(filePath, ref = "HEAD", opts2) {
     const repo = this.getRepoSlug();
     const params = { path: withLeadingSlash(filePath) };
     if (ref && ref !== "HEAD") {
@@ -43391,7 +43489,7 @@ var AzureDevOpsAdapter = class {
       params["versionDescriptor.versionType"] = /^[0-9a-f]{7,40}$/i.test(ref) ? "commit" : "branch";
     }
     try {
-      const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
+      const { data } = await (opts2?.found ? this.foundFileClient : this.optionalClient).get(`/repositories/${encodeURIComponent(repo)}/items`, {
         params,
         headers: { Accept: "text/plain" },
         responseType: "text"
@@ -43434,9 +43532,11 @@ var AzureDevOpsAdapter = class {
       const parentReviewId = reviewCommentIds.find((id) => id.split(":")[0] === tid);
       for (const c of thread.comments ?? []) {
         const compositeId = `${tid}:${c.id}`;
-        if (reviewIds.has(compositeId)) continue;
+        const isReview = reviewIds.has(compositeId);
         const body = c.content ?? "";
         const createdOn = c.publishedDate;
+        if (isReview) this.noteAgentAuthor(c.author);
+        if (isReview) continue;
         if (hasReplyFooter(body)) {
           agentReplyCount++;
           if (createdOn > latestAgentReply) latestAgentReply = createdOn;
@@ -43460,12 +43560,97 @@ var AzureDevOpsAdapter = class {
       { content: body, parentCommentId: Number(commentId), commentType: 1 }
     );
   }
+  async getAgentIdentity() {
+    try {
+      const { data } = await this.identityClient.get(`${this.baseUrl}/${encodeURIComponent(this.org)}/_apis/connectionData`, { params: { "api-version": "7.1-preview" } });
+      const user = data?.authenticatedUser;
+      return { ids: lowerId(user?.id), names: typeof user?.providerDisplayName === "string" && user.providerDisplayName ? [user.providerDisplayName.toLowerCase()] : [] };
+    } catch (err) {
+      console.warn(`  connectionData lookup failed (${err?.message})`);
+      return { ids: [], names: [] };
+    }
+  }
+  async listMarkedThreads(prId, isMarked) {
+    const out = [];
+    for (const t of await this.fetchThreads(prId)) {
+      if (t.isDeleted) continue;
+      const live = (t.comments ?? []).filter(isTextComment);
+      const root = live.find((c) => c.parentCommentId === 0);
+      if (!root || !isMarked(root.content ?? "")) continue;
+      const rootId = `${t.id}:${root.id}`;
+      const liveIds = new Set(live.map((c) => c.id));
+      const mark = (c, id, seq, parentId) => ({
+        id,
+        seq,
+        ...parentId ? { parentId } : {},
+        body: c.content ?? "",
+        author: c.author?.displayName ?? "Unknown",
+        authorIds: lowerId(c.author?.id),
+        createdOn: c.publishedDate ?? ""
+      });
+      const size = rawSize.get(t);
+      const path4 = t.threadContext?.filePath;
+      const line = t.threadContext?.rightFileStart?.line ?? t.threadContext?.leftFileStart?.line;
+      out.push({
+        root: {
+          ...mark(root, rootId, Number(t.id)),
+          url: this.threadUrl(prId, t.id),
+          ...typeof path4 === "string" ? { inline: { path: stripLeadingSlash(path4), ...typeof line === "number" ? { line } : {} } } : {}
+        },
+        // The summary thread keeps answering after a human resolves it, so the adapter never reports a thread as resolved.
+        resolved: false,
+        comments: live.filter((c) => c !== root).map((c) => mark(c, String(c.id), c.id, c.parentCommentId === root.id || !liveIds.has(c.parentCommentId) ? rootId : String(c.parentCommentId))).sort((a, b) => a.seq - b.seq),
+        ...size && (size.count >= COMMENT_CAP || size.max >= COMMENT_CAP) ? { full: true } : {}
+      });
+    }
+    return out;
+  }
+  async postTopLevelComment(prId, body) {
+    const repo = this.getRepoSlug();
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+      comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
+      status: 1
+    });
+    const c = data?.comments?.[0];
+    if (data?.id === void 0 || c?.id === void 0) throw new Error("Azure created thread response had no comment");
+    return { id: `${data.id}:${c.id}`, authorIds: lowerId(c.author?.id), url: this.threadUrl(prId, data.id), createdOn: c.publishedDate ?? "" };
+  }
+  async postThreadComment(prId, rootId, body) {
+    const repo = this.getRepoSlug();
+    const [threadId, commentId] = rootId.split(":");
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`, { content: body, parentCommentId: Number(commentId), commentType: 1 });
+    return { id: String(data.id), authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? "" };
+  }
+  async editComment(prId, commentId, body) {
+    const repo = this.getRepoSlug();
+    const [threadId, id] = commentId.split(":");
+    if (!id) throw new Error(`Azure comment id ${commentId} has no thread (expected "thread:comment")`);
+    await this.client.patch(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments/${id}`, { content: body });
+  }
+  mentionedIds(body) {
+    const text = body.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
+    const ids = /* @__PURE__ */ new Set();
+    for (const re of [MENTION_MARKDOWN, MENTION_HTML]) for (const m of text.matchAll(re)) ids.add(m[1].toLowerCase());
+    return [...ids];
+  }
+  replyAgentIdentity() {
+    const authors = [...this.agentAuthors].filter(([id]) => !this.configuredAgentId || id === this.configuredAgentId);
+    const ids = this.configuredAgentId ? [this.configuredAgentId] : authors.map(([id]) => id).filter(Boolean);
+    const names = authors.map(([, n]) => n).filter(Boolean);
+    if (ids.length === 0 && names.length === 0) return null;
+    return { ids, names };
+  }
   setRepoSlug(slug) {
     this.repoSlug = slug;
   }
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
+  noteAgentAuthor(author) {
+    const name = typeof author?.displayName === "string" ? author.displayName.toLowerCase() : "";
+    const [id = ""] = lowerId(author?.id);
+    this.agentAuthors.set(id, name);
+  }
   getRepoSlug() {
     if (!this.repoSlug) throw new Error("repo slug not set on AzureDevOpsAdapter");
     return this.repoSlug;
@@ -43482,32 +43667,40 @@ var AzureDevOpsAdapter = class {
   /** Azure's diffs/commits requires full 40-char SHAs, but review footers carry an abbreviated
    *  hash. Resolve it by prefix-matching the commits reachable from `reachableFrom` — a full SHA
    *  we already hold (the current PR source commit) — then the PR's pushed heads. */
-  async resolveCommit(ref, reachableFrom) {
+  async resolveCommit(ref, reachableFrom, via = this.client) {
     if (/^[0-9a-f]{40}$/i.test(ref)) return ref;
+    const known = this.resolved.get(ref);
+    if (known) return known;
+    const full = await this.lookupCommit(ref, reachableFrom, via);
+    this.resolved.set(ref, full);
+    return full;
+  }
+  async lookupCommit(ref, reachableFrom, via) {
     const repo = this.getRepoSlug();
-    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
+    const { data } = await via.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
         "searchCriteria.itemVersion.version": reachableFrom,
         "searchCriteria.itemVersion.versionType": "commit",
         "searchCriteria.$top": 200
       }
     });
-    const match = (data.value ?? []).find((c) => typeof c.commitId === "string" && c.commitId.startsWith(ref));
-    if (match) return match.commitId;
+    const matches2 = (data.value ?? []).filter((c) => typeof c.commitId === "string" && c.commitId.startsWith(ref));
+    if (matches2.length > 1) throw new Error(`abbreviated commit ${ref} matches ${matches2.length} commits`);
+    if (matches2.length === 1) return matches2[0].commitId;
     const notFound = `cannot resolve abbreviated commit ${ref} within the ${(data.value ?? []).length} most recent commits`;
     if (!this.prId) throw new Error(notFound);
     let iterationHead;
     try {
-      iterationHead = await this.findIterationHead(this.prId, ref);
+      iterationHead = await this.findIterationHead(this.prId, ref, via);
     } catch (err) {
       throw new Error(`${notFound}; PR iterations lookup failed (${err.message})`);
     }
     if (!iterationHead) throw new Error(`${notFound} or among the PR's iterations`);
     return iterationHead;
   }
-  async findIterationHead(prId, prefix) {
+  async findIterationHead(prId, prefix, via) {
     const repo = this.getRepoSlug();
-    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/iterations`);
+    const { data } = await via.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/iterations`);
     for (const iteration of data.value ?? []) {
       const id = iteration.sourceRefCommit?.commitId;
       if (typeof id === "string" && id.startsWith(prefix)) return id;
@@ -43518,26 +43711,34 @@ var AzureDevOpsAdapter = class {
     const repo = this.getRepoSlug();
     const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`);
     const threads = data.value ?? [];
-    for (const t of threads) if (t.comments) t.comments = t.comments.filter((c) => !c.isDeleted);
+    for (const t of threads) {
+      if (!t.comments) continue;
+      rawSize.set(t, { count: t.comments.length, max: t.comments.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0) });
+      t.comments = t.comments.filter((c) => !c.isDeleted);
+    }
     return threads;
   }
+  threadUrl(prId, threadId) {
+    return `${this.baseUrl}/${encodeURIComponent(this.org)}/${encodeURIComponent(this.project)}/_git/${encodeURIComponent(this.getRepoSlug())}/pullrequest/${prId}?discussionId=${threadId}`;
+  }
   /** GET diffs/commits and normalize to blob-only changes (folders/trees dropped). */
-  async fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit) {
+  async fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit, via = this.client) {
     const repo = this.getRepoSlug();
     const changes = [];
     let baseCommit = baseVersion;
     let commonCommit;
     let targetCommit = targetVersion;
     let skip = 0;
-    for (; ; ) {
-      const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/diffs/commits`, {
+    for (let page = 0; ; page++) {
+      if (page >= MAX_DIFF_PAGES) throw new DiffPageCapError(`diffs/commits still returned changes after ${MAX_DIFF_PAGES} pages`);
+      const { data } = await via.get(`/repositories/${encodeURIComponent(repo)}/diffs/commits`, {
         params: {
           baseVersion,
           baseVersionType: "commit",
           targetVersion,
           targetVersionType: "commit",
           diffCommonCommit,
-          "$top": 1e3,
+          "$top": this.pageSize,
           "$skip": skip
         }
       });
@@ -43553,25 +43754,32 @@ var AzureDevOpsAdapter = class {
         const path4 = stripLeadingSlash(item.path ?? "");
         if (!path4) continue;
         const originalPath = item.originalPath ?? entry.sourceServerItem;
-        changes.push({ path: path4, changeType, originalPath: originalPath ? stripLeadingSlash(originalPath) : void 0 });
+        changes.push({
+          path: path4,
+          changeType,
+          originalPath: originalPath ? stripLeadingSlash(originalPath) : void 0,
+          objectId: typeof item.objectId === "string" ? item.objectId : void 0,
+          originalObjectId: typeof item.originalObjectId === "string" ? item.originalObjectId : void 0
+        });
       }
-      if (data.allChangesIncluded !== false || batch.length === 0) break;
+      if (data.allChangesIncluded === true || batch.length === 0) break;
       skip += batch.length;
     }
     return { baseCommit, commonCommit, targetCommit, changes };
   }
   /** Reconstruct a unified diff by fetching old/new blob content and running jsdiff. */
-  async buildDiff(baseVersion, targetVersion, diffCommonCommit, strict = false) {
+  async buildDiff(baseVersion, targetVersion, diffCommonCommit, strict = false, withIndex = false) {
     const { baseCommit, commonCommit, targetCommit, changes } = await this.fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit);
+    if (diffCommonCommit && !commonCommit) console.warn("  diffs/commits returned no commonCommit - reading old blobs at baseCommit, which may show target changes as PR changes");
     const oldRef = diffCommonCommit ? commonCommit || baseCommit : baseCommit;
     const parts = [];
     for (const change of changes) {
-      const patch = await this.buildFilePatch(change, oldRef, targetCommit, strict);
+      const patch = await this.buildFilePatch(change, oldRef, targetCommit, strict, withIndex);
       if (patch) parts.push(patch);
     }
     return parts.join("");
   }
-  async buildFilePatch(change, oldRef, newRef, strict) {
+  async buildFilePatch(change, oldRef, newRef, strict, withIndex) {
     let oldPath;
     let newPath;
     let oldContent;
@@ -43604,7 +43812,7 @@ var AzureDevOpsAdapter = class {
         newContent = await this.contentForDiff(change.path, newRef, strict);
     }
     if (oldContent === null || newContent === null) return "";
-    return buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent);
+    return buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent, withIndex ? indexIds(change) : void 0);
   }
   /** Fetch blob text for diffing; null for binary/oversized, and for missing unless `mustExist`. */
   async contentForDiff(path4, ref, mustExist = false) {
@@ -43637,6 +43845,21 @@ function isBinary(content) {
   }
   return false;
 }
+var ZERO_ID = "0".repeat(40);
+function indexIds(c) {
+  const from = c.changeType === "add" ? ZERO_ID : c.originalObjectId;
+  const to = c.changeType === "delete" ? ZERO_ID : c.objectId;
+  return from && to ? { from, to } : void 0;
+}
+function blobOnlySection(c) {
+  const ids = indexIds(c);
+  if (!ids) throw new Error(`diffs/commits returned no blob ids for ${c.path}`);
+  const from = c.changeType === "rename" ? c.originalPath ?? c.path : c.path;
+  const lines = [`diff --git a/${from} b/${c.path}`, `index ${ids.from}..${ids.to}`];
+  if (c.changeType === "rename" && from !== c.path) lines.push(`rename from ${from}`, `rename to ${c.path}`);
+  lines.push(c.changeType === "add" ? "--- /dev/null" : `--- a/${from}`, c.changeType === "delete" ? "+++ /dev/null" : `+++ b/${c.path}`);
+  return lines.join("\n") + "\n";
+}
 function mapChangeType(ct) {
   const t = ct.toLowerCase().split(",").map((s) => s.trim());
   if (t.includes("rename")) return "rename";
@@ -43657,12 +43880,23 @@ function mapStatus(ct) {
       return "modified";
   }
 }
-function buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent) {
+function azureTargetMergeCheck(baseUrl, explicit) {
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "dev.azure.com" || host.endsWith(".visualstudio.com");
+  } catch {
+    return false;
+  }
+}
+function buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent, ids) {
   const aPath = oldPath ?? newPath;
   const bPath = newPath ?? oldPath;
   const patch = structuredPatch(aPath, bPath, oldContent, newContent, "", "");
   if (patch.hunks.length === 0) return "";
   const lines = [`diff --git a/${aPath} b/${bPath}`];
+  if (ids) lines.push(`index ${ids.from}..${ids.to}`);
   lines.push(`--- ${oldPath ? `a/${oldPath}` : "/dev/null"}`);
   lines.push(`+++ ${newPath ? `b/${newPath}` : "/dev/null"}`);
   for (const h of patch.hunks) {
@@ -43729,11 +43963,10 @@ var MAX_COMPARE_DIFF_BYTES = 25 * 1024 * 1024;
 var COMPARE_TIMEOUT_MS = 12e4;
 var MAX_CHANGED_FILES = 3e3;
 var GitHubAdapter = class {
-  client;
-  owner;
-  constructor(baseUrl, owner, token) {
+  constructor(baseUrl, owner, token, agentIdentity = "") {
+    this.agentIdentity = agentIdentity;
     this.owner = owner;
-    this.client = withCallLog(axios_default.create({
+    const base = axios_default.create({
       baseURL: baseUrl,
       timeout: REQUEST_TIMEOUT_MS2,
       headers: {
@@ -43742,8 +43975,17 @@ var GitHubAdapter = class {
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json"
       }
-    }), "github");
+    });
+    const clients = createVcsClients(base, "github");
+    this.client = clients.required;
+    this.compareClient = clients.optional;
+    this.lookupClient = withCallLog(base, "github");
   }
+  agentIdentity;
+  client;
+  lookupClient;
+  compareClient;
+  owner;
   async getPullRequestInfo(prId) {
     const { data } = await this.client.get(`${this.repoPath()}/pulls/${prId}`);
     return {
@@ -43808,7 +44050,7 @@ var GitHubAdapter = class {
   }
   async getRepoFileContent(filePath, ref) {
     try {
-      const { data } = await this.client.get(this.contentsUrl(filePath), {
+      const { data } = await this.lookupClient.get(this.contentsUrl(filePath), {
         // Omitting ref makes GitHub resolve the repo's default branch
         params: ref ? { ref } : void 0,
         headers: { Accept: RAW_ACCEPT },
@@ -43830,6 +44072,7 @@ var GitHubAdapter = class {
   // Issue comments are flat (no parent id): a reply is any non-bot, non-agent comment after the agent's latest one.
   async getRepliesToReviewComments(prId, _reviewCommentIds, includeAnswered = false) {
     const comments = await this.getIssueComments(prId);
+    this.agentLogins = /* @__PURE__ */ new Set();
     const humanReplies = [];
     let agentReplyCount = 0;
     let latestAgentComment = "";
@@ -43837,6 +44080,7 @@ var GitHubAdapter = class {
     for (const c of comments) {
       const body = c.body ?? "";
       if (isContentFilterNotice(body)) continue;
+      if ((hasReviewFooter(body) || hasReplyFooter(body)) && this.isAgentAccount(c.user)) this.agentLogins.add(String(c.user.login).toLowerCase().replace(/\[bot\]$/, ""));
       if (hasReviewFooter(body)) {
         if (!latestReview || c.created_at > latestReview.createdOn) latestReview = { id: String(c.id), createdOn: c.created_at };
         if (c.created_at > latestAgentComment) latestAgentComment = c.created_at;
@@ -43862,11 +44106,22 @@ var GitHubAdapter = class {
     if (includeAnswered) return { replies: humanReplies, agentReplyCount };
     return { replies: humanReplies.filter((r) => r.createdOn > latestAgentComment), agentReplyCount };
   }
+  agentLogins = /* @__PURE__ */ new Set();
+  // A human can quote a footer line, so the author must be an app account or the AGENT_IDENTITY login (PAT user bot).
+  isAgentAccount(user) {
+    const login = user?.login;
+    if (!login) return false;
+    if (user.type === "Bot" || /\[bot\]$/i.test(login)) return true;
+    return this.agentIdentity !== "" && login.toLowerCase() === this.agentIdentity.toLowerCase().replace(/\[bot\]$/, "");
+  }
+  replyAgentIdentity() {
+    return this.agentLogins.size > 0 ? { ids: [], names: [...this.agentLogins] } : null;
+  }
   async postReply(prId, _parentId, body) {
     await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body });
   }
   async getCommitDiff(fromCommit, toCommit) {
-    const { data } = await this.client.get(
+    const { data } = await this.compareClient.get(
       `${this.repoPath()}/compare/${fromCommit}...${toCommit}`,
       { headers: { Accept: DIFF_ACCEPT }, responseType: "text", timeout: COMPARE_TIMEOUT_MS }
     );
@@ -47640,7 +47895,9 @@ Format rules:
     throw new Error("Cannot load reply prompt: file not found and no embedded copy");
   }
 }
-async function runCommentResponse(apiKey, model, maxRetries, diff, originalReview, replies) {
+var CONTEXT_REPLY_MAX = 10;
+var CONTEXT_REPLY_CHARS = 4e3;
+async function runCommentResponse(apiKey, model, maxRetries, diff, originalReview, replies, contextReplies2) {
   const parts = [];
   parts.push(`## Your Original Review:
 ${originalReview}`);
@@ -47648,6 +47905,17 @@ ${originalReview}`);
 \`\`\`diff
 ${diff}
 \`\`\``);
+  if (contextReplies2?.length) {
+    const rows = contextReplies2.map((r) => `**${r.author}** (${r.createdOn}):
+> ${r.body}`);
+    let from = Math.max(0, rows.length - CONTEXT_REPLY_MAX);
+    while (from < rows.length - 1 && rows.slice(from).join("\n").length > CONTEXT_REPLY_CHARS) from++;
+    const kept = rows.slice(from);
+    if (kept.length === 1 && kept[0].length > CONTEXT_REPLY_CHARS) kept[0] = `${kept[0].slice(0, CONTEXT_REPLY_CHARS)}\u2026[truncated]`;
+    parts.push(`## Other replies (context only, do not answer):`);
+    if (from > 0) parts.push(`${from} earlier comment${from === 1 ? "" : "s"} omitted.`);
+    parts.push(...kept);
+  }
   parts.push(`## Developer Replies (answer all of these):`);
   for (const r of replies) {
     parts.push(`**${r.author}** (${r.createdOn}):
@@ -48484,7 +48752,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs4.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.67";
+    if (true) return "0.0.68";
     return "unknown";
   }
 }
@@ -48496,7 +48764,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "e1e08ba";
+    if (true) return "bef565f";
     return "unknown";
   }
 }
@@ -48748,6 +49016,7 @@ function buildUsageRecord(ctx, durationMs, error) {
     ...ctx.headChecked && !error && isCheckedCommitHash(ctx.prInfo.sourceCommit) ? { checked_commit: ctx.prInfo.sourceCommit } : {},
     ...ctx.dedupHit ? { dedup_source: ctx.dedupHit } : {},
     ...ctx.replyLimitNote ? { reply_limit_note: true } : {},
+    ...config.reply.mode ? { reply_mode: config.reply.mode } : {},
     ...ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {},
     ...config.review.inlineReviews ? { inline: inlineRecord(ctx) } : {},
     jenkins: getJenkinsMeta(),
@@ -50237,7 +50506,7 @@ function targetOf(thread, summaryRootId) {
   if (summaryRootId !== void 0 && thread.root.id === summaryRootId) return "summary";
   return parseRootMarker(thread.root.body)?.id ?? null;
 }
-function threadView(thread, target, who, skipDirected = false, mentionOnly = false) {
+function threadView(thread, target, who, skipDirected = false, mentionOnly = false, syntax) {
   const comments = [...thread.comments].sort((a, b) => a.seq - b.seq);
   const trusted = (c) => isTrusted(who.ids, c.authorIds);
   const byId = new Map([[thread.root.id, thread.root], ...comments.map((c) => [c.id, c])]);
@@ -50263,7 +50532,7 @@ function threadView(thread, target, who, skipDirected = false, mentionOnly = fal
     if (skipDirected && decideDirectedElsewhere(c.body, ids, names).drop) continue;
     const parent = c.parentId ? byId.get(c.parentId) : void 0;
     const toAgent = !mentionOnly && (parent ? trusted(parent) : false);
-    if (toAgent || mentionsAgent(c.body, ids, names)) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn });
+    if (toAgent || mentionsAgent(c.body, ids, names, syntax)) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn });
   }
   const anchor = thread.root.inline;
   const openedAt = parseRootMarker(thread.root.body)?.openedAt;
@@ -50513,7 +50782,12 @@ async function planReplies(input) {
     if (!target) continue;
     if (target !== "summary" && !isTrusted(input.who.ids, t.root.authorIds)) continue;
     if (target !== "summary" && !parseRootMarker(t.root.body)) continue;
-    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly);
+    if (t.full) {
+      if (!plan.threadFull) console.warn(`  ${target === "summary" ? "Summary" : target} thread is full (500 comments) - not answering`);
+      plan.threadFull = true;
+      continue;
+    }
+    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax);
     views.push(view);
     if (!t.resolved) open.add(target);
   }
@@ -50707,6 +50981,7 @@ async function writeInline(input) {
   }
   if (input.roots.length > 0) {
     if (await headMoved()) return stop(moved());
+    if (!adapter2.postInlineComment) throw new Error("This adapter cannot post inline roots");
     const listed = await relist();
     if (!listed.ok) return stop(listed.outcome);
     const open = new Set(listed.reg.entries.filter((e) => !e.resolved).map((e) => e.id));
@@ -50784,7 +51059,7 @@ async function writeInline(input) {
     };
     for (const a of input.answers) {
       const t = byTarget.get(a.target);
-      if (!t || t.root.id !== a.rootId || t.resolved || !t.comments.some((c) => c.id === a.through && !trusted(c.authorIds)) || owns(t, a.target).covered >= Number(a.through) || uncertainTargets.has(a.target)) {
+      if (!t || t.root.id !== a.rootId || t.resolved || t.full || !t.comments.some((c) => c.id === a.through && !trusted(c.authorIds)) || owns(t, a.target).covered >= Number(a.through) || uncertainTargets.has(a.target)) {
         res.answers.skipped++;
         continue;
       }
@@ -50800,7 +51075,7 @@ async function writeInline(input) {
     }
     for (const n of input.notes) {
       const t = byTarget.get(n.target);
-      if (!t || t.root.id !== n.rootId || t.resolved || owns(t, n.target).noted || uncertainTargets.has(n.target)) continue;
+      if (!t || t.root.id !== n.rootId || t.resolved || t.full || owns(t, n.target).noted || uncertainTargets.has(n.target)) continue;
       const r = await post(t, noteBody(n.target, n.max), n.target);
       if (r === "identity_mismatch") return stop(r);
       if (r === "ok") res.notesPosted++;
@@ -50978,7 +51253,7 @@ ${ignored.join("\n")}`);
       COMPACT_HEADER,
       input.notice ? CONTENT_FILTER_MARKER : "",
       input.notice ? CONTENT_FILTER_NOTICE_TEXT : "",
-      anyFindings ? HELP_LINE : "",
+      anyFindings && input.help !== false ? HELP_LINE : "",
       ...sections2,
       `### Review History
 ${history.slice(-l.history).join("\n")}`,
@@ -51207,7 +51482,8 @@ ${args.diff}
 \`\`\``, threadBlock(args.view, args.head12)].join("\n\n");
   return { system: getReplyPrompt() + COMPACT_OVERLAY, user, schema };
 }
-var ownWords = (body) => body.replace(/\r\n/g, "\n").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " ");
+var HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi;
+var ownWords = (body) => body.replace(HTML_MENTION, " ").replace(/\r\n/g, "\n").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " ");
 var norm2 = (s) => s.replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 function sentences(body) {
   return ownWords(body).replace(/^(\s*@\S+)+/gm, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean);
@@ -51232,7 +51508,7 @@ function gateDecisions(a) {
       reject("d1");
       continue;
     }
-    const text = ownWords(q.body);
+    const text = ownWords(q.body).replace(/@<[0-9a-f-]{36}>/gi, " ");
     const named = new Set([...text.matchAll(NAMED_RE)].map((m) => `F${m[1]}`));
     const quote2 = typeof r.quote === "string" ? norm2(r.quote) : "";
     const parentId = a.view.comments.find((c) => c.id === q.id)?.parentId;
@@ -51326,7 +51602,8 @@ async function runCompactSummaryReplies(args) {
 }
 
 // src/inline/engine.ts
-var isCapable = (a) => typeof a.listMarkedThreads === "function" && typeof a.postInlineComment === "function" && typeof a.postTopLevelComment === "function" && typeof a.postThreadComment === "function" && typeof a.editComment === "function";
+var isCompactCapable = (a) => typeof a.listMarkedThreads === "function" && typeof a.postTopLevelComment === "function" && typeof a.postThreadComment === "function" && typeof a.editComment === "function";
+var isCapable = (a) => isCompactCapable(a) && typeof a.postInlineComment === "function";
 var STOPPED = ["concurrent_run", "head_moved_skip", "head_moved_partial", "head_check_failed", "identity_mismatch", "force_invalidate_failed"];
 var hasLegacyFooter = (body, ids, authorIds) => isTrusted(ids, authorIds) && (hasReviewFooter(body) || hasReplyFooter(body));
 var isInlineOrLegacyMarked = (body) => isInlineMarked(body) || hasReviewFooter(body) || hasReplyFooter(body);
@@ -51344,11 +51621,14 @@ function selectInlineEngine(adapter2, outcomeSink) {
     console.log("Inline reviews are on, but this is a benchmark run - using the legacy flow");
     return void 0;
   }
-  if (!isCapable(adapter2)) {
-    console.log("Inline reviews are on, but this VCS does not support them (Bitbucket only) - using the legacy review flow");
+  if (isCapable(adapter2)) return new Engine(adapter2);
+  if (isCompactCapable(adapter2)) {
+    if (config.review.inlineView === "compact") return new Engine(adapter2, true);
+    console.warn("Inline threads view is Bitbucket only; set INLINE_VIEW=compact on Azure DevOps - using the legacy review flow");
     return void 0;
   }
-  return new Engine(adapter2);
+  console.log("Inline reviews are on, but this VCS does not support them (Bitbucket only) - using the legacy review flow");
+  return void 0;
 }
 var activeSectionLenses = () => {
   const placements = resolvePlacements(config.lenses).placements;
@@ -51388,10 +51668,12 @@ var toPlanFinding = (f, paths) => {
   };
 };
 var Engine = class {
-  constructor(adapter2) {
+  constructor(adapter2, compactOnly = false) {
     this.adapter = adapter2;
+    this.compactOnly = compactOnly;
   }
   adapter;
+  compactOnly;
   prior;
   judgeOpen;
   replyUsage;
@@ -51476,7 +51758,8 @@ var Engine = class {
     } catch (err) {
       console.warn(`  Agent identity lookup failed (${err?.message})`);
     }
-    return resolveIdentity(api, config.review.inlineAgentAccountId);
+    const setting = config.vcsProvider === "azure" ? config.review.inlineAgentAccountId.toLowerCase() : config.review.inlineAgentAccountId;
+    return resolveIdentity(api, setting);
   }
   async load(ctx, deps) {
     const head = ctx.prInfo.sourceCommit;
@@ -51500,6 +51783,12 @@ var Engine = class {
     }
     this.rec.summary_check = sel.kind === "none" ? "missing" : sel.check;
     const compactView = sel.kind === "found" ? sel.compact === true : reg.entries.length === 0 && config.review.inlineView === "compact";
+    if (this.compactOnly && !compactView) {
+      console.log("  This PR has threads-view inline comments, which this VCS cannot continue - using the legacy review flow for this run");
+      this.finished = true;
+      this.rec = { active: false, reason: "threads_unsupported" };
+      return deps.transition(5 /* CHECK_PREVIOUS_REVIEWS */, ctx);
+    }
     if (compactView) return this.loadCompact(ctx, deps, { identity, reg, threads, sel, head, head12 });
     const valid = sel.kind === "found" && sel.check === "valid" && sel.state ? sel : void 0;
     const state = valid?.state ?? { n: 0, commits: [] };
@@ -51525,6 +51814,7 @@ var Engine = class {
     this.openAnchors = reg.entries.filter((e) => !e.resolved && e.file).map((e) => ({ file: e.file, ...e.lines ? { lines: e.lines } : {} }));
     this.carriedAnchors = (rows?.summaryOnly ?? []).filter((r) => r.file).map((r) => ({ file: r.file, ...r.lines ? { lines: r.lines } : {} }));
     console.log(`  Summary ${this.rec.summary_check}, ${reg.entries.length} finding thread(s), review ${state.n} completed`);
+    if (replyModeFor("threads", config.reply.mode) === "mention") this.warnMentionIds("Threads", identity);
     if (!forced(ctx) && state.commits.includes(head12)) {
       console.log(`  Head ${head12} was already reviewed - checking for unanswered questions...`);
       if (ctx.checkedCommit && headMatches(ctx.checkedCommit, head)) ctx.dedupHit = "checked_commit";
@@ -51797,6 +52087,8 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     const model = config.reply.model || config.anthropic.model;
     const call = { apiKey: config.llmApiKey, model, maxRetries: config.anthropic.maxRetries, diff: ctx.filteredDiff ?? ctx.diff ?? "", head12: s.head12 };
     const cs = this.cs;
+    const mode = replyModeFor(cs ? "compact" : "threads", config.reply.mode);
+    if (mode === "off") return { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] };
     const maxSummary = cs && config.reply.maxComments > 0 ? config.reply.maxComments * Math.max(1, s.completed) : config.reply.maxComments;
     const plan = await planReplies({
       threads: s.threads,
@@ -51805,7 +52097,9 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       maxFinding: config.reply.maxFindingReplies,
       maxSummary,
       skipDirected: config.reply.skipDirectedElsewhere,
-      ...cs ? { mentionOnly: true, summaryRun: (view) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: (id) => {
+      mentionOnly: mode === "mention",
+      syntax: this.mentionSyntax(),
+      ...cs ? { summaryRun: (view) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: (id) => {
         const c = view.comments.find((x) => x.id === id);
         return !!c && isTrusted(s.identity.ids, c.authorIds);
       } }) } : {},
@@ -51818,6 +52112,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     });
     for (const e of plan.declined) noteContentFilter(ctx, "reply", e);
     if (cs) {
+      if (plan.threadFull) this.rec.compact.thread_full = true;
       const answer = plan.answers.find((a) => a.target === "summary");
       cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : void 0;
       this.rec.compact.decisions = plan.decisionLog ?? [];
@@ -51882,7 +52177,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
   async repliesOnly(ctx, deps, kind, reason) {
     const plan = await this.replyPlan(ctx, createDeltaMapper((base) => ctx.adapter.getCommitDiff(base, this.s.head), this.s.head12));
     let res;
-    const folded = (this.cs?.folded ?? 0) > 0 && kind === "dedup";
+    const folded = ((this.cs?.folded ?? 0) > 0 || !!this.cs?.helpStale) && kind === "dedup";
     const refresh = !!this.cs?.decisions || folded;
     if (plan.answers.length > 0 || plan.notes.length > 0 || folded) {
       try {
@@ -51921,7 +52216,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     }
     if (kind === "dedup") {
       ctx.action = "DEDUP_SKIP";
-      ctx.skipReason = "head already reviewed and no unanswered questions";
+      ctx.skipReason = replyModeFor(this.cs ? "compact" : "threads", config.reply.mode) === "off" ? "head already reviewed; replies are off (REPLY_MODE=off)" : "head already reviewed and no unanswered questions";
     }
     return 21 /* SKIP */;
   }
@@ -51970,16 +52265,16 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       afterNotice,
       completed
     };
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead };
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && body.includes(HELP_LINE) !== (replyModeFor("compact", config.reply.mode) !== "off" && parsed.findings.length > 0), deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead };
     this.openAnchors = parsed.findings.filter((f) => isOpen(f) && f.file).map((f) => ({ file: f.file, ...f.lines ? { lines: f.lines } : {} }));
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter((f) => f.status === "ignored").length };
     console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`);
     this.warnCompact(identity);
-    if (ctx.dryRun) {
+    if (ctx.dryRun && replyModeFor("compact", config.reply.mode) === "mention") {
       const ids = new Set(identity.ids);
       const names = new Set(identity.names);
       for (const c of threads.find((t) => t.root.id === summaryRootId)?.comments ?? []) {
-        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names) ? "yes" : "no"}`);
+        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names, this.mentionSyntax()) ? "yes" : "no"}`);
       }
     }
     if (!forced(ctx) && valid && state.commits.includes(head12)) {
@@ -52009,10 +52304,16 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     if (ctx.force !== "clean") this.prior = priorBlock(parsed.findings, state.n, lastHead);
     return 9 /* LOAD_PROMPT */;
   }
-  warnCompact(identity) {
-    if (!identity.ids.some((i) => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i))) {
-      console.warn("  Compact view: none of the agent ids looks like a mention id (24 hex or NNN:uuid); set AGENT_ACCOUNT_ID so picker mentions are recognised");
+  mentionSyntax() {
+    return this.adapter.mentionedIds ? (b) => this.adapter.mentionedIds(b) : void 0;
+  }
+  warnMentionIds(view, identity) {
+    if (!this.mentionSyntax() && !hasMentionShapedId(identity.ids)) {
+      console.warn(`  ${view} view: none of the agent ids looks like a mention id (24 hex or NNN:uuid); set AGENT_ACCOUNT_ID so picker mentions are recognised`);
     }
+  }
+  warnCompact(identity) {
+    if (replyModeFor("compact", config.reply.mode) === "mention") this.warnMentionIds("Compact", identity);
     if (activeSectionLenses().length > 0) console.warn("  Compact view has no Cleanup block: the section lens still runs but its rows are not shown");
   }
   gate(claims, candidates, noChange) {
@@ -52161,7 +52462,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
         const f = rows.find((x) => x.id === d.id);
         if (f) applyDecision(f, d, s.completed);
       }
-      seen = Math.max(seen, Number(posted.commentId) || 0);
+      if (!o.created) seen = Math.max(seen, Number(posted.commentId) || 0);
     }
     const n = ctx.reviewNumber;
     const count2 = (pick) => rows.filter(pick).length;
@@ -52188,7 +52489,8 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       agentId: s.identity.agentId,
       ...o.src?.notice ? { notice: true } : {},
       ...o.src?.declined ? { declined: true } : {},
-      ...o.refresh ? { refresh: true } : {}
+      ...o.refresh ? { refresh: true } : {},
+      ...replyModeFor("compact", config.reply.mode) === "off" ? { help: false } : {}
     });
     let composed = compose(o.newIds, 0);
     if (composed.unlisted > 0) composed = compose(o.newIds, composed.unlisted);
@@ -52256,10 +52558,49 @@ async function dropRepliesDirectedElsewhere(ctx, replies) {
     return replies;
   }
 }
-function questionsForAgent(replies) {
-  const questions = replies.filter((r) => !r.contextOnly);
-  if (questions.length < replies.length) console.log(`  Skipped ${replies.length - questions.length} nested reply(s) to a human that don't @-mention the agent`);
+function questionsForAgent(ctx, replies) {
+  const mode = replyModeFor("classic", config.reply.mode);
+  ctx.replyContext = void 0;
+  if (mode === "off") return [];
+  if (mode === "on") {
+    const questions2 = replies.filter((r) => !r.contextOnly);
+    if (questions2.length < replies.length) console.log(`  Skipped ${replies.length - questions2.length} nested reply(s) to a human that don't @-mention the agent`);
+    return questions2;
+  }
+  if (replies.length === 0) return [];
+  const warnOnce = (key, text) => {
+    if (!(ctx.replyModeWarned ??= /* @__PURE__ */ new Set()).has(key)) console.warn(`  ${text}`);
+    ctx.replyModeWarned.add(key);
+  };
+  if (!ctx.adapter.replyAgentIdentity) {
+    ctx.replyIdentityIssue = "unsupported";
+    warnOnce("unsupported", `REPLY_MODE=mention is not supported for ${config.vcsProvider} classic replies yet - not answering this run`);
+    return [];
+  }
+  const who = ctx.adapter.replyAgentIdentity();
+  if (!who) {
+    ctx.replyIdentityIssue = "unknown";
+    warnOnce("unknown", "REPLY_MODE=mention: the agent identity is unknown - not answering this run");
+    return [];
+  }
+  const syntax = ctx.adapter.mentionedIds ? (b) => ctx.adapter.mentionedIds(b) : void 0;
+  if (who.ids.length > 0 && !syntax && !hasMentionShapedId(who.ids)) {
+    warnOnce("shape", "Classic replies: none of the agent ids looks like a mention id (24 hex or NNN:uuid); only a plain-text @name can address the agent");
+  }
+  const ids = new Set(who.ids);
+  const names = new Set(who.names);
+  const questions = replies.filter((r) => mentionsAgent(r.body, ids, names, syntax));
+  const rest = replies.filter((r) => !questions.includes(r));
+  if (rest.length > 0) {
+    console.log(`  Skipped ${rest.length} reply(s) that don't @-mention the agent (REPLY_MODE=mention)`);
+    ctx.replyContext = rest;
+  }
   return questions;
+}
+function noReplySkipReason(ctx) {
+  const why = replyModeFor("classic", config.reply.mode) === "off" ? "replies are off (REPLY_MODE=off)" : ctx.replyIdentityIssue === "unknown" ? "REPLY_MODE=mention but the agent identity is unknown" : ctx.replyIdentityIssue === "unsupported" ? `REPLY_MODE=mention is not supported for ${config.vcsProvider} classic replies yet` : "no unanswered questions";
+  const lead = ctx.dedupHit === "checked_commit" ? "head already checked by an earlier run" : ctx.dedupHit === "target_merge" ? "target branch merged in; PR diff unchanged since the last review" : "no new commits";
+  return `${lead}${why === "no unanswered questions" ? " and " : "; "}${why}`;
 }
 var agentRepliesAfter = (replies, after) => replies.filter((r) => hasReplyFooter(r.body) && r.createdOn > after).length;
 var forced2 = (ctx) => ctx.force === "clean" || ctx.force === "re-review";
@@ -52829,6 +53170,14 @@ async function transition(state, ctx) {
       return 9 /* LOAD_PROMPT */;
     }
     case 6 /* CHECK_REPLIES */: {
+      if (replyModeFor("classic", config.reply.mode) === "off") {
+        ctx.replies = [];
+        if (ctx.action !== "NO_CHANGE") {
+          ctx.action = "DEDUP_SKIP";
+          ctx.skipReason = noReplySkipReason(ctx);
+        }
+        return 21 /* SKIP */;
+      }
       const reviewIds = ctx.previousReviews.map((r) => r.id);
       const { replies, agentReplyCount } = await ctx.adapter.getRepliesToReviewComments(ctx.prId, reviewIds);
       const latestReviewDate = supersedeBoundary(ctx.previousReviews).createdOn;
@@ -52836,7 +53185,7 @@ async function transition(state, ctx) {
       if (ctx.replies.length < replies.length) {
         console.log(`  Filtered ${replies.length - ctx.replies.length} reply(s) older than latest review (${latestReviewDate})`);
       }
-      ctx.replies = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx.replies));
+      ctx.replies = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx, ctx.replies));
       if (ctx.replies.length > 0) {
         let used = agentReplyCount;
         let perReview = false;
@@ -52862,7 +53211,7 @@ async function transition(state, ctx) {
       }
       if (ctx.action !== "NO_CHANGE") {
         ctx.action = "DEDUP_SKIP";
-        ctx.skipReason = ctx.dedupHit === "checked_commit" ? "head already checked by an earlier run and no unanswered questions" : ctx.dedupHit === "target_merge" ? "target branch merged in; PR diff unchanged since the last review and no unanswered questions" : "no new commits and no unanswered questions";
+        ctx.skipReason = noReplySkipReason(ctx);
       }
       return 21 /* SKIP */;
     }
@@ -52896,7 +53245,8 @@ async function transition(state, ctx) {
           config.anthropic.maxRetries,
           ctx.filteredDiff,
           lastReview.body,
-          ctx.replies
+          ctx.replies,
+          ...ctx.replyContext ? [ctx.replyContext] : []
         );
       } catch (err) {
         ctx.failedModel = replyModel;
@@ -53589,7 +53939,7 @@ If this PR spans multiple independent themes that could each be a separate, inde
         const lastReview = supersedeBoundary(ctx.previousReviews ?? []);
         const replies = ctx.replies ?? [];
         const lastAgentReplyAt = replies.filter((r) => hasReplyFooter(r.body)).reduce((max, r) => r.createdOn > max ? r.createdOn : max, "");
-        const unanswered = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(replies.filter((r) => !hasReplyFooter(r.body) && !!lastReview && r.createdOn > lastReview.createdOn && r.createdOn > lastAgentReplyAt)));
+        const unanswered = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx, replies.filter((r) => !hasReplyFooter(r.body) && !!lastReview && r.createdOn > lastReview.createdOn && r.createdOn > lastAgentReplyAt)));
         const priorHadFindings = !!lastReview && markdownHasFindings(lastReview.body);
         const stillOpen = (ctx.reviewObject?.delta_stats?.still_open ?? 0) > 0;
         const cleanPrior = !priorHadFindings && !stillOpen;
@@ -54085,6 +54435,7 @@ function applyBenchmarkConfig(env) {
   if (!env.MAX_CHANGED_FILES) config.thresholds.maxChangedFiles = 0;
   if (!env.MAX_CHANGED_LINES) config.thresholds.maxChangedLines = 0;
   config.review.splitCheck = false;
+  config.reply.mode = void 0;
   applyConfigLabels(env);
   console.log(`Benchmark settings: model=${config.anthropic.model} effort=${config.review.effort || "default"} judge_model=${config.judge.model || "off"} judge_effort=${config.judge.effort || "default"} nits=${bit(config.review.enableNitpicks)} j_minor=${bit(config.judge.policy.keepMinor)} j_unver=${bit(config.judge.policy.keepUnverified)} j_ctx=${bit(config.judge.fileContext)} lnum=${bit(config.review.lineNumbers)} breadth=${bit(config.breadth.enabled)} b_files=${config.breadth.minFiles} b_untch=${config.breadth.minUntouched} second_look=${bit(config.review.secondLook)} j_quality=${bit(config.judge.quality)} sl_breadth=${bit(config.review.secondLookBreadthTargets)} j_shown_anchor=${bit(config.judge.shownAnchors)} b_priority=${bit(config.breadth.priorityTargets)} sfx=${bit(config.judge.suggestedFixes)} j_proposal=${bit(config.judge.proposals)}${activeLenses(config.lenses).length ? ` lenses=${config.lenses.list}` : ""}${config.lenses.recommend ? " lens_rec=1" : ""}${config.judge.policy.keepTestGaps ? " j_tgap=1" : ""}${config.benchmarkCounterpartRows ? " xrows=1" : ""}${config.review.highImpact ? " hi=1" : ""}${config.review.firstPassSites ? " fp_sites=1" : ""}${config.anthropic.extraPassMaxTokens ? ` xp_max=${config.anthropic.extraPassMaxTokens}` : ""}${config.breadth.passDeadline ? " pass_deadline=1" : ""}${config.diffExcludePatterns.join(",") === DX_PATTERNS.join(",") ? " dx=1" : ""}${config.review.promptCache ? " cache=1" : ""}${config.review.cachedPassEffort ? ` c_effort=${config.review.cachedPassEffort}` : ""}`);
   if (config.review.cachedPassEffort && !config.review.promptCache) console.warn("  C_EFFORT is set but CACHE=0 - no pass shares the cache, so it has no effect.");
@@ -54244,12 +54595,18 @@ async function main() {
     config.azure.project = cliOrEnv(opts.project, config.azure.project);
     config.azure.baseUrl = cliOrEnv(opts.vcsBaseUrl, config.azure.baseUrl);
     validateAzureConfig();
+    config.review.targetMergeCheck = azureTargetMergeCheck(config.azure.baseUrl, process.env.ENABLE_TARGET_MERGE_CHECK);
+    console.log(`Azure target-merge check: ${config.review.targetMergeCheck ? "on" : "off"}`);
     const az = new AzureDevOpsAdapter(
       config.azure.baseUrl,
       config.azure.org,
       config.azure.project,
       config.azure.pat,
-      config.azure.accessToken
+      config.azure.accessToken,
+      config.review.targetMergeCheck,
+      void 0,
+      config.review.inlineAgentAccountId,
+      config.review.instructionsLookupRetry
     );
     if (!opts.repoSlug) {
       console.error("Error: --repo-slug is required for Azure DevOps");
@@ -54261,7 +54618,7 @@ async function main() {
     if (opts.workspace) config.github.owner = opts.workspace;
     config.github.baseUrl = cliOrEnv(opts.vcsBaseUrl, config.github.baseUrl);
     validateGitHubConfig();
-    const gh = new GitHubAdapter(config.github.baseUrl, config.github.owner, config.github.token);
+    const gh = new GitHubAdapter(config.github.baseUrl, config.github.owner, config.github.token, config.agentIdentity);
     if (!opts.repoSlug) {
       console.error("Error: --repo-slug is required for GitHub");
       process.exit(1);
