@@ -7,7 +7,7 @@ if (major < 22) {
 import { Command } from 'commander'
 import { config, parseBranchList, validateBitbucketConfig, validateAzureConfig, validateGitHubConfig } from './config.js'
 import { BitbucketAdapter } from './vcs/bitbucket.js'
-import { AzureDevOpsAdapter } from './vcs/azure.js'
+import { AzureDevOpsAdapter, azureTargetMergeCheck } from './vcs/azure.js'
 import { GitHubAdapter } from './vcs/github.js'
 import { review } from './review/index.js'
 import { resolveTrigger } from './review/trigger.js'
@@ -170,12 +170,15 @@ async function main(): Promise<void> {
     config.azure.baseUrl = cliOrEnv(opts.vcsBaseUrl, config.azure.baseUrl)
     validateAzureConfig()
 
+    config.review.targetMergeCheck = azureTargetMergeCheck(config.azure.baseUrl, process.env.ENABLE_TARGET_MERGE_CHECK)
+    console.log(`Azure target-merge check: ${config.review.targetMergeCheck ? 'on' : 'off'}`)
     const az = new AzureDevOpsAdapter(
       config.azure.baseUrl,
       config.azure.org,
       config.azure.project,
       config.azure.pat,
-      config.azure.accessToken
+      config.azure.accessToken,
+      config.review.targetMergeCheck
     )
 
     if (!opts.repoSlug) {

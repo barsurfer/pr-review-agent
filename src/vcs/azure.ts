@@ -17,12 +17,19 @@ import axios, { AxiosInstance } from 'axios'
 import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult } from './adapter.js'
-import { AGENT_REPLY_AUTHOR, authorIdOf } from './adapter.js'
+import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
 import { withCallLog } from './http-retry.js'
 
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
 // size thresholds without adding review value (mirrors the context-fetch caps).
 const MAX_DIFF_FILE_CHARS = 400_000
+
+const DIFF_PAGE_SIZE = 1000
+
+// Hitting the cap means the server ignores $skip; throwing fails open to the full review instead of a silently truncated change list.
+const MAX_DIFF_PAGES = 50
+
+class DiffPageCapError extends Error {}
 
 type AzureChangeType = 'add' | 'edit' | 'delete' | 'rename'
 
@@ -30,6 +37,8 @@ interface AzureChange {
   path: string
   originalPath?: string
   changeType: AzureChangeType
+  objectId?: string
+  originalObjectId?: string
 }
 
 interface AzureCommitDiff {
@@ -44,8 +53,11 @@ export class AzureDevOpsAdapter implements VCSAdapter {
   private readonly authHeader: string
   private repoSlug = ''
   private prId = ''
+  private prHead = ''
+  private readonly resolved = new Map<string, string>()
 
-  constructor(baseUrl: string, org: string, project: string, pat: string, accessToken = '') {
+  // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
+  constructor(baseUrl: string, org: string, project: string, pat: string, accessToken = '', private readonly deltaIndex = false, private readonly pageSize = DIFF_PAGE_SIZE) {
     // Auth precedence: AZURE_ACCESS_TOKEN (OAuth Bearer — e.g. an Azure Pipelines
     // System.AccessToken, no PAT needed) wins over AZURE_PAT (HTTP Basic with an
     // empty username: base64(":{PAT}")). One of the two must be supplied.
@@ -71,6 +83,7 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     if (!sourceCommit) throw new Error(`PR ${prId} has no lastMergeSourceCommit — cannot tell which head to review`)
     // getCommitDiff has no PR id but needs one to find a force-pushed-away commit in the PR's iterations.
     this.prId = prId
+    this.prHead = sourceCommit
     return {
       id: String(data.pullRequestId),
       title: data.title,
@@ -79,13 +92,20 @@ export class AzureDevOpsAdapter implements VCSAdapter {
       sourceBranch: stripRefsHeads(data.sourceRefName),
       targetBranch: stripRefsHeads(data.targetRefName),
       sourceCommit,
+      targetCommit: data.lastMergeTargetCommit?.commitId,
     }
   }
 
   async getDiff(prId: string): Promise<string> {
     const { base, target } = await this.getPrCommits(prId)
     // diffCommonCommit → three-dot (merge-base) diff, matching how a PR renders.
-    return this.buildDiff(base, target, true)
+    try {
+      return await this.buildDiff(base, target, true)
+    } catch (err: unknown) {
+      // A first review that cannot list every file must skip cleanly, never fail the build; the delta and check paths keep their own fail-open.
+      if (err instanceof DiffPageCapError) throw new PrTooLargeError(prId, err.message)
+      throw err
+    }
   }
 
   async getCommitDiff(fromCommit: string, toCommit: string): Promise<string> {
@@ -94,7 +114,20 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     const base = await this.resolveCommit(fromCommit, toCommit)
     // Two-dot diff: exactly the changes introduced between the two commits.
     // Strict: a delta that silently drops a listed file could let the run mark the head as checked.
-    return this.buildDiff(base, toCommit, false, true)
+    return this.buildDiff(base, toCommit, false, true, this.deltaIndex)
+  }
+
+  // Blob ids only, no file content: the target-merge check compares `index` lines, so one diffs/commits call per pinned diff is enough.
+  async getPrDiffAt(sourceCommit: string, targetCommit: string): Promise<string> {
+    const src = await this.resolveCommit(sourceCommit, this.prHead)
+    const { changes } = await this.fetchCommitDiff(targetCommit, src, true)
+    return changes.map(blobOnlySection).join('')
+  }
+
+  async getCommitParents(commit: string): Promise<string[]> {
+    const repo = this.getRepoSlug()
+    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/commits/${commit}`)
+    return (data.parents ?? []).filter((p: unknown): p is string => typeof p === 'string')
   }
 
   async getChangedFiles(prId: string): Promise<ChangedFile[]> {
@@ -236,6 +269,14 @@ export class AzureDevOpsAdapter implements VCSAdapter {
    *  we already hold (the current PR source commit) — then the PR's pushed heads. */
   private async resolveCommit(ref: string, reachableFrom: string): Promise<string> {
     if (/^[0-9a-f]{40}$/i.test(ref)) return ref
+    const known = this.resolved.get(ref)
+    if (known) return known
+    const full = await this.lookupCommit(ref, reachableFrom)
+    this.resolved.set(ref, full)
+    return full
+  }
+
+  private async lookupCommit(ref: string, reachableFrom: string): Promise<string> {
     const repo = this.getRepoSlug()
     const { data }: { data: any } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
@@ -244,8 +285,10 @@ export class AzureDevOpsAdapter implements VCSAdapter {
         'searchCriteria.$top': 200,
       },
     })
-    const match = (data.value ?? []).find((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(ref))
-    if (match) return match.commitId as string
+    const matches = (data.value ?? []).filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(ref))
+    // Taking the first of several would diff against the wrong commit; failing here keeps the full-diff fallback.
+    if (matches.length > 1) throw new Error(`abbreviated commit ${ref} matches ${matches.length} commits`)
+    if (matches.length === 1) return matches[0].commitId as string
     const notFound = `cannot resolve abbreviated commit ${ref} within the ${(data.value ?? []).length} most recent commits`
     if (!this.prId) throw new Error(notFound)
     // A rebase or force-push removes the reviewed head from the branch history; the PR's iterations still list it.
@@ -287,14 +330,15 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     let targetCommit = targetVersion
     let skip = 0
 
-    // diffs/commits paginates via $top/$skip and signals completion with allChangesIncluded.
-    for (;;) {
+    // Live Azure omits allChangesIncluded on every page but the last, so only an explicit true (or an empty page) ends the loop.
+    for (let page = 0; ; page++) {
+      if (page >= MAX_DIFF_PAGES) throw new DiffPageCapError(`diffs/commits still returned changes after ${MAX_DIFF_PAGES} pages`)
       const { data }: { data: any } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/diffs/commits`, {
         params: {
           baseVersion, baseVersionType: 'commit',
           targetVersion, targetVersionType: 'commit',
           diffCommonCommit,
-          '$top': 1000,
+          '$top': this.pageSize,
           '$skip': skip,
         },
       })
@@ -310,9 +354,14 @@ export class AzureDevOpsAdapter implements VCSAdapter {
         const path = stripLeadingSlash(item.path ?? '')
         if (!path) continue
         const originalPath = item.originalPath ?? entry.sourceServerItem
-        changes.push({ path, changeType, originalPath: originalPath ? stripLeadingSlash(originalPath) : undefined })
+        changes.push({
+          path, changeType,
+          originalPath: originalPath ? stripLeadingSlash(originalPath) : undefined,
+          objectId: typeof item.objectId === 'string' ? item.objectId : undefined,
+          originalObjectId: typeof item.originalObjectId === 'string' ? item.originalObjectId : undefined,
+        })
       }
-      if (data.allChangesIncluded !== false || batch.length === 0) break
+      if (data.allChangesIncluded === true || batch.length === 0) break
       skip += batch.length
     }
 
@@ -320,19 +369,20 @@ export class AzureDevOpsAdapter implements VCSAdapter {
   }
 
   /** Reconstruct a unified diff by fetching old/new blob content and running jsdiff. */
-  private async buildDiff(baseVersion: string, targetVersion: string, diffCommonCommit: boolean, strict = false): Promise<string> {
+  private async buildDiff(baseVersion: string, targetVersion: string, diffCommonCommit: boolean, strict = false, withIndex = false): Promise<string> {
     const { baseCommit, commonCommit, targetCommit, changes } = await this.fetchCommitDiff(baseVersion, targetVersion, diffCommonCommit)
     // Azure echoes the target tip as baseCommit; the three-dot change list is merge-base..head, so old blobs must come from commonCommit.
+    if (diffCommonCommit && !commonCommit) console.warn('  diffs/commits returned no commonCommit - reading old blobs at baseCommit, which may show target changes as PR changes')
     const oldRef = diffCommonCommit ? (commonCommit || baseCommit) : baseCommit
     const parts: string[] = []
     for (const change of changes) {
-      const patch = await this.buildFilePatch(change, oldRef, targetCommit, strict)
+      const patch = await this.buildFilePatch(change, oldRef, targetCommit, strict, withIndex)
       if (patch) parts.push(patch)
     }
     return parts.join('')
   }
 
-  private async buildFilePatch(change: AzureChange, oldRef: string, newRef: string, strict: boolean): Promise<string> {
+  private async buildFilePatch(change: AzureChange, oldRef: string, newRef: string, strict: boolean, withIndex: boolean): Promise<string> {
     let oldPath: string | null
     let newPath: string | null
     let oldContent: string | null
@@ -364,7 +414,7 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     }
 
     if (oldContent === null || newContent === null) return ''   // binary, oversized, or missing — skip
-    return buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent)
+    return buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent, withIndex ? indexIds(change) : undefined)
   }
 
   /** Fetch blob text for diffing; null for binary/oversized, and for missing unless `mustExist`. */
@@ -408,6 +458,29 @@ function isBinary(content: string): boolean {
   return false
 }
 
+interface BlobIds { from: string; to: string }
+
+// An add has no old blob and a delete no new one; Bitbucket prints zeros there too.
+const ZERO_ID = '0'.repeat(40)
+
+function indexIds(c: AzureChange): BlobIds | undefined {
+  const from = c.changeType === 'add' ? ZERO_ID : c.originalObjectId
+  const to = c.changeType === 'delete' ? ZERO_ID : c.objectId
+  return from && to ? { from, to } : undefined
+}
+
+// A section without hunks: the target-merge comparison needs only the path pair and the blob ids, not the text.
+function blobOnlySection(c: AzureChange): string {
+  const ids = indexIds(c)
+  // Without both blob ids the comparison cannot prove a file unchanged, so the caller must fall back to the full delta.
+  if (!ids) throw new Error(`diffs/commits returned no blob ids for ${c.path}`)
+  const from = c.changeType === 'rename' ? (c.originalPath ?? c.path) : c.path
+  const lines = [`diff --git a/${from} b/${c.path}`, `index ${ids.from}..${ids.to}`]
+  if (c.changeType === 'rename' && from !== c.path) lines.push(`rename from ${from}`, `rename to ${c.path}`)
+  lines.push(c.changeType === 'add' ? '--- /dev/null' : `--- a/${from}`, c.changeType === 'delete' ? '+++ /dev/null' : `+++ b/${c.path}`)
+  return lines.join('\n') + '\n'
+}
+
 /** Map Azure VersionControlChangeType (may be comma-combined, e.g. "edit, rename"). */
 function mapChangeType(ct: string): AzureChangeType | null {
   const t = ct.toLowerCase().split(',').map(s => s.trim())
@@ -428,6 +501,18 @@ function mapStatus(ct: AzureChangeType): ChangedFile['status'] {
   }
 }
 
+// Unset or empty (CI passes unset parameters as empty) follows the host default; only true/false is explicit. On-prem Server is not live-verified, so it stays off unless asked for.
+export function azureTargetMergeCheck(baseUrl: string, explicit: string | undefined): boolean {
+  if (explicit === 'true') return true
+  if (explicit === 'false') return false
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'dev.azure.com' || host.endsWith('.visualstudio.com')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Emit a git-style unified-diff section for one file. The output is byte-compatible
  * with the project's parsers: a `diff --git a/… b/…` header (filterDiff sections on
@@ -439,7 +524,8 @@ export function buildUnifiedFilePatch(
   oldPath: string | null,
   newPath: string | null,
   oldContent: string,
-  newContent: string
+  newContent: string,
+  ids?: BlobIds
 ): string {
   const aPath = oldPath ?? newPath!
   const bPath = newPath ?? oldPath!
@@ -447,6 +533,7 @@ export function buildUnifiedFilePatch(
   if (patch.hunks.length === 0) return ''
 
   const lines: string[] = [`diff --git a/${aPath} b/${bPath}`]
+  if (ids) lines.push(`index ${ids.from}..${ids.to}`)
   lines.push(`--- ${oldPath ? `a/${oldPath}` : '/dev/null'}`)
   lines.push(`+++ ${newPath ? `b/${newPath}` : '/dev/null'}`)
   for (const h of patch.hunks) {

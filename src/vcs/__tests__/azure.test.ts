@@ -155,6 +155,7 @@ describe('getPullRequestInfo', () => {
       sourceBranch: 'feature/x',
       targetBranch: 'main',
       sourceCommit: 'HEAD',
+      targetCommit: 'BASE',
     })
   })
 
