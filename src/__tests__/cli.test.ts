@@ -541,3 +541,20 @@ describe('CLI --help (src/index.ts)', () => {
     expect(help).toContain('--usage-record-file <path> Also write the usage record of this run alone to this file, overwritten each run; results.jsonl is still appended, and --log-usage false writes neither (overrides USAGE_RECORD_FILE)')
   }, TIMEOUT)
 })
+
+describe('Azure target-merge default (src/index.ts)', () => {
+  const run = (extra: Record<string, string>) => runCli(['--vcs', 'azure'], { ...AZURE_ENV, AZURE_PROJECT: 'p', AZURE_BASE_URL: 'http://127.0.0.1:9', ...extra }).stdout
+
+  it('is off for a non-cloud base URL when ENABLE_TARGET_MERGE_CHECK is unset', () => {
+    expect(run({})).toContain('Azure target-merge check: off')
+  }, TIMEOUT)
+
+  it('treats an empty ENABLE_TARGET_MERGE_CHECK as unset', () => {
+    expect(run({ ENABLE_TARGET_MERGE_CHECK: '' })).toContain('Azure target-merge check: off')
+  }, TIMEOUT)
+
+  it('uses an explicit ENABLE_TARGET_MERGE_CHECK on any base URL', () => {
+    expect(run({ ENABLE_TARGET_MERGE_CHECK: 'true' })).toContain('Azure target-merge check: on')
+    expect(run({ ENABLE_TARGET_MERGE_CHECK: 'false' })).toContain('Azure target-merge check: off')
+  }, TIMEOUT)
+})
