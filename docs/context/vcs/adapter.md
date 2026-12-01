@@ -33,8 +33,21 @@ interface VCSAdapter {
   // Target-merge check (optional — Bitbucket and Azure; GitHub omits them and keeps the full delta)
   getPrDiffAt?(sourceCommit: string, targetCommit: string): Promise<string>  // the PR diff as it was when sourceCommit was the head
   getCommitParents?(commit: string): Promise<string[]>
+
+  // Reply mentions (REPLY_MODE=mention); both optional, see review/replies.md
+  replyAgentIdentity?(): AgentIdentity | null
+  mentionedIds?(body: string): string[]  // lowercased agent-shaped ids a body mentions, when the syntax is not Bitbucket's @{id}
+
+  // Compact inline view seam (CompactCapableAdapter; Bitbucket also has postInlineComment for the threads view)
+  listMarkedThreads?(prId, isMarked): Promise<MarkedThread[]>
+  postTopLevelComment?(prId, body): Promise<PostedComment>
+  postThreadComment?(prId, rootId, body): Promise<PostedComment>
+  editComment?(prId, commentId, body): Promise<void>
+  getAgentIdentity?(): Promise<AgentIdentity>
 }
 ```
+
+Id contract of the compact seam: a root id is opaque; a non-root id is a decimal integer that grows within its thread and equals `seq` (the compact watermarks compare them); a reply to the root carries the root id as `parentId`; deleted and non-text comments are omitted. `MarkedThread.full` marks a thread that takes no more comments (Azure only).
 
 **Invariant:** All orchestration logic uses only this interface. Never call Bitbucket APIs directly from `src/review/` or `src/context/`.
 
@@ -102,6 +115,7 @@ interface VCSAdapter {
 - **Delta base resolution (`getCommitDiff`):** `diffs/commits` needs full SHAs but the footer carries 12 chars. The prefix is matched against the 200 newest commits reachable from the head (`GET commits`, the only extra call on the common path); when it is not there (rebase / force-push, or >200 newer commits) the adapter (from 0.0.46) tries the PR's pushed heads (`GET pullRequests/{id}/iterations` → `sourceRefCommit.commitId`), with the PR id remembered from `getPullRequestInfo` (the interface passes none). Not found, or the iterations call fails → throws → the FSM's full-diff fallback (`deltaFetchFailed`, no `checked_commit`). Unverified: whether Azure diffs a commit that is retained for an iteration but unreachable from any branch; if not, the delta still fails the same way. Known limit: the delta is two-dot, so after a rebase onto a moved target it can be empty while the PR diff changed (the target deleted a line the rebase kept: same tree, `DEDUP_SKIP` + `checked_commit`, yet the PR diff now adds the line); see [azure-devops.md](../../reference/azure-devops.md#checked-commit-on-azure-optional).
 - **Strict delta blobs (from 0.0.46):** in `getCommitDiff` a 404 on a side the change entry says exists (edit: both; add: new; delete: old; rename: both when the original path differs) throws, because a silently dropped file could let the run mark the head checked. `getDiff` keeps skipping such a file. Binary and oversized blobs are skipped in both.
 - **Comments are threads:** `postComment` = `POST …/pullRequests/{id}/threads` (new thread, `commentType:1`, `status:1`); `postReply` = `POST …/threads/{threadId}/comments` with `{content, parentCommentId, commentType:1}`; reads = `GET …/threads` with nested `comments[]`. Replies live in the **same** thread as the review they answer.
+- **Compact seam (from 0.0.68):** `CompactCapableAdapter` is implemented with the thread model: `listMarkedThreads` is one threads GET (a thread counts when its root text is marked; deleted threads, deleted roots, deleted and system comments are skipped); the root id is `"{thread}:{comment}"` with `seq` = thread id, every child is its thread-local integer id with the root (or the missing/deleted parent's root) as `parentId`, `resolved` is always false (the summary thread keeps answering after a human resolves it), `full` is true when the raw thread (before tombstone filtering) has 500 comments or its highest comment id is 500, `inline` comes from `threadContext`. `postTopLevelComment` = `POST …/threads` (`status: 1`, active, never changed), `postThreadComment` = `POST …/threads/{t}/comments` with the root comment as `parentCommentId`, `editComment` = `PATCH …/threads/{t}/comments/{c}` `{content}` (content round-trips byte-exact, L0). Author ids from listings and POST responses are lowercased. `getAgentIdentity` = `GET {base}/{org}/_apis/connectionData?api-version=7.1-preview` (absolute URL; the instance's 7.1 answers 400), lowercased `authenticatedUser.id` and `providerDisplayName`; `{ids:[],names:[]}` on failure. `mentionedIds` reads `@<GUID>` and the older HTML form `data-vss-mention="version:N,<GUID>"` outside code, lowercased. `replyAgentIdentity` (classic `REPLY_MODE=mention`) is valid after `getRepliesToReviewComments`: the author ids and names of the review and reply footer comments, else the constructor's `AGENT_ACCOUNT_ID` (lowercased), else null. The constructor's eighth argument is that setting; `baseUrl` and `org` are kept for `connectionData` and thread urls. Engine side: [review/inline-engine.md](../review/inline-engine.md#compact-view-on-azure-devops).
 - **Composite IDs:** the interface uses single-string IDs but Azure identifies a comment by `(threadId, commentId)`. Encoded as `"{threadId}:{commentId}"` in `ReviewComment.id`/`CommentReply.parentId` and split back apart in `postReply`. Contained to the adapter.
 - **Agent comment detection:** same footer matching as Bitbucket (`hasReviewFooter`/`hasReplyFooter` on comment `content`) — imported and reused, not reimplemented.
 - **PR info:** `sourceRefName`/`targetRefName` strip `refs/heads/`; source commit = `lastMergeSourceCommit.commitId` (the source head, not the merge commit build validation builds); from 0.0.46 a PR without it throws rather than returning an empty head, which would post a footer no run can dedup against; PR-diff base/target = `lastMergeTargetCommit`/`lastMergeSourceCommit`.
@@ -178,7 +192,7 @@ interface ReplyResult {
 
 ## Inline reviews (stage 1)
 
-Optional adapter methods used only by the opt-in inline engine (`ENABLE_INLINE_REVIEWS`, Bitbucket only; see [../review/inline-engine.md](../review/inline-engine.md)): `postInlineComment`, `postTopLevelComment`, `postThreadComment`, `editComment`, `getAgentIdentity` and `listMarkedThreads`. The engine runs only when all are present; any other adapter keeps the legacy flow. Posts return the author ids so the engine can check every create. There is no resolve or reopen method: the agent closes nothing.
+Optional adapter methods used only by the opt-in inline engine (`ENABLE_INLINE_REVIEWS`; `postInlineComment` is Bitbucket only, the other five are the compact seam Azure DevOps also implements; see [../review/inline-engine.md](../review/inline-engine.md)): `postInlineComment`, `postTopLevelComment`, `postThreadComment`, `editComment`, `getAgentIdentity` and `listMarkedThreads`. The threads view needs all six; the compact view needs the five seam methods, so an adapter without `postInlineComment` (Azure DevOps) runs compact only and a threads-view PR there goes to the legacy flow. Any other adapter keeps the legacy flow. Posts return the author ids so the engine can check every create. There is no resolve or reopen method: the agent closes nothing.
 
 ---
 

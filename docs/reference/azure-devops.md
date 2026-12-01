@@ -16,11 +16,10 @@ below). Still WIP: on-prem **Server**.
 The shared settings file, `checkout: none`, run linkage, trigger env and the checked-commit
 recipe have **not** been run on a live pipeline yet; see [Unverified](#unverified).
 
-## Runner choice: native vs Jenkins-triggered
+## Runner
 
 The adapter is **runner-agnostic** — it does all Azure REST work (fetch diff, post comments) through the API regardless of where the agent process runs, so this is a trigger/host choice, not a VCS one.
 - **Native Azure Pipelines (default):** what this doc wires — zero-PAT (`System.AccessToken`), fewest hops, validated on cloud.
-- **Azure → Jenkins job:** only when CI is standardized on Jenkins. Azure Service Hooks (PR create/update for reviews, commented for replies) trigger a Jenkins job running the same `--vcs azure --repo-slug … --pr-id …`, with `AZURE_ACCESS_TOKEN`/`AZURE_PAT` in Jenkins credentials (you lose the zero-PAT OAuth). No agent change — migrating later is just re-pointing the trigger.
 
 ## Command line
 
@@ -89,6 +88,7 @@ published as a tag, so v0.0.47 is the first published version with its changes):
 | Delta after a rebase / force-push (old head found in the PR's iterations); a blob 404 fails the delta instead of dropping the file; a PR without `lastMergeSourceCommit` fails the run instead of posting a footer with an empty commit | v0.0.47 |
 | `TRIGGER_EVENT_KIND`, `USAGE_RECORD_FILE`; `checked_commit` only for a 12–64 hex head | v0.0.47 |
 | `--project`, `--vcs-base-url`, `--usage-record-file` flags ([Command line](#command-line)) | v0.0.54 |
+| Compact inline view on Azure (`INLINE_VIEW=compact`), classic `REPLY_MODE=mention`, `AGENT_ACCOUNT_ID` lowercased | v0.0.68 (next release) |
 
 The samples pass every setting as an **env var**, never a flag: an older bundle ignores an
 unknown env var (for example v0.0.42 ignores `ONLY_TARGET_BRANCHES` and reviews every PR), but

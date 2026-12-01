@@ -1,6 +1,6 @@
 # Inline reviews (stage 1)
 
-Opt-in, Bitbucket only. Findings are posted as inline threads on the diff, with one signed summary comment per PR, instead of one big review comment.
+Opt-in. The threads view is Bitbucket only; the compact view also runs on Azure DevOps (see Compact view on Azure DevOps). Findings are posted as inline threads on the diff, with one signed summary comment per PR, instead of one big review comment.
 
 ## Settings
 
@@ -8,12 +8,12 @@ Opt-in, Bitbucket only. Findings are posted as inline threads on the diff, with 
 |---|---|---|
 | `ENABLE_INLINE_REVIEWS` | `false` | Turns the inline engine on. Off: the legacy flow runs as before; replies use the shared reply prompt, which is not flag-gated. |
 | `ENABLE_INLINE_LOW_THREADS` | `true` | Open threads for LOW findings too. Unset or empty means true (CI passes unset parameters as empty); `false` lists LOW findings in the summary only; any other value warns once and uses true. |
-| `AGENT_ACCOUNT_ID` | empty | The agent's Bitbucket account id. Optional only when `GET /2.0/user` works. In the PR 112 pilot the Jenkins credentials got 200 from it and matched the setting (`identity: "api"`); the 403 seen earlier came from local credentials without account read scope. Without an identity the engine stops with "agent identity is unavailable" and posts nothing, so set this to the bot's `account_id` (`712020:...` form). The `{uuid}` form also works (braces are stripped; both forms are compared against the author's `account_id` and `uuid`); a value that disagrees with the adapter stops the run (`identity_mismatch`). |
+| `AGENT_ACCOUNT_ID` | empty | The agent's Bitbucket account id (on Azure DevOps the bot user's GUID, lowercased by the engine before it is compared). Optional only when `GET /2.0/user` works. In the PR 112 pilot the Jenkins credentials got 200 from it and matched the setting (`identity: "api"`); the 403 seen earlier came from local credentials without account read scope. Without an identity the engine stops with "agent identity is unavailable" and posts nothing, so set this to the bot's `account_id` (`712020:...` form). The `{uuid}` form also works (braces are stripped; both forms are compared against the author's `account_id` and `uuid`); a value that disagrees with the adapter stops the run (`identity_mismatch`). |
 | `INLINE_HIDE` | empty | Comma-separated parts of the inline output to hide (see Hiding output); empty hides nothing, unknown values warn once and are ignored. |
 | `MAX_FINDING_REPLIES` | `5` | Agent answers per finding thread (0 = unlimited). At the limit the agent posts one "Replies paused" note, then stays silent. |
 | `INLINE_VIEW` | empty | `compact` (any case) starts PRs with no inline summary and no finding threads in the compact view (see Compact view). Unset, empty and `threads` mean today's view; any other value warns once and means threads. With the inline flag off it warns once and changes nothing. |
 
-With the flag on but a non-Bitbucket adapter, or a `--benchmark` run, the legacy flow runs and the record says `inline: { active: false, reason }`. A PR that already holds the agent's own legacy comments also runs legacy (see Flow choice per PR).
+With the flag on but an adapter without the compact seam (GitHub), or a `--benchmark` run, the legacy flow runs and the record says `inline: { active: false, reason }`. A PR that already holds the agent's own legacy comments also runs legacy (see Flow choice per PR).
 
 ## Separate engine
 
@@ -65,6 +65,20 @@ The check reads legacy footers (the listing predicate also matches them) and the
 - **Known limits.** The summary is the only store: deleting it restarts ids at F1. Beyond 100 findings matching against collapsed entries is by location only; a re-report of a shortened (hard-capped) entry gets a new id. When even the ledger cannot fit the comment (hundreds of open findings) the run stops adding new ledger entries: extra new findings are listed only as a count without ids, `inline.compact.ledger_full` is true and `unlisted` counts them (they are not counted as new in the history line), and open entries are never dropped; the same finding is raised again next run. Without `JUDGING_MODEL` no row is ever auto-closed. English-only vetoes. A file-less finding is not matched against earlier file-less rows.
 - **Rollback.** Rolling back to 0.0.66 or earlier while compact PRs exist: that version does not see the summary as foreign (trusted author, state-line shape) but its first line `### Review findings` fails the strict header check, so it counts as `tampered`: rows, ledger and commits are ignored (no dedup or delta, review number restarts at 1, full review), a thread is opened per finding, and the same comment is edited in place into a threads summary, so fixed and ignored decisions are lost and ignored findings return as threads.
 - **Usage.** `inline.view: 'compact'` and `inline.compact` (see [usage-logging.md](../../reference/usage-logging.md)); absent for threads PRs.
+
+## Compact view on Azure DevOps
+
+Azure DevOps runs only the compact view, through the compact-only seam (`CompactCapableAdapter`: `listMarkedThreads`, `postTopLevelComment`, `postThreadComment`, `editComment`, `getAgentIdentity`; no `postInlineComment`). `selectInlineEngine` builds the engine with `compactOnly` when the adapter has the seam but no inline roots: `INLINE_VIEW=compact` selects it, any other value warns once (`Inline threads view is Bitbucket only`) and runs classic (`inline: { active: false, reason: 'unsupported_vcs' }`). Bitbucket (all six methods) is untouched.
+
+- **Ids.** Azure comment ids restart in every thread. The adapter exposes the root as `"<thread>:<comment>"` (`seq` = thread id) and every reply as its thread-local integer, with the root as `parentId` (Azure parents are flat), so `through`, `seen` and `Recorded ... comment N` work unchanged. Deleted and non-text comments are omitted.
+- **Identity.** `GET {base}/{org}/_apis/connectionData?api-version=7.1-preview` (the instance's 7.1 answers 400): `authenticatedUser.id` and display name, both lowercased. `AGENT_ACCOUNT_ID` is lowercased on Azure before the comparison.
+- **Mentions.** The adapter's `mentionedIds` reads `@<GUID>` (any case) and the older HTML form (`data-vss-mention="version:N,<GUID>"`) outside code; mention mode (the compact default) is the shared `mentionsAgent` with that syntax. `REPLY_MODE=on` answers every non-agent reply. `SKIP_DIRECTED_REPLIES` stays inert on Azure. The D2 id scan blanks `@<GUID>` first so a GUID segment like `-F312-` cannot name a finding.
+- **Thread.** Created Active and never changed; the adapter reports `resolved: false`, so answers continue after a human resolves it.
+- **500-comment cap.** `MarkedThread.full` is computed from the raw thread (deleted and system comments count, highest comment id too) before tombstone filtering. A full summary thread gets no reply call and no limit or paused note (`Summary thread is full (500 comments) - not answering`, `inline.compact.thread_full: true`), and the writer skips answers and notes for a thread whose relist is full.
+- **Flow choice.** The agent's own classic comments (a review footer on a root, or a reply footer on a child of a marked thread) hand the PR to the legacy flow (`reason: 'legacy_pr'`; one identity call and one threads GET come first). A PR whose summary is a threads-view summary hands back with `reason: 'threads_unsupported'`. Unsetting `INLINE_VIEW` on a compact PR sends it to classic reviews beside its summary, so `INLINE_VIEW` acts as an off switch on Azure; change it per repo only.
+- **Writes.** Summary create then edit (head checkpoint) are `POST …/threads` and `PATCH …/threads/{t}/comments/{c}`; answers are `POST …/threads/{t}/comments` with the root comment as parent. A recreated summary (edit 404) restarts `seen` at 0, and the answer posted earlier in the same run is not allowed to raise it (its id belongs to the old thread).
+- **Concurrency.** Runs for one PR must be serialised by the CI (a per-PR lock); the writer's head and concurrent-run checks stay as defence. Unlocked parallel runs are unsupported.
+- **Known limits.** D2 `context` never fires (flat parents). Project admins can probably edit the summary. Edit normalisation by another user is untested (a changed body reads as tampered and is salvaged). Live check: the bot-user L0 re-run is still open.
 
 ## Section blocks (lens sections)
 

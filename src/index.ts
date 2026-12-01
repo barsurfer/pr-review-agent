@@ -178,7 +178,9 @@ async function main(): Promise<void> {
       config.azure.project,
       config.azure.pat,
       config.azure.accessToken,
-      config.review.targetMergeCheck
+      config.review.targetMergeCheck,
+      undefined,
+      config.review.inlineAgentAccountId
     )
 
     if (!opts.repoSlug) {

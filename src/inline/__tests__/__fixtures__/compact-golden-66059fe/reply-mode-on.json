@@ -1,0 +1,513 @@
+{
+  "steps": [
+    {
+      "calls": [
+        {
+          "system": "10052f24e175b659",
+          "user": "8ac84bc9ce9e9659",
+          "schema": "80775966efbc2761",
+          "opts": {
+            "model": "claude-sonnet-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        },
+        {
+          "system": "3c4bdfdaba163339",
+          "user": "6e3e073de7db10fb",
+          "schema": "40f6be83e39a3172",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 64000,
+            "maxRetries": 1,
+            "effort": "<undefined>"
+          }
+        }
+      ],
+      "record": {
+        "run_id": "bitbucket-repo-7-a1b2c3d4e5f6",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REVIEW",
+        "skip_reason": null,
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 2000,
+          "output": 1000,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 1098
+        },
+        "cost_usd": 0.0074,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": {
+          "input": 1000,
+          "output": 500
+        },
+        "judge_cost_usd": 0.0004,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "repo",
+        "prompt_hash": "10052f24e175",
+        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_status": "succeeded",
+        "verdict_score": 70,
+        "computed_score": 84,
+        "review_findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 1
+        },
+        "findings": {
+          "high": 1,
+          "medium": 1,
+          "low": 1
+        },
+        "finding_scores": [
+          {
+            "title": "Pool leaks connections",
+            "severity": "HIGH",
+            "score": 8,
+            "file": "src/one.ts",
+            "lines": "5"
+          },
+          {
+            "title": "Missing null check on user",
+            "severity": "MEDIUM",
+            "score": 8,
+            "file": "src/two.ts",
+            "lines": "10"
+          },
+          {
+            "title": "Timeout is a magic number",
+            "severity": "LOW",
+            "score": 8,
+            "file": "src/two.ts",
+            "lines": "20"
+          }
+        ],
+        "min_finding_score": 8,
+        "anchored_findings": [
+          {
+            "anchor": "src/one.ts:5",
+            "severity": "HIGH",
+            "type": "other",
+            "description": "Connections are never released."
+          },
+          {
+            "anchor": "src/two.ts:10",
+            "severity": "MEDIUM",
+            "type": "other",
+            "description": "The user can be null here."
+          },
+          {
+            "anchor": "src/two.ts:20",
+            "severity": "LOW",
+            "type": "other",
+            "description": "30000 is repeated in two places."
+          }
+        ],
+        "review_candidates": [
+          {
+            "id": "c0",
+            "origin": "review",
+            "severity": "HIGH",
+            "title": "Pool leaks connections",
+            "file": "src/one.ts",
+            "lines": "5",
+            "body": "Connections are never released."
+          },
+          {
+            "id": "c1",
+            "origin": "review",
+            "severity": "MEDIUM",
+            "title": "Missing null check on user",
+            "file": "src/two.ts",
+            "lines": "10",
+            "body": "The user can be null here."
+          },
+          {
+            "id": "c2",
+            "origin": "review",
+            "severity": "LOW",
+            "title": "Timeout is a magic number",
+            "file": "src/two.ts",
+            "lines": "20",
+            "body": "30000 is repeated in two places."
+          }
+        ],
+        "judge_decisions": [
+          {
+            "candidate_id": "c0",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "HIGH",
+            "final_severity": "HIGH",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/one.ts",
+            "anchor_lines": "5"
+          },
+          {
+            "candidate_id": "c1",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "MEDIUM",
+            "final_severity": "MEDIUM",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/two.ts",
+            "anchor_lines": "10"
+          },
+          {
+            "candidate_id": "c2",
+            "reason_category": "validated",
+            "reclassified_from": null,
+            "action": "keep",
+            "original_severity": "LOW",
+            "final_severity": "LOW",
+            "score": 8,
+            "evidence": "src/one.ts:5",
+            "note": "ok",
+            "rewritten": false,
+            "anchor_source": "reviewer",
+            "anchor_file": "src/two.ts",
+            "anchor_lines": "20"
+          }
+        ],
+        "judge_anomalies": {
+          "unknown_ids": 0,
+          "undecided": 0,
+          "duplicate_ids": 0,
+          "drop_without_evidence": 0
+        },
+        "judge_policy": {
+          "keep_minor": true,
+          "keep_unverified": true,
+          "file_context": false
+        },
+        "breadth_status": "disabled",
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": "disabled",
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "checked_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "reply_mode": "on",
+        "inline": {
+          "active": true,
+          "completed": true,
+          "identity": "api",
+          "summary_check": "missing",
+          "summary": "created",
+          "roots": {
+            "posted": 0,
+            "failed": 0,
+            "summary_only": {
+              "low": 0,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 0,
+            "posted": 0,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 0
+          },
+          "reply_usage": null,
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "view": "compact",
+          "compact": {
+            "rows": {
+              "open": 3,
+              "fixed": 0,
+              "ignored": 0
+            },
+            "new": 3,
+            "reopened": 0,
+            "ledger_entries": 0,
+            "dropped": 0,
+            "unlisted": 0,
+            "fixed_claims": [],
+            "decisions": []
+          },
+          "outcome": "written"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    },
+    {
+      "calls": [
+        {
+          "system": "c8c19ef400b8bbe6",
+          "user": "4983dc8148061bc8",
+          "schema": "5d98b47c95b710e9",
+          "opts": {
+            "model": "claude-haiku-5-5",
+            "maxTokens": 8000,
+            "maxRetries": 1,
+            "tolerateMissing": [
+              "decisions"
+            ]
+          }
+        }
+      ],
+      "record": {
+        "run_id": "bitbucket-repo-7-a1b2c3d4e5f6",
+        "vcs": "bitbucket",
+        "workspace": "test",
+        "repo_slug": "repo",
+        "pr_id": "7",
+        "pr_author": "dev",
+        "source_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "source_branch": "feature/x",
+        "target_branch": "main",
+        "changed_files": 3,
+        "changed_lines": 120,
+        "diff_size": {
+          "files": {
+            "added": 3,
+            "modified": 0,
+            "deleted": 0,
+            "renamed": 0
+          },
+          "lines_added": 120,
+          "lines_removed": 0,
+          "reviewable_files": 3,
+          "reviewable_lines_added": 120,
+          "reviewable_lines_removed": 0
+        },
+        "context_files_fetched": 0,
+        "degraded": false,
+        "review_number": 1,
+        "action": "REPLY",
+        "skip_reason": null,
+        "model": "claude-haiku-5-5",
+        "effort": null,
+        "tokens": {
+          "input": 1000,
+          "output": 500,
+          "cache_read": 0,
+          "cache_write": 0,
+          "estimated_input": 0
+        },
+        "cost_usd": 0.0004,
+        "judge_model": "claude-haiku-5-5",
+        "judge_effort": null,
+        "judge_tokens": null,
+        "judge_cost_usd": null,
+        "dry_run": false,
+        "force": "off",
+        "prompt_source": "none",
+        "prompt_hash": null,
+        "judge_prompt_hash": null,
+        "judge_status": null,
+        "verdict_score": null,
+        "computed_score": null,
+        "review_findings": null,
+        "findings": null,
+        "finding_scores": null,
+        "min_finding_score": null,
+        "anchored_findings": null,
+        "review_candidates": null,
+        "judge_decisions": null,
+        "judge_anomalies": null,
+        "judge_policy": null,
+        "breadth_status": null,
+        "breadth_model": null,
+        "breadth_prompt_hash": null,
+        "breadth_tokens": null,
+        "breadth_cost_usd": null,
+        "second_look_status": null,
+        "second_look_prompt_hash": null,
+        "second_look_tokens": null,
+        "second_look_cost_usd": null,
+        "untouched_files": null,
+        "recall_levers": {
+          "j_quality": false,
+          "sl_breadth": false,
+          "j_shown_anchor": false,
+          "b_priority": false
+        },
+        "touch_rate": null,
+        "delta": null,
+        "checked_commit": "a1b2c3d4e5f60000000000000000000000000000",
+        "reply_mode": "on",
+        "inline": {
+          "active": true,
+          "completed": true,
+          "identity": "api",
+          "summary_check": "valid",
+          "summary": "not_written",
+          "roots": {
+            "posted": 0,
+            "failed": 0,
+            "summary_only": {
+              "low": 0,
+              "no_line": 0,
+              "out_of_hunk": 0,
+              "old_side": 0,
+              "over_cap": 0,
+              "duplicate": 0
+            }
+          },
+          "suppressed": {
+            "open_duplicate": 0,
+            "resolved": 0,
+            "in_run_duplicate": 0
+          },
+          "raised_over_resolved": 0,
+          "answers": {
+            "threads": 1,
+            "posted": 1,
+            "failed": 0,
+            "deferred_cap": 0,
+            "limit_notes": 0,
+            "summary": 1
+          },
+          "reply_usage": {
+            "model": "claude-haiku-5-5",
+            "input_tokens": 1000,
+            "output_tokens": 500,
+            "cost_usd": 0.0004
+          },
+          "untrusted_markers": 0,
+          "writes_reconciled": 0,
+          "rows_collapsed": 0,
+          "footer_lines_removed": 0,
+          "view": "compact",
+          "compact": {
+            "rows": {
+              "open": 3,
+              "fixed": 0,
+              "ignored": 0
+            },
+            "new": 0,
+            "reopened": 0,
+            "ledger_entries": 0,
+            "dropped": 0,
+            "unlisted": 0,
+            "fixed_claims": [],
+            "decisions": []
+          },
+          "outcome": "replies_only"
+        },
+        "jenkins": null,
+        "error": null
+      }
+    }
+  ],
+  "comments": [
+    {
+      "id": 1,
+      "parentId": null,
+      "inline": null,
+      "resolved": false,
+      "authorIds": [
+        "acc-1"
+      ],
+      "body": "### Review findings\n\n*Mention this bot in a reply to ask about a finding or to say you will not change it.*\n\n**Findings**\n\n- F1 · **HIGH – Pool leaks connections** (`src/one.ts:5@a1b2c3d4e5f6`) · found in review 1\n  Connections are never released.\n- F2 · **MEDIUM – Missing null check on user** (`src/two.ts:10@a1b2c3d4e5f6`) · found in review 1\n  The user can be null here.\n- F3 · **LOW – Timeout is a magic number** (`src/two.ts:20@a1b2c3d4e5f6`) · found in review 1\n  30000 is repeated in two places.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · 3 findings · 3 new · 3 open\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=3*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=3eb5e6fda86377e0*"
+    },
+    {
+      "id": 2,
+      "parentId": 1,
+      "inline": null,
+      "resolved": false,
+      "authorIds": [
+        "dev"
+      ],
+      "body": "plain reply, no mention"
+    },
+    {
+      "id": 3,
+      "parentId": 1,
+      "inline": null,
+      "resolved": false,
+      "authorIds": [
+        "acc-1"
+      ],
+      "body": "Understood.\n\n*Answer on summary | through 2 | claude-haiku-5-5 | Build <commit>*"
+    }
+  ],
+  "edits": [
+    "### Review findings\n\n*Mention this bot in a reply to ask about a finding or to say you will not change it.*\n\n**Findings**\n\n- F1 · **HIGH – Pool leaks connections** (`src/one.ts:5@a1b2c3d4e5f6`) · found in review 1\n  Connections are never released.\n- F2 · **MEDIUM – Missing null check on user** (`src/two.ts:10@a1b2c3d4e5f6`) · found in review 1\n  The user can be null here.\n- F3 · **LOW – Timeout is a magic number** (`src/two.ts:20@a1b2c3d4e5f6`) · found in review 1\n  30000 is repeated in two places.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · 3 findings · 3 new · 3 open\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=3*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=3eb5e6fda86377e0*"
+  ],
+  "calls": [
+    "head",
+    "list",
+    "head",
+    "list",
+    "head",
+    "summary",
+    "edit",
+    "head",
+    "list",
+    "head",
+    "list",
+    "head",
+    "reply"
+  ]
+}

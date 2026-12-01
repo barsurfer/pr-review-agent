@@ -1,0 +1,630 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+const cfg = vi.hoisted(() => ({
+  llmProvider: 'anthropic',
+  vcsProvider: 'azure',
+  llmApiKey: 'k',
+  agentIdentity: 'review-bot',
+  anthropic: { model: 'claude-sonnet-5-5', maxRetries: 1, maxInputTokens: 250000, maxTokens: 64000, extraPassMaxTokens: 0 },
+  judge: { model: 'claude-haiku-5-5', maxRetries: 1, effort: '', policy: { keepMinor: true, keepUnverified: true }, fileContext: false, suggestedFixes: false },
+  breadth: { enabled: false, model: '', effort: '', minFiles: 1, minUntouched: 0, benchmarkDeadlineSeconds: 840, judgeReserveSeconds: 270, passDeadline: false },
+  lenses: { enabled: false, list: 'rel', model: '', recommend: false, sections: '', everyReview: true },
+  reply: { maxComments: 5, maxFindingReplies: 5, model: 'claude-haiku-5-5', skipDirectedElsewhere: false } as Record<string, unknown>,
+  review: {
+    inlineReviews: true, inlineLowThreads: false, inlineAgentAccountId: '', inlineHide: [] as string[], inlineView: 'compact',
+    maxFindings: 0, splitCheck: false, todoScan: false, effort: '', enableNitpicks: false, secondLook: false, lineNumbers: false, promptCache: false,
+    targetMergeCheck: false, bundledReview: false, maxBundles: 8, cachedPassEffort: '',
+  } as Record<string, unknown>,
+  context: { maxFiles: 20, maxFileLines: 500 },
+  skipSourceBranches: [] as string[], skipTargetBranches: [] as string[], onlyTargetBranches: [] as string[],
+  trigger: { event: '', commentAuthor: '', ignoreCommentAuthors: [] as string[] },
+  diffExcludePatterns: [] as string[],
+  thresholds: { minChangedFiles: 0, maxChangedFiles: 200, minChangedLines: 0, maxChangedLines: 3000 },
+  bitbucket: { workspace: '', baseUrl: '', username: '', token: '' },
+  azure: { baseUrl: 'https://dev.azure.com', org: 'org', project: 'proj', pat: 'pat', accessToken: '' },
+  usageRecordFile: '',
+}))
+vi.mock('../../config.js', () => ({ config: cfg, modelContextWindow: () => 1_000_000 }))
+vi.mock('../../prompt/loader.js', () => ({ loadPrompt: vi.fn() }))
+vi.mock('../../context/fetcher.js', () => ({ fetchContext: vi.fn() }))
+vi.mock('../../review/usage.js', async importOriginal => ({ ...(await importOriginal() as object), logUsageRecord: vi.fn() }))
+const completeStructured = vi.fn()
+const complete = vi.fn()
+vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn(() => ({ complete, completeStructured })) }))
+const { clientMock } = vi.hoisted(() => ({ clientMock: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+vi.mock('axios', () => ({ default: { create: vi.fn(() => clientMock), isAxiosError: (e: any) => Boolean(e && e.isAxiosError) } }))
+
+import { review } from '../../review/index.js'
+import { loadPrompt } from '../../prompt/loader.js'
+import { fetchContext } from '../../context/fetcher.js'
+import { buildReplyFooter, buildReviewFooter, renderReview, type ReviewObject } from '../../review/formatter.js'
+import { AzureDevOpsAdapter } from '../../vcs/azure.js'
+import { FakeAzure, sha, httpError, BOT_ID, HUMAN_ID, type FakeThread } from '../../vcs/__tests__/azure-fake.js'
+import { COMPACT_HEADER, parseCompactBody } from '../compact-rows.js'
+import { parseAnswerMarker, SUMMARY_HEADER } from '../markers.js'
+import { verify, withState } from '../state.js'
+
+const M0 = sha(1), F1 = sha(2), F2 = sha(3), F3 = sha(4)
+const HEAD12 = F1.slice(0, 12)
+const F2_12 = F2.slice(0, 12)
+const FIX_LINE = 'const pool = createPool({ max: 5 })'
+const OTHER_ID = '55555555-5555-4555-8555-555555555555'
+
+const lines = (tag: string, edit?: [number, string]): string => Array.from({ length: 40 }, (_, i) => (edit && i === edit[0] ? edit[1] : `${tag} ${i}`)).join('\n') + '\n'
+const BASE = { 'src/one.ts': lines('one'), 'src/two.ts': lines('two'), 'src/three.ts': lines('three') }
+const AFTER_FIX = { ...BASE, 'src/one.ts': lines('one', [5, FIX_LINE]) }
+
+type F = ReviewObject['findings'][number]
+const POOL: F = { severity: 'HIGH', title: 'Pool leaks connections', file: 'src/one.ts', lines: '5', body: 'Connections are never released.' }
+const NULLS: F = { severity: 'MEDIUM', title: 'Missing null check on user', file: 'src/two.ts', lines: '10', body: 'The user can be null here.' }
+const TIMEOUT: F = { severity: 'LOW', title: 'Timeout is a magic number', file: 'src/two.ts', lines: '20', body: '30000 is repeated in two places.' }
+
+const plain = { input_tokens: 100, output_tokens: 50 }
+const object = (findings: F[]): ReviewObject => ({ summary: 'A change.', findings, behavioral_diff: [], production_risk: [], unresolved_questions: [], delta_stats: { resolved: 0, still_open: 1, new_findings: findings.length } })
+
+let found: F[] = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let decisions: Array<{ id: string; action: 'ignore' | 'reopen'; quote: string; by?: string }> = []
+let onReply: (() => void) | undefined
+
+function respond(): void {
+  completeStructured.mockImplementation(async (_system: string, user: unknown, schema: any) => {
+    const props = schema?.properties ?? {}
+    const confirmations = () => ({ fixed_confirmations: props.fixed_confirmations.items.properties.id.enum.map((id: string) => ({ id, verdict: 'confirmed', evidence: 'e' })) })
+    if (props.fixed_confirmations && !props.decisions && !props.summary) return { object: confirmations(), usage: plain }
+    if (props.decisions?.items?.properties?.reason_category) {
+      return {
+        object: {
+          decisions: [...String(user).matchAll(/\[(c\d+)\]/g)].map(m => ({ candidate_id: m[1], reason_category: 'validated', evidence: 'src/one.ts:5', note: 'ok', score: 8 })),
+          summary: 'A judged summary long enough.', behavioral_diff: [], production_risk: [], unresolved_questions: [], merge_confidence: 70,
+          ...(props.fixed_confirmations ? confirmations() : {}),
+        },
+        usage: plain,
+      }
+    }
+    if (props.through) {
+      onReply?.()
+      const through = (props.through.enum as string[]).at(-1)!
+      return { object: { through, text: 'Understood.', decisions: decisions.map(d => ({ id: d.id, action: d.action, comment_id: through, quote: d.quote, matched_by: d.by ?? 'id' })) }, usage: plain }
+    }
+    if (props.summary) return { object: { ...object(found), ...(props.prior_status ? { prior_status: claims } : {}) }, usage: plain }
+    if ('findings' in props) return { object: { findings: [] }, usage: plain }
+    throw new Error('unexpected model call')
+  })
+  complete.mockResolvedValue({ text: 'A classic reply.', usage: plain })
+}
+
+const logSpy = vi.spyOn(console, 'log')
+const warnSpy = vi.spyOn(console, 'warn')
+
+let fake: FakeAzure
+let last: Record<string, any> | undefined
+
+function world(targetMerge = false): void {
+  fake = new FakeAzure({ lastMergeSourceCommit: F1, lastMergeTargetCommit: M0 })
+  fake.add(M0, [], {})
+  fake.add(F1, [M0], BASE)
+  fake.add(F2, [F1], AFTER_FIX)
+  fake.add(F3, [F2], { ...AFTER_FIX, 'src/three.ts': lines('three', [14, 'x']) })
+  clientMock.get.mockImplementation(fake.get)
+  clientMock.post.mockImplementation(fake.post)
+  clientMock.patch.mockImplementation(fake.patch)
+  cfg.review.targetMergeCheck = targetMerge
+  newAdapter(targetMerge)
+}
+
+let adapter: AzureDevOpsAdapter
+function newAdapter(deltaIndex = false, agentAccountId = ''): void {
+  adapter = new AzureDevOpsAdapter('https://dev.azure.com', 'org', 'proj', 'pat', '', deltaIndex, undefined, agentAccountId)
+  adapter.setRepoSlug('repo')
+}
+
+const run = async (force: 'off' | 'clean' | 're-review' = 'off', dry = false) => { last = (await review(adapter, '7', dry, undefined, force, false, 'repo')) as unknown as Record<string, any>; return last }
+const record = (): Record<string, any> => last!
+const push = (head: string): void => { fake.pr.lastMergeSourceCommit = head }
+const threadOf = (pick: (t: FakeThread) => boolean): FakeThread => fake.threads.find(pick)!
+const summaryThread = (): FakeThread => threadOf(t => !t.comments[0]?.isDeleted && t.comments[0]?.content.startsWith(COMPACT_HEADER))
+const body = (): string => summaryThread().comments[0].content
+const rows = () => parseCompactBody(body()).findings
+const rowOf = (id: string) => rows().find(f => f.id === id)!
+const mention = (text: string, id: string = fake.bot.id, thread: number = summaryThread().id): number => fake.addComment(thread, `@<${id}> ${text}`).id
+const plainReply = (text: string): number => fake.addComment(summaryThread().id, text).id
+const botComments = (t: FakeThread = summaryThread()) => t.comments.filter(c => c !== t.comments[0] && c.author.id === fake.bot.id && parseAnswerMarker(c.content))
+const replyCalls = () => completeStructured.mock.calls.filter(c => c[2]?.properties?.through)
+const writeCount = (): number => fake.writes.length
+const warned = (re: RegExp): number => warnSpy.mock.calls.filter(c => re.test(String(c[0]))).length
+const firstReview = async (): Promise<void> => { found = [POOL, NULLS, TIMEOUT]; await run(); completeStructured.mockClear() }
+const ignoreF3 = (): void => { decisions = [{ id: 'F3', action: 'ignore', quote: 'F3 is by design.' }] }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  completeStructured.mockReset()
+  complete.mockReset()
+  respond()
+  found = []
+  claims = []
+  decisions = []
+  onReply = undefined
+  last = undefined
+  delete cfg.reply.mode
+  Object.assign(cfg.review, { inlineReviews: true, inlineAgentAccountId: '', inlineView: 'compact', targetMergeCheck: false })
+  Object.assign(cfg.reply, { maxComments: 5, maxFindingReplies: 5 })
+  vi.mocked(loadPrompt).mockResolvedValue({ content: 'System prompt here', source: 'repo' } as never)
+  vi.mocked(fetchContext).mockResolvedValue([])
+  logSpy.mockImplementation(() => {})
+  warnSpy.mockImplementation(() => {})
+  world()
+})
+afterEach(() => { delete cfg.reply.mode })
+
+describe('compact on Azure DevOps', () => {
+  it('1: the first review makes one active thread with the signed summary and posts no roots', async () => {
+    await firstReview()
+    expect(fake.threads).toHaveLength(1)
+    expect(fake.threads[0].status).toBe('active')
+    expect(fake.writes.map(w => w.method)).toEqual(['POST', 'PATCH'])
+    expect(fake.writes[0].data.comments[0]).toMatchObject({ parentCommentId: 0, commentType: 1 })
+    expect(body().startsWith(`${COMPACT_HEADER}\n\n*Mention this bot`)).toBe(true)
+    expect(verify(body(), BOT_ID)).toEqual({ n: 1, commits: [HEAD12] })
+    expect(record().inline).toMatchObject({ view: 'compact', outcome: 'written', identity: 'api', roots: { posted: 0 }, compact: { new: 3, rows: { open: 3 } } })
+    expect(record().inline.compact.thread_full).toBeUndefined()
+    expect(rows().map(r => r.id)).toEqual(['F1', 'F2', 'F3'])
+  })
+
+  it('2: a push with a reviewer claim and a confirming judge closes F1', async () => {
+    await firstReview()
+    push(F2)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }, { id: 'F2', status: 'still_open', evidence: '' }]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', closed: 2, evidence: FIX_LINE })
+    expect(rowOf('F2').status).toBe('open')
+    expect(verify(body(), BOT_ID)).toEqual({ n: 2, commits: [HEAD12, F2_12] })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok' }])
+  })
+
+  it('3: an upper-case GUID mention is answered, recorded with its comment id and refreshed; a rerun writes nothing', async () => {
+    await firstReview()
+    const q = mention('F3 is by design.', fake.bot.id.toUpperCase())
+    ignoreF3()
+    const r = await run()
+    expect(r.action).toBe('REPLY')
+    expect(q).toBe(2)
+    const answer = botComments()[0]
+    expect(answer.id).toBe(3)
+    expect(answer.parentCommentId).toBe(1)
+    expect(answer.content).toContain('*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by Jane Doe · comment 2 · "F3 is by design."*')
+    expect(parseAnswerMarker(answer.content)).toMatchObject({ target: 'summary', through: '2' })
+    expect(rowOf('F3')).toMatchObject({ status: 'ignored', reason: 'F3 is by design.' })
+    expect(parseCompactBody(body()).ledger.seen).toBe(3)
+    expect(record().inline).toMatchObject({ outcome: 'replies_only', summary: 'edited', compact: { refreshed: true } })
+    const before = writeCount()
+    await run()
+    expect(writeCount()).toBe(before)
+  })
+
+  it('4: a lower-case GUID mention is answered too', async () => {
+    await firstReview()
+    mention('why is F1 rated HIGH?', fake.bot.id.toLowerCase())
+    await run()
+    expect(botComments()).toHaveLength(1)
+  })
+
+  it('5: a reply without a mention is not answered', async () => {
+    await firstReview()
+    plainReply('F3 is by design.')
+    await run()
+    expect(botComments()).toHaveLength(0)
+    expect(replyCalls()).toHaveLength(0)
+    expect(rowOf('F3').status).toBe('open')
+  })
+
+  it('6: a mentioned question is answered and records nothing', async () => {
+    await firstReview()
+    mention('should we ignore F1?')
+    await run()
+    expect(botComments()).toHaveLength(1)
+    expect(botComments()[0].content).not.toContain('*Recorded:')
+    expect(rows().every(r => r.status === 'open')).toBe(true)
+  })
+
+  it('7: an id-like segment of the mentioned GUID does not name a finding', async () => {
+    fake.bot.id = '9f2c41d0-f312-4000-8000-000000000000'
+    await firstReview()
+    mention('F3 is by design.', fake.bot.id.toUpperCase())
+    ignoreF3()
+    await run()
+    expect(record().inline.compact.decisions).toEqual([expect.objectContaining({ id: 'F3', accepted: true })])
+    expect(rowOf('F3').status).toBe('ignored')
+  })
+
+  it('8: REPLY_MODE=on answers a plain reply and one mentioning another user', async () => {
+    cfg.reply.mode = 'on'
+    await firstReview()
+    plainReply('what does F2 mean?')
+    mention('and F3?', OTHER_ID)
+    await run()
+    expect(botComments().map(c => parseAnswerMarker(c.content)?.through)).toEqual(['3'])
+    expect(replyCalls()).toHaveLength(1)
+    expect(String(replyCalls()[0][1])).toContain(OTHER_ID)
+  })
+
+  it('9: an inline-shaped summary pasted in another thread is not trusted and its comment 2 is not answered', async () => {
+    await firstReview()
+    const other = fake.addThread(`${SUMMARY_HEADER}\n\npasted`)
+    mention('who are you?', fake.bot.id, other.id)
+    const q = mention('why is F1 rated HIGH?')
+    expect(other.comments.map(c => c.id)).toEqual([1, 2])
+    expect(q).toBe(2)
+    await run()
+    expect(botComments()).toHaveLength(1)
+    expect(botComments(other)).toHaveLength(0)
+    expect(parseAnswerMarker(botComments()[0].content)?.through).toBe('2')
+  })
+
+  it('10: a deleted human comment between answers leaves the watermarks alone', async () => {
+    await firstReview()
+    mention('why is F1 rated HIGH?')
+    await run()
+    fake.addComment(summaryThread().id, `@<${fake.bot.id}> removed`, { deleted: true })
+    mention('and F2?')
+    await run()
+    expect(botComments().map(c => parseAnswerMarker(c.content)?.through)).toEqual(['2', '5'])
+    expect(botComments().map(c => c.id)).toEqual([3, 6])
+  })
+
+  it('11: the create carries no head and the checkpoint edit records it', async () => {
+    await firstReview()
+    expect(verify(fake.writes[0].data.comments[0].content, BOT_ID)).toEqual({ n: 1, commits: [] })
+    expect(verify(fake.writes[1].data.content, BOT_ID)).toEqual({ n: 1, commits: [HEAD12] })
+    expect(fake.writes[1].url).toMatch(/\/threads\/1\/comments\/1$/)
+  })
+
+  it('12: an edit 404 recreates the summary, resets seen, and a later answer in the new thread folds', async () => {
+    await firstReview()
+    mention('F3 is by design.')
+    ignoreF3()
+    await run()
+    expect(parseCompactBody(body()).ledger.seen).toBe(3)
+    push(F2)
+    found = []
+    const old = summaryThread()
+    fake.failWrite = (_n, method) => {
+      if (method !== 'PATCH' || !fake.threads.includes(old)) return undefined
+      fake.threads.splice(fake.threads.indexOf(old), 1)
+      return httpError(404)
+    }
+    await run()
+    fake.failWrite = undefined
+    expect(summaryThread()).not.toBe(old)
+    expect(summaryThread().id).toBe(2)
+    expect(parseCompactBody(body()).ledger.seen).toBe(0)
+    mention('F2 is by design.')
+    decisions = [{ id: 'F2', action: 'ignore', quote: 'F2 is by design.' }]
+    await run()
+    expect(rowOf('F2').status).toBe('ignored')
+  })
+
+  it('13: the head moving before the refresh writes nothing more, and the next run applies the decision', async () => {
+    await firstReview()
+    mention('F3 is by design.')
+    ignoreF3()
+    fake.afterWrite = () => { push(F2); fake.afterWrite = undefined }
+    await run()
+    expect(record().inline.outcome).toBe('head_moved_partial')
+    expect(botComments()).toHaveLength(1)
+    expect(rowOf('F3').status).toBe('open')
+    found = []
+    await run()
+    expect(rowOf('F3').status).toBe('ignored')
+  })
+
+  describe('14: the 500-comment cap', () => {
+    const fill = (to: number): void => { for (let i = summaryThread().comments.length + 1; i <= to; i++) fake.addComment(summaryThread().id, `chatter ${i}`) }
+
+    it('a thread at 500 raw comments with comment 500 deleted gets no reply call and no note', async () => {
+      await firstReview()
+      fill(498)
+      mention('why is F1 rated HIGH?')
+      fake.addComment(summaryThread().id, 'gone', { deleted: true })
+      expect(summaryThread().comments.map(c => c.id).at(-1)).toBe(500)
+      await run()
+      expect(replyCalls()).toHaveLength(0)
+      expect(botComments()).toHaveLength(0)
+      expect(record().inline.compact.thread_full).toBe(true)
+      expect(fake.writes.filter(w => w.method === 'POST' && /comments$/.test(w.url))).toHaveLength(0)
+      expect(warned(/is full \(500 comments\)/)).toBe(1)
+    })
+
+    it('a summary-limit note is not posted into a full thread either', async () => {
+      cfg.reply.maxComments = 1
+      await firstReview()
+      mention('first?')
+      await run()
+      fill(499)
+      mention('second?')
+      expect(summaryThread().comments.length).toBe(500)
+      await run()
+      expect(botComments()).toHaveLength(1)
+      expect(fake.writes.filter(w => w.method === 'POST' && /comments$/.test(w.url))).toHaveLength(1)
+    })
+
+    it('a thread that fills between the load and the writer relist is skipped by the writer', async () => {
+      await firstReview()
+      mention('why is F1 rated HIGH?')
+      onReply = () => fill(500)
+      await run()
+      expect(replyCalls()).toHaveLength(1)
+      expect(botComments()).toHaveLength(0)
+      expect(record().inline.answers).toMatchObject({ posted: 0 })
+    })
+  })
+
+  it('15: a classic reply footer on a child of a marked thread hands the PR to the legacy flow', async () => {
+    const quoted = renderReview(object([POOL])) + buildReviewFooter('review-bot', 'claude-sonnet-5-5', 'default', 1, HEAD12, 'abc1234')
+    const t = fake.addThread(quoted, { author: { id: HUMAN_ID, displayName: 'Jane Doe' } })
+    fake.addComment(t.id, `Earlier answer.\n\n${buildReplyFooter('review-bot', 'claude-sonnet-5-5')}`, { author: fake.bot })
+    found = [NULLS]
+    await run()
+    expect(record().inline).toEqual({ active: false, reason: 'legacy_pr' })
+    expect(fake.threads.some(th => th.comments[0].content.startsWith(COMPACT_HEADER))).toBe(false)
+  })
+
+  it('16: dropping INLINE_VIEW on a compact PR sends it to classic reviews beside the summary', async () => {
+    await firstReview()
+    cfg.review.inlineView = ''
+    push(F2)
+    found = [POOL]
+    await run()
+    expect(record().inline).toEqual({ active: false, reason: 'unsupported_vcs' })
+    expect(fake.threads).toHaveLength(2)
+    expect(fake.threads[1].comments[0].content).toContain('Reviewed by review-bot')
+    expect(warned(/Bitbucket only; set INLINE_VIEW=compact/)).toBe(1)
+  })
+
+  it('17: AGENT_ACCOUNT_ID is lowercased on Azure; another id stops the run', async () => {
+    cfg.review.inlineAgentAccountId = BOT_ID.toUpperCase()
+    await firstReview()
+    expect(record().inline).toMatchObject({ identity: 'api', outcome: 'written' })
+    cfg.review.inlineAgentAccountId = OTHER_ID
+    const before = writeCount()
+    await run()
+    expect(record().inline.outcome).toBe('identity_mismatch')
+    expect(writeCount()).toBe(before)
+  })
+
+  describe('identity lookup failure', () => {
+    it('without AGENT_ACCOUNT_ID stops as identity_unavailable and posts nothing', async () => {
+      fake.connectionStatus = 500
+      found = [POOL]
+      await run()
+      expect(record().inline.outcome).toBe('identity_unavailable')
+      expect(fake.writes).toHaveLength(0)
+    })
+
+    it('does not create a second summary beside an existing one', async () => {
+      await firstReview()
+      fake.connectionStatus = 500
+      push(F2)
+      await run()
+      expect(fake.threads).toHaveLength(1)
+      expect(fake.writes).toHaveLength(2)
+    })
+
+    it('still works with the configured id', async () => {
+      cfg.review.inlineAgentAccountId = BOT_ID
+      fake.connectionStatus = 500
+      await firstReview()
+      expect(record().inline).toMatchObject({ identity: 'setting', outcome: 'written' })
+      expect(fake.threads).toHaveLength(1)
+    })
+  })
+
+  it('18: a dry run prints whether each reply mentions the agent', async () => {
+    await firstReview()
+    mention('F3 is by design.')
+    plainReply('no mention here')
+    logSpy.mockClear()
+    await run('off', true)
+    const out = logSpy.mock.calls.map(c => c.join(' ')).join('\n')
+    expect(out).toContain('Mention check: comment 2 mentions the agent: yes')
+    expect(out).toContain('Mention check: comment 3 mentions the agent: no')
+  })
+
+  it('19: a summary recreated after an answer posted in the same run restarts seen at 0', async () => {
+    await firstReview()
+    for (let i = 0; i < 5; i++) plainReply(`chatter ${i}`)
+    mention('F3 is by design.')
+    ignoreF3()
+    const old = summaryThread()
+    fake.failWrite = (_n, method) => {
+      if (method !== 'PATCH' || !fake.threads.includes(old)) return undefined
+      fake.threads.splice(fake.threads.indexOf(old), 1)
+      return httpError(404)
+    }
+    await run()
+    fake.failWrite = undefined
+    expect(old.comments.at(-1)!.id).toBe(8)
+    expect(summaryThread().id).toBe(2)
+    expect(parseCompactBody(body()).ledger.seen).toBe(0)
+    expect(rowOf('F3').status).toBe('ignored')
+    mention('F2 is by design.')
+    decisions = [{ id: 'F2', action: 'ignore', quote: 'F2 is by design.' }]
+    await run()
+    expect(rowOf('F2').status).toBe('ignored')
+    expect(parseCompactBody(body()).ledger.seen).toBe(3)
+  })
+
+  it('20: a merge-only push is narrowed with the target-merge check and refreshes without a review', async () => {
+    const base = lines('line')
+    const m0 = sha(11), f1 = sha(12), m1 = sha(13), f2 = sha(14)
+    fake = new FakeAzure({ lastMergeSourceCommit: f1, lastMergeTargetCommit: m0 })
+    fake.add(m0, [], { 'src/a.ts': base, 'src/c.ts': base })
+    fake.add(f1, [m0], { 'src/a.ts': lines('line', [5, 'changed']), 'src/c.ts': base })
+    fake.add(m1, [m0], { 'src/a.ts': base, 'src/c.ts': lines('main-c') })
+    fake.add(f2, [f1, m1], { 'src/a.ts': lines('line', [5, 'changed']), 'src/c.ts': lines('main-c') })
+    clientMock.get.mockImplementation(fake.get)
+    clientMock.post.mockImplementation(fake.post)
+    clientMock.patch.mockImplementation(fake.patch)
+    cfg.review.targetMergeCheck = true
+    newAdapter(true)
+    found = [{ severity: 'HIGH', title: 'Changed line is wrong', file: 'src/a.ts', lines: '6', body: 'It is wrong.' }]
+    await run()
+    completeStructured.mockClear()
+    fake.pr.lastMergeSourceCommit = f2
+    fake.pr.lastMergeTargetCommit = m1
+    await run()
+    expect(completeStructured).not.toHaveBeenCalled()
+    expect(verify(body(), BOT_ID)?.commits).toEqual([f1.slice(0, 12), f2.slice(0, 12)])
+    expect(rowOf('F1').status).toBe('open')
+  })
+
+  describe('21: classic REPLY_MODE=mention on Azure', () => {
+    const classic = async (): Promise<void> => {
+      cfg.review.inlineReviews = false
+      cfg.reply.mode = 'mention'
+      found = [POOL]
+      await run()
+      completeStructured.mockClear()
+      complete.mockClear()
+    }
+    const replies = (): number => fake.writes.filter(w => w.method === 'POST' && /comments$/.test(w.url)).length
+
+    it('answers a reply with the bot mention and not one without', async () => {
+      await classic()
+      fake.addComment(1, `@<${BOT_ID.toUpperCase()}> why is this a problem?`)
+      await run()
+      expect(replies()).toBe(1)
+      fake.addComment(1, 'a plain remark')
+      await run()
+      expect(replies()).toBe(1)
+    })
+
+    it('reads the older HTML mention form', async () => {
+      await classic()
+      fake.addComment(1, `<a href="#" data-vss-mention="version:2.0,${BOT_ID}">@Review Bot</a> why?`)
+      await run()
+      expect(replies()).toBe(1)
+    })
+
+    it('warns once and answers nothing when no footer author and no AGENT_ACCOUNT_ID give an identity', async () => {
+      await classic()
+      fake.threads[0].comments[0].author = { id: '', displayName: '' }
+      fake.addComment(1, `@<${BOT_ID}> why?`)
+      await run()
+      expect(replies()).toBe(0)
+      expect(warned(/agent identity is unknown/)).toBe(1)
+    })
+
+    it('falls back to AGENT_ACCOUNT_ID when the footer comment has no author id', async () => {
+      await classic()
+      newAdapter(false, BOT_ID.toUpperCase())
+      fake.threads[0].comments[0].author = { id: '', displayName: '' }
+      fake.addComment(1, `@<${BOT_ID}> why?`)
+      await run()
+      expect(replies()).toBe(1)
+    })
+  })
+
+  describe('22: REPLY_MODE=off', () => {
+    it('answers nothing and shows no help line', async () => {
+      cfg.reply.mode = 'off'
+      await firstReview()
+      expect(body()).not.toContain('Mention this bot')
+      mention('why is F1 rated HIGH?')
+      await run()
+      expect(botComments()).toHaveLength(0)
+      expect(replyCalls()).toHaveLength(0)
+    })
+
+    it('switching from mention to off refreshes the summary once', async () => {
+      await firstReview()
+      expect(body()).toContain('Mention this bot')
+      cfg.reply.mode = 'off'
+      const before = fake.writes.length
+      await run()
+      expect(fake.writes.length).toBe(before + 1)
+      expect(body()).not.toContain('Mention this bot')
+      await run()
+      expect(fake.writes.length).toBe(before + 1)
+    })
+  })
+
+  it('23: a threads-view summary on the PR goes to the legacy flow with its own reason', async () => {
+    const threadsSummary = withState(`${SUMMARY_HEADER}\n\nBody.`, { n: 1, commits: [HEAD12] }, BOT_ID)
+    fake.addThread(threadsSummary, { author: fake.bot })
+    found = [NULLS]
+    await run()
+    expect(record().inline).toEqual({ active: false, reason: 'threads_unsupported' })
+  })
+
+  it('25: the HTML anchor form of a mention is stripped so the quoted sentence still matches', async () => {
+    await firstReview()
+    fake.addComment(summaryThread().id, `<a href="#" data-vss-mention="version:2.0,${fake.bot.id}">@Review Bot</a> F3 is by design.`)
+    ignoreF3()
+    await run()
+    expect(record().inline.compact.decisions).toEqual([expect.objectContaining({ id: 'F3', accepted: true })])
+    expect(rowOf('F3')).toMatchObject({ status: 'ignored', reason: 'F3 is by design.' })
+  })
+
+  it('26: a GUID segment that reads as another finding id does not block a title match', async () => {
+    fake.bot.id = '9f2c41d0-f312-4000-8000-000000000000'
+    await firstReview()
+    mention('the timeout magic number is by design.', fake.bot.id.toUpperCase())
+    decisions = [{ id: 'F3', action: 'ignore', quote: 'the timeout magic number is by design.', by: 'title' }]
+    await run()
+    expect(record().inline.compact.decisions).toEqual([expect.objectContaining({ id: 'F3', accepted: true })])
+  })
+
+  it('27: a thread that fills before the writer relist gets no limit note', async () => {
+    cfg.reply.maxComments = 1
+    await firstReview()
+    mention('first?')
+    await run()
+    mention('second?')
+    let lists = 0
+    fake.onGet = url => {
+      if (!url.endsWith('/threads') || ++lists !== 2) return
+      for (let i = summaryThread().comments.length + 1; i <= 500; i++) fake.addComment(summaryThread().id, `c${i}`)
+    }
+    const before = fake.writes.length
+    await run()
+    expect(lists).toBeGreaterThanOrEqual(2)
+    expect(fake.writes.length).toBe(before)
+  })
+
+  it('28: a deleted summary root (the thread stays) is recreated and an answer posted the same run does not raise seen', async () => {
+    await firstReview()
+    for (let i = 0; i < 5; i++) plainReply(`chatter ${i}`)
+    mention('F3 is by design.')
+    ignoreF3()
+    const old = summaryThread()
+    fake.failWrite = (_n, method) => {
+      if (method !== 'PATCH' || old.comments[0].isDeleted) return undefined
+      fake.deleteRoot(old)
+      return httpError(404)
+    }
+    await run()
+    fake.failWrite = undefined
+    expect(fake.threads).toContain(old)
+    expect(old.comments.at(-1)!.id).toBe(8)
+    expect(summaryThread()).not.toBe(old)
+    expect(parseCompactBody(body()).ledger.seen).toBe(0)
+    expect(rowOf('F3').status).toBe('ignored')
+    mention('F2 is by design.')
+    decisions = [{ id: 'F2', action: 'ignore', quote: 'F2 is by design.' }]
+    await run()
+    expect(rowOf('F2').status).toBe('ignored')
+  })
+
+  it('24: the REST calls use the thread-scoped Azure shapes', async () => {
+    await firstReview()
+    mention('F3 is by design.')
+    ignoreF3()
+    await run()
+    expect(fake.rest.filter(r => r.startsWith('GET /_apis/connectionData'))).toHaveLength(2)
+    expect(fake.writes.map(w => `${w.method} ${w.url.replace(/^.*pullRequests\/7/, '')}`)).toEqual(['POST /threads', 'PATCH /threads/1/comments/1', 'POST /threads/1/comments', 'PATCH /threads/1/comments/1'])
+    expect(fake.writes[2].data).toMatchObject({ parentCommentId: 1, commentType: 1 })
+    expect(fake.threads[0].status).toBe('active')
+  })
+})

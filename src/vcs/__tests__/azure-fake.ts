@@ -8,6 +8,14 @@ export const sha = (n: number): string => createHash('sha1').update('commit' + n
 
 const blobId = (content: string): string => createHash('sha1').update('blob ' + content).digest('hex')
 
+export interface FakeComment { id: number; parentCommentId: number; content: string; author: { id: string; displayName: string }; commentType: 'text' | 'system'; isDeleted?: boolean; publishedDate: string }
+export interface FakeThread { id: number; status: string; isDeleted?: boolean; threadContext?: unknown; comments: FakeComment[] }
+
+export const httpError = (status?: number): Error => Object.assign(new Error(status ? `HTTP ${status}` : 'socket hang up'), { isAxiosError: true, ...(status ? { response: { status } } : { code: 'ECONNRESET' }) })
+
+export const BOT_ID = '9f2c41d0-0000-4000-8000-000000000000'
+export const HUMAN_ID = '3a1b77c2-1111-4111-8111-000000000001'
+
 export class FakeAzure {
   commits: Record<string, FakeCommit> = {}
   diffCalls: Array<{ baseVersion: string; targetVersion: string; diffCommonCommit: boolean }> = []
@@ -22,8 +30,92 @@ export class FakeAzure {
   failCommitsLookup = false
   commitCalls: string[] = []
   lookupCalls = 0
+  threads: FakeThread[] = []
+  rest: string[] = []
+  writes: Array<{ method: 'POST' | 'PATCH'; url: string; data: any }> = []
+  bot = { id: BOT_ID, displayName: 'Review Bot' }
+  connectionStatus = 200
+  failWrite?: (n: number, method: string, url: string) => Error | undefined
+  lateCommit = false
+  afterWrite?: (n: number) => void
+  onGet?: (url: string) => void
+  private writeCount = 0
+  private nextThread = 1
+  private clock = 0
 
   constructor(public pr: { lastMergeSourceCommit: string; lastMergeTargetCommit: string }) {}
+
+  private stamp(): string {
+    return new Date(Date.UTC(2026, 0, 1, 0, 0, ++this.clock)).toISOString()
+  }
+
+  private threadAt(id: number): FakeThread {
+    const t = this.threads.find(x => x.id === id)
+    if (!t) throw httpError(404)
+    return t
+  }
+
+  // Ids restart at 1 in every thread, like live Azure; a deleted comment keeps its number.
+  addComment(threadId: number, content: string, o: { parent?: number; author?: { id: string; displayName: string }; type?: 'text' | 'system'; deleted?: boolean } = {}): FakeComment {
+    const t = this.threadAt(threadId)
+    const id = t.comments.reduce((m, c) => Math.max(m, c.id), 0) + 1
+    const c: FakeComment = {
+      id, parentCommentId: o.parent ?? (t.comments.length === 0 ? 0 : 1), content, author: o.author ?? { id: HUMAN_ID, displayName: 'Jane Doe' },
+      commentType: o.type ?? 'text', publishedDate: this.stamp(), ...(o.deleted ? { isDeleted: true } : {}),
+    }
+    t.comments.push(c)
+    return c
+  }
+
+  addThread(content: string, o: { author?: { id: string; displayName: string }; context?: unknown; deleted?: boolean } = {}): FakeThread {
+    const t: FakeThread = { id: this.nextThread++, status: 'active', comments: [], ...(o.context ? { threadContext: o.context } : {}), ...(o.deleted ? { isDeleted: true } : {}) }
+    this.threads.push(t)
+    this.addComment(t.id, content, { parent: 0, author: o.author })
+    return t
+  }
+
+  // What live Azure leaves when a human deletes the summary: the thread stays, its root comment is a tombstone.
+  deleteRoot(thread: FakeThread): void {
+    thread.comments[0].isDeleted = true
+  }
+
+  private record(method: 'POST' | 'PATCH', url: string, data: any): Error | undefined {
+    this.writeCount++
+    this.rest.push(`${method} ${url}`)
+    this.writes.push({ method, url, data: JSON.parse(JSON.stringify(data)) })
+    return this.failWrite?.(this.writeCount, method, url)
+  }
+
+  post = async (url: string, data: any): Promise<{ data: any }> => {
+    const err = this.record('POST', url, data)
+    const m = /\/pullRequests\/\d+\/threads(?:\/(\d+)\/comments)?$/.exec(url)
+    if (!m) return Promise.reject(new Error('unexpected url ' + url))
+    const apply = (): any => {
+      if (m[1]) return JSON.parse(JSON.stringify(this.addComment(Number(m[1]), data.content, { parent: data.parentCommentId, author: this.bot })))
+      const t = this.addThread(data.comments[0].content, { author: this.bot })
+      t.status = data.status === 1 ? 'active' : String(data.status)
+      return JSON.parse(JSON.stringify(t))
+    }
+    if (err) {
+      if (this.lateCommit) apply()
+      return Promise.reject(err)
+    }
+    const out = apply()
+    this.afterWrite?.(this.writeCount)
+    return { data: out }
+  }
+
+  patch = async (url: string, data: any): Promise<{ data: any }> => {
+    const err = this.record('PATCH', url, data)
+    const m = /\/pullRequests\/\d+\/threads\/(\d+)\/comments\/(\d+)$/.exec(url)
+    if (!m) return Promise.reject(new Error('unexpected url ' + url))
+    if (err) return Promise.reject(err)
+    const c = this.threads.find(t => t.id === Number(m[1]))?.comments.find(x => x.id === Number(m[2]))
+    if (!c || c.isDeleted) return Promise.reject(httpError(404))
+    c.content = data.content
+    this.afterWrite?.(this.writeCount)
+    return { data: JSON.parse(JSON.stringify(c)) }
+  }
 
   add(id: string, parents: string[], files: Record<string, string>): string {
     this.commits[id] = { parents, files }
@@ -75,6 +167,13 @@ export class FakeAzure {
 
   get = async (url: string, cfg: { params?: Record<string, any> } = {}): Promise<{ data: any }> => {
     const p = cfg.params ?? {}
+    this.onGet?.(url)
+    this.rest.push(`GET ${url.replace(/^.*\/_apis\//, '/_apis/')}${url.includes('/items') ? ` ${p.path}@${String(p['versionDescriptor.version']).slice(0, 12)}` : url.includes('/diffs/commits') ? ` ${String(p.baseVersion).slice(0, 12)}..${String(p.targetVersion).slice(0, 12)}` : ''}`)
+    if (url.includes('/_apis/connectionData')) {
+      if (p['api-version'] === '7.1' || this.connectionStatus !== 200) return Promise.reject(httpError(this.connectionStatus === 200 ? 400 : this.connectionStatus))
+      return { data: { authenticatedUser: { id: this.bot.id, providerDisplayName: this.bot.displayName } } }
+    }
+    if (/\/pullRequests\/\d+\/threads$/.test(url)) return { data: { value: JSON.parse(JSON.stringify(this.threads)) } }
     if (url.includes('/diffs/commits')) {
       const baseVersion = p.baseVersion as string
       const targetVersion = p.targetVersion as string

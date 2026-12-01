@@ -50,8 +50,11 @@ export function compactSummaryRepliesRequest(args: CallArgs & { view: ThreadView
   return { system: getReplyPrompt() + COMPACT_OVERLAY, user, schema }
 }
 
+// An Azure picker mention is an HTML anchor whose label (@Review Bot) would otherwise lead the sentence and break the quote match.
+const HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi
+
 // Quoted lines and fenced code are other people's words or examples, so they can neither name a finding nor carry a decision.
-const ownWords = (body: string): string => body.replace(/\r\n/g, '\n').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' ')
+const ownWords = (body: string): string => body.replace(HTML_MENTION, ' ').replace(/\r\n/g, '\n').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' ')
 
 const norm = (s: string): string => s.replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim()
 
@@ -85,7 +88,8 @@ export function gateDecisions(a: GateArgs): { applied: AppliedDecision[]; log: D
     const row = byId.get(id)
     const q = questions.get(entry.comment_id)
     if (!row || !q || !through || q.seq > through.seq || (entry.action !== 'ignore' && entry.action !== 'reopen')) { reject('d1'); continue }
-    const text = ownWords(q.body)
+    // An Azure mention token carries a GUID whose segments can read as a finding id (-F312-).
+    const text = ownWords(q.body).replace(/@<[0-9a-f-]{36}>/gi, ' ')
     const named = new Set([...text.matchAll(NAMED_RE)].map(m => `F${m[1]}`))
     const quote = typeof r.quote === 'string' ? norm(r.quote) : ''
     const parentId = a.view.comments.find(c => c.id === q.id)?.parentId

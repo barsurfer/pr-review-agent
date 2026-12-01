@@ -84,12 +84,12 @@ export interface VCSAdapter {
   getPrDiffAt?(sourceCommit: string, targetCommit: string): Promise<string>
   /** A commit's parents, first parent first; without it a quiet re-review after a target merge still posts its confirmation. */
   getCommitParents?(commit: string): Promise<string[]>
-  listMarkedThreads?: InlineCapableAdapter["listMarkedThreads"]
+  listMarkedThreads?: CompactCapableAdapter["listMarkedThreads"]
   postInlineComment?: InlineCapableAdapter["postInlineComment"]
-  postTopLevelComment?: InlineCapableAdapter["postTopLevelComment"]
-  postThreadComment?: InlineCapableAdapter["postThreadComment"]
-  editComment?: InlineCapableAdapter["editComment"]
-  getAgentIdentity?: InlineCapableAdapter["getAgentIdentity"]
+  postTopLevelComment?: CompactCapableAdapter["postTopLevelComment"]
+  postThreadComment?: CompactCapableAdapter["postThreadComment"]
+  editComment?: CompactCapableAdapter["editComment"]
+  getAgentIdentity?: CompactCapableAdapter["getAgentIdentity"]
 }
 
 export interface AgentIdentity { ids: string[]; names: string[] }
@@ -110,13 +110,18 @@ export interface MarkedThread {
   root: MarkedComment & { url: string; inline?: { path: string; line?: number } }
   resolved: boolean
   comments: MarkedComment[]
+  full?: true
 }
 
-export interface InlineCapableAdapter {
+// A root id is opaque; a non-root id is a decimal integer that grows within its thread and equals seq, because the compact watermarks compare them.
+export interface CompactCapableAdapter {
   listMarkedThreads(prId: string, isMarked: (body: string) => boolean): Promise<MarkedThread[]>
-  postInlineComment(prId: string, anchor: { path: string; line: number }, body: string): Promise<PostedComment>
   postTopLevelComment(prId: string, body: string): Promise<PostedComment>
-  postThreadComment(prId: string, parentId: string, body: string): Promise<PostedComment>
+  postThreadComment(prId: string, rootId: string, body: string): Promise<PostedComment>
   editComment(prId: string, commentId: string, body: string): Promise<void>
   getAgentIdentity(): Promise<AgentIdentity>
+}
+
+export interface InlineCapableAdapter extends CompactCapableAdapter {
+  postInlineComment(prId: string, anchor: { path: string; line: number }, body: string): Promise<PostedComment>
 }

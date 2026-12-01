@@ -16,7 +16,7 @@
 import axios, { AxiosInstance } from 'axios'
 import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
-import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult } from './adapter.js'
+import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
 import { withCallLog } from './http-retry.js'
 
@@ -30,6 +30,17 @@ const DIFF_PAGE_SIZE = 1000
 const MAX_DIFF_PAGES = 50
 
 class DiffPageCapError extends Error {}
+
+// Azure refuses comments past 500 per thread, counting deleted and system ones; fetchThreads filters tombstones, so the raw size is kept aside.
+const COMMENT_CAP = 500
+const rawSize = new WeakMap<object, { count: number; max: number }>()
+
+const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, 'gi')
+const MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, 'gi')
+
+const isTextComment = (c: any): boolean => c.commentType === undefined || c.commentType === 'text' || c.commentType === 1
+const lowerId = (id: unknown): string[] => (typeof id === 'string' && id ? [id.toLowerCase()] : [])
 
 type AzureChangeType = 'add' | 'edit' | 'delete' | 'rename'
 
@@ -48,16 +59,19 @@ interface AzureCommitDiff {
   changes: AzureChange[]
 }
 
-export class AzureDevOpsAdapter implements VCSAdapter {
+export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private readonly client: AxiosInstance
   private readonly authHeader: string
   private repoSlug = ''
   private prId = ''
   private prHead = ''
   private readonly resolved = new Map<string, string>()
+  private readonly agentAuthors = new Map<string, string>()
+  private readonly configuredAgentId: string
 
   // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
-  constructor(baseUrl: string, org: string, project: string, pat: string, accessToken = '', private readonly deltaIndex = false, private readonly pageSize = DIFF_PAGE_SIZE) {
+  constructor(private readonly baseUrl: string, private readonly org: string, private readonly project: string, pat: string, accessToken = '', private readonly deltaIndex = false, private readonly pageSize = DIFF_PAGE_SIZE, agentAccountId = '') {
+    this.configuredAgentId = agentAccountId.trim().toLowerCase()
     // Auth precedence: AZURE_ACCESS_TOKEN (OAuth Bearer — e.g. an Azure Pipelines
     // System.AccessToken, no PAT needed) wins over AZURE_PAT (HTTP Basic with an
     // empty username: base64(":{PAT}")). One of the two must be supplied.
@@ -212,9 +226,12 @@ export class AzureDevOpsAdapter implements VCSAdapter {
       const parentReviewId = reviewCommentIds.find(id => id.split(':')[0] === tid)!
       for (const c of thread.comments ?? []) {
         const compositeId = `${tid}:${c.id}`
-        if (reviewIds.has(compositeId)) continue   // the review comment itself, not a reply
+        const isReview = reviewIds.has(compositeId)
         const body: string = c.content ?? ''
         const createdOn: string = c.publishedDate
+        // A reply footer is quotable by anyone, so only the review comments say who the agent is.
+        if (isReview) this.noteAgentAuthor(c.author)
+        if (isReview) continue   // the review comment itself, not a reply
         if (hasReplyFooter(body)) {
           agentReplyCount++
           if (createdOn > latestAgentReply) latestAgentReply = createdOn
@@ -241,6 +258,89 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     )
   }
 
+  async getAgentIdentity(): Promise<AgentIdentity> {
+    try {
+      // connectionData answers 400 to the instance's api-version 7.1, so the preview version is set per call.
+      const { data } = await this.client.get(`${this.baseUrl}/${encodeURIComponent(this.org)}/_apis/connectionData`, { params: { 'api-version': '7.1-preview' } })
+      const user = data?.authenticatedUser
+      return { ids: lowerId(user?.id), names: typeof user?.providerDisplayName === 'string' && user.providerDisplayName ? [user.providerDisplayName.toLowerCase()] : [] }
+    } catch (err: unknown) {
+      // Same contract as Bitbucket: an empty identity makes the engine fall back to AGENT_ACCOUNT_ID or stop, but the cause would otherwise be invisible.
+      console.warn(`  connectionData lookup failed (${(err as Error)?.message})`)
+      return { ids: [], names: [] }
+    }
+  }
+
+  async listMarkedThreads(prId: string, isMarked: (body: string) => boolean): Promise<MarkedThread[]> {
+    const out: MarkedThread[] = []
+    for (const t of await this.fetchThreads(prId)) {
+      if (t.isDeleted) continue
+      const live: any[] = (t.comments ?? []).filter(isTextComment)
+      const root = live.find(c => c.parentCommentId === 0)
+      if (!root || !isMarked(root.content ?? '')) continue
+      const rootId = `${t.id}:${root.id}`
+      const liveIds = new Set(live.map(c => c.id))
+      const mark = (c: any, id: string, seq: number, parentId?: string): MarkedComment => ({
+        id, seq, ...(parentId ? { parentId } : {}), body: c.content ?? '', author: c.author?.displayName ?? 'Unknown', authorIds: lowerId(c.author?.id), createdOn: c.publishedDate ?? '',
+      })
+      const size = rawSize.get(t)
+      const path = t.threadContext?.filePath
+      const line = t.threadContext?.rightFileStart?.line ?? t.threadContext?.leftFileStart?.line
+      out.push({
+        root: {
+          ...mark(root, rootId, Number(t.id)), url: this.threadUrl(prId, t.id),
+          ...(typeof path === 'string' ? { inline: { path: stripLeadingSlash(path), ...(typeof line === 'number' ? { line } : {}) } } : {}),
+        },
+        // The summary thread keeps answering after a human resolves it, so the adapter never reports a thread as resolved.
+        resolved: false,
+        comments: live.filter(c => c !== root).map(c => mark(c, String(c.id), c.id, c.parentCommentId === root.id || !liveIds.has(c.parentCommentId) ? rootId : String(c.parentCommentId))).sort((a, b) => a.seq - b.seq),
+        ...(size && (size.count >= COMMENT_CAP || size.max >= COMMENT_CAP) ? { full: true as const } : {}),
+      })
+    }
+    return out
+  }
+
+  async postTopLevelComment(prId: string, body: string): Promise<PostedComment> {
+    const repo = this.getRepoSlug()
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+      comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
+      status: 1,
+    })
+    const c = data?.comments?.[0]
+    if (data?.id === undefined || c?.id === undefined) throw new Error('Azure created thread response had no comment')
+    return { id: `${data.id}:${c.id}`, authorIds: lowerId(c.author?.id), url: this.threadUrl(prId, data.id), createdOn: c.publishedDate ?? '' }
+  }
+
+  async postThreadComment(prId: string, rootId: string, body: string): Promise<PostedComment> {
+    const repo = this.getRepoSlug()
+    const [threadId, commentId] = rootId.split(':')
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`, { content: body, parentCommentId: Number(commentId), commentType: 1 })
+    return { id: String(data.id), authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? '' }
+  }
+
+  async editComment(prId: string, commentId: string, body: string): Promise<void> {
+    const repo = this.getRepoSlug()
+    const [threadId, id] = commentId.split(':')
+    if (!id) throw new Error(`Azure comment id ${commentId} has no thread (expected "thread:comment")`)
+    await this.client.patch(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments/${id}`, { content: body })
+  }
+
+  mentionedIds(body: string): string[] {
+    const text = body.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ')
+    const ids = new Set<string>()
+    for (const re of [MENTION_MARKDOWN, MENTION_HTML]) for (const m of text.matchAll(re)) ids.add(m[1].toLowerCase())
+    return [...ids]
+  }
+
+  replyAgentIdentity(): AgentIdentity | null {
+    // A configured id is the whole identity: other footer authors may be people quoting the agent.
+    const authors = [...this.agentAuthors].filter(([id]) => !this.configuredAgentId || id === this.configuredAgentId)
+    const ids = this.configuredAgentId ? [this.configuredAgentId] : authors.map(([id]) => id).filter(Boolean)
+    const names = authors.map(([, n]) => n).filter(Boolean)
+    if (ids.length === 0 && names.length === 0) return null
+    return { ids, names }
+  }
+
   setRepoSlug(slug: string): void {
     this.repoSlug = slug
   }
@@ -248,6 +348,12 @@ export class AzureDevOpsAdapter implements VCSAdapter {
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
+
+  private noteAgentAuthor(author: any): void {
+    const name = typeof author?.displayName === 'string' ? author.displayName.toLowerCase() : ''
+    const [id = ''] = lowerId(author?.id)
+    this.agentAuthors.set(id, name)
+  }
 
   private getRepoSlug(): string {
     if (!this.repoSlug) throw new Error('repo slug not set on AzureDevOpsAdapter')
@@ -317,8 +423,16 @@ export class AzureDevOpsAdapter implements VCSAdapter {
     const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`)
     const threads = data.value ?? []
     // Drop deleted comments so no flow treats a tombstone as a real review/reply.
-    for (const t of threads) if (t.comments) t.comments = t.comments.filter((c: any) => !c.isDeleted)
+    for (const t of threads) {
+      if (!t.comments) continue
+      rawSize.set(t, { count: t.comments.length, max: t.comments.reduce((m: number, c: any) => Math.max(m, Number(c.id) || 0), 0) })
+      t.comments = t.comments.filter((c: any) => !c.isDeleted)
+    }
     return threads
+  }
+
+  private threadUrl(prId: string, threadId: number | string): string {
+    return `${this.baseUrl}/${encodeURIComponent(this.org)}/${encodeURIComponent(this.project)}/_git/${encodeURIComponent(this.getRepoSlug())}/pullrequest/${prId}?discussionId=${threadId}`
   }
 
   /** GET diffs/commits and normalize to blob-only changes (folders/trees dropped). */

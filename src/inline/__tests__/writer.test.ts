@@ -157,7 +157,7 @@ describe('writeInline: head checks', () => {
     const fake = makeFake()
     fake.hooks.failPost = () => undefined
     const orig = fake.adapter.postInlineComment
-    fake.adapter.postInlineComment = async (...a) => { const r = await orig(...a); fake.hooks.head = 'c'.repeat(40); return r }
+    fake.adapter.postInlineComment = async (...a) => { const r = await orig!(...a); fake.hooks.head = 'c'.repeat(40); return r }
     const res = await writeInline(inputFor(fake, { roots: [planned(1), planned(2)] }))
     expect(res.outcome).toBe('head_moved_partial')
     expect(res.posted.map(p => p.root.id)).toEqual(['F1'])
@@ -183,7 +183,7 @@ describe('writeInline: head checks', () => {
     fake.hooks.failPost = () => undefined
     const orig = fake.adapter.postInlineComment
     fake.adapter.postInlineComment = async (...a) => {
-      const r = await orig(...a)
+      const r = await orig!(...a)
       fake.adapter.getPullRequestInfo = async () => { throw new Error('boom') }
       return r
     }
