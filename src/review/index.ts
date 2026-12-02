@@ -35,7 +35,7 @@ import { ignoredCommentAuthor } from './trigger.js'
 import { headMatches } from './checked-commit.js'
 import { outsideSections, changedPrFiles, narrowDelta, readableDiff, sameHead, diffPaths } from './target-merge.js'
 import { State } from './types.js'
-import { selectInlineEngine } from '../inline/engine.js'
+import { adapterIsCompactOnly, continueInline, hasCompactSeam, isProbeCandidate, selectInlineEngine } from '../inline/engine.js'
 
 // Supersede boundary: the latest review that isn't human-resolved (a resolved review is dismissed, so it must not bury an unanswered reply); falls back to the last review when all are resolved.
 function supersedeBoundary<T extends { resolved?: boolean }>(reviews: T[]): T | undefined {
@@ -681,7 +681,23 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         return State.LOAD_PROMPT
       }
       console.log('Checking for previous reviews...')
-      const fetched = await ctx.adapter.getPreviousReviewComments(ctx.prId)
+      // The listing this call already makes carries the probe, so a classic run costs no extra request.
+      let candidate = false
+      const probing = ctx.inline === undefined && !ctx.outcomeSink && hasCompactSeam(ctx.adapter)
+      const compactOnly = probing && adapterIsCompactOnly(ctx.adapter)
+      const fetched = ctx.probedReviews ?? (probing
+        ? await ctx.adapter.getPreviousReviewComments(ctx.prId, root => { if (isProbeCandidate(root, compactOnly)) candidate = true })
+        : await ctx.adapter.getPreviousReviewComments(ctx.prId))
+      ctx.probedReviews = undefined
+      if (candidate) {
+        const engine = continueInline(ctx.adapter, config.review.inlineReviews ? 'view_setting' : 'flag_off')
+        if (engine) {
+          console.log('  Found an inline summary - letting the inline engine decide whether the agent owns it')
+          ctx.inline = engine
+          ctx.probedReviews = fetched
+          return State.CHECK_PREVIOUS_REVIEWS
+        }
+      }
       // A notice carries the review footer so the head dedups, but it is not a review: delta, replies and numbering must never build on it.
       ctx.previousReviews = fetched.filter(r => !isContentFilterNotice(r.body))
       const noticeHead = ctx.prInfo!.sourceCommit.slice(0, 12)
@@ -1457,7 +1473,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         const alsoAffects = hiBench(ctx)
         const sites = ctx.firstPassSites?.size ? ctx.firstPassSites : undefined
         const routing = sectionRouting(ctx)
-        const judgeOptions: JudgeOptions | undefined = config.judge.quality || config.judge.shownAnchors || config.judge.proposals || suggestedFixes || counterparts || alsoAffects || sites || routing
+        const compactText = inlineCompact(ctx)
+        const judgeOptions: JudgeOptions | undefined = config.judge.quality || config.judge.shownAnchors || config.judge.proposals || suggestedFixes || counterparts || alsoAffects || sites || routing || compactText
           ? {
               quality: config.judge.quality,
               proposals: config.judge.proposals,
@@ -1472,6 +1489,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
               ...(alsoAffects ? { alsoAffects: true } : {}),
               ...(sites ? { firstPassSites: sites } : {}),
               ...(routing ? { route: routing.route } : {}),
+              ...(compactText ? { compactText: true } : {}),
             }
           : undefined
         const judgeOpen = ctx.inline?.judgeOpen

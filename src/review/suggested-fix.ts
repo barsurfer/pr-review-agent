@@ -125,7 +125,7 @@ export function pmBlocks(text: string): { blocks: PmBlock[]; rest: string } {
 }
 
 // A model fence pair around a block turns it into code text that the strip then leaves in, so each block must strip out and render alone; render order may be permuted, hence sorted.
-function blocksStandAlone(text: string, plain: string, codes: readonly string[]): boolean {
+export function blocksStandAlone(text: string, plain: string, codes: readonly string[]): boolean {
   if (stripSuggestedFixes(text) !== plain.replace(/\r\n?/g, '\n')) return false
   const own = pmBlocks(text).blocks.filter(b => b.opener.endsWith(SUGGESTED_FIX_MARKER)).map(b => b.code).sort()
   const want = [...codes].sort()
@@ -188,16 +188,16 @@ function blockClose(lines: readonly string[], starts: readonly number[], i: numb
   return -1
 }
 
+interface BlockCut { from: number; to: number; code: string }
+
 // Removes only exact, bounded blocks outside every open fence, so a removal can neither eat surrounding text nor unbalance a fence around it.
-export function stripSuggestedFixes(body: string): string {
-  if (!body.includes(SUGGESTED_FIX_MARKER)) return body
-  const text = body.replace(/\r\n?/g, '\n')
+function scanBlocks(text: string): BlockCut[] {
   const lines = text.split('\n')
   const starts: number[] = []
   let offset = 0
   for (const l of lines) { starts.push(offset); offset += l.length + 1 }
 
-  const cuts: Array<[number, number]> = []
+  const cuts: BlockCut[] = []
   let loose: Fence | null = null
   let strict: Fence | null = null
   for (let i = 0; i < lines.length; i++) {
@@ -206,7 +206,7 @@ export function stripSuggestedFixes(body: string): string {
       const close = blockClose(lines, starts, i, from + MAX_BLOCK_CHARS)
       const to = close >= 0 ? starts[close] + lines[close].length : -1
       if (close >= 0 && to - from <= MAX_BLOCK_CHARS) {
-        cuts.push([from, to])
+        cuts.push({ from, to, code: lines.slice(i + 3, close).join('\n') })
         i = close
         continue
       }
@@ -214,11 +214,32 @@ export function stripSuggestedFixes(body: string): string {
     loose = stepFence(loose, lines[i], false)
     strict = stepFence(strict, lines[i], true)
   }
-  if (!cuts.length) return body
+  return cuts
+}
+
+function cutOut(text: string, cuts: readonly BlockCut[]): string {
   let out = ''
   let at = 0
-  for (const [from, to] of cuts) { out += text.slice(at, from); at = to }
+  for (const { from, to } of cuts) { out += text.slice(at, from); at = to }
   return out + text.slice(at)
+}
+
+export function stripSuggestedFixes(body: string): string {
+  if (!body.includes(SUGGESTED_FIX_MARKER)) return body
+  const text = body.replace(/\r\n?/g, '\n')
+  const cuts = scanBlocks(text)
+  return cuts.length ? cutOut(text, cuts) : body
+}
+
+// `at` is where the block sat in the stripped text, so a reader can pair it with the row it followed.
+export function splitSuggestedFixes(body: string): { text: string; blocks: Array<{ code: string; at: number }> } {
+  if (!body.includes(SUGGESTED_FIX_MARKER)) return { text: body, blocks: [] }
+  const text = body.replace(/\r\n?/g, '\n')
+  const cuts = scanBlocks(text)
+  if (!cuts.length) return { text: body, blocks: [] }
+  let removed = 0
+  const blocks = cuts.map(c => { const at = c.from - removed; removed += c.to - c.from; return { code: c.code, at } })
+  return { text: cutOut(text, cuts), blocks }
 }
 
 // A footer counts only as the last line, so one a human quotes in a fence or mid-text does not mark the comment as the agent's.

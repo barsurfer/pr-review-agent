@@ -16,7 +16,7 @@
 import axios, { AxiosInstance } from 'axios'
 import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
-import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity } from './adapter.js'
+import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
 import { createVcsClients, withCallLog } from './http-retry.js'
 
@@ -60,6 +60,7 @@ interface AzureCommitDiff {
 }
 
 export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
+  readonly summaryFooter: SummaryFooter = { history: 'details', state: 'hidden' }
   private readonly client: AxiosInstance
   private readonly optionalClient: AxiosInstance
   private readonly foundFileClient: AxiosInstance
@@ -209,9 +210,17 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     })
   }
 
-  async getPreviousReviewComments(prId: string): Promise<ReviewComment[]> {
+  async getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]> {
     const comments: ReviewComment[] = []
     for (const thread of await this.fetchThreads(prId)) {
+      const root = probe && !thread.isDeleted ? (thread.comments ?? []).filter(isTextComment).find((c: any) => c.parentCommentId === 0) : undefined
+      if (root) {
+        const path = thread.threadContext?.filePath
+        probe!({
+          id: `${thread.id}:${root.id}`, seq: Number(thread.id), body: root.content ?? '', author: root.author?.displayName ?? 'Unknown', authorIds: lowerId(root.author?.id), createdOn: root.publishedDate ?? '',
+          ...(typeof path === 'string' ? { inline: { path: stripLeadingSlash(path) } } : {}),
+        })
+      }
       for (const c of thread.comments ?? []) {
         const body: string = c.content ?? ''
         // Match the agent's exact footer line, not a substring (see bitbucket.ts).

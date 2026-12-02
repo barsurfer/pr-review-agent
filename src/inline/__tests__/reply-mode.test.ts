@@ -35,7 +35,7 @@ import { review } from '../../review/index.js'
 import { loadPrompt } from '../../prompt/loader.js'
 import { fetchContext } from '../../context/fetcher.js'
 import type { ReviewObject } from '../../review/formatter.js'
-import { COMPACT_HEADER, HELP_LINE, parseCompactBody } from '../compact-rows.js'
+import { COMPACT_HEADER, helpLine, parseCompactBody } from '../compact-rows.js'
 import { parseAnswerMarker, SUMMARY_HEADER } from '../markers.js'
 import { makeFake, ME, type Fake } from './fake-bitbucket.js'
 
@@ -218,7 +218,7 @@ describe('compact view', () => {
 
   it('off: no call, no decisions, no help line, and earlier rows are kept', async () => {
     await run()
-    expect(summary().body).toContain(HELP_LINE)
+    expect(summary().body).toContain(helpLine('mention'))
     decisions = [decide]
     ask(summary().id, '@review-bot F2 is by design.')
     await run()
@@ -231,7 +231,7 @@ describe('compact view', () => {
     const r = await run()
     expect(replyCalls()).toBe(0)
     expect(r.inline.compact.decisions).toEqual([])
-    expect(summary().body).not.toContain(HELP_LINE)
+    expect(summary().body).not.toContain(helpLine('mention'))
     expect(row('F2').status).toBe('ignored')
     expect(row('F1').status).toBe('open')
   })
@@ -276,21 +276,36 @@ describe('compact help line and folds under REPLY_MODE', () => {
 
   it('switching to off removes the help line on a same-head run, switching back restores it, and a no-change run writes nothing', async () => {
     await run()
-    expect(summary().body).toContain(HELP_LINE)
+    expect(summary().body).toContain(helpLine('mention'))
     const before = writes()
     await run()
     expect(writes()).toBe(before)
 
     cfg.reply.mode = 'off'
     await run()
-    expect(summary().body).not.toContain(HELP_LINE)
+    expect(summary().body).not.toContain(helpLine('mention'))
     const afterOff = writes()
     await run()
     expect(writes()).toBe(afterOff)
 
     cfg.reply.mode = 'mention'
     await run()
-    expect(summary().body).toContain(HELP_LINE)
+    expect(summary().body).toContain(helpLine('mention'))
+  })
+
+  it('a switch between on and mention rewrites the help line once', async () => {
+    cfg.reply.mode = 'on'
+    await run()
+    expect(summary().body).toContain(helpLine('on'))
+    expect(summary().body).not.toContain(helpLine('mention'))
+    const before = writes()
+    await run()
+    expect(writes()).toBe(before)
+
+    cfg.reply.mode = 'mention'
+    await run()
+    expect(summary().body).toContain(helpLine('mention'))
+    expect(summary().body).not.toContain(helpLine('on'))
   })
 
   it('off still folds an earlier answer whose summary write failed', async () => {
@@ -307,6 +322,6 @@ describe('compact help line and folds under REPLY_MODE', () => {
     await run()
     expect(replyCalls()).toBe(0)
     expect(row('F2').status).toBe('ignored')
-    expect(summary().body).not.toContain(HELP_LINE)
+    expect(summary().body).not.toContain(helpLine('mention'))
   })
 })

@@ -1,23 +1,26 @@
 import type { AgentIdentity } from '../vcs/adapter.js'
 
 export type IdentityResult =
-  | { status: 'api' | 'setting_only'; ids: string[]; names: string[]; agentId: string }
+  | { status: 'api' | 'setting_only'; ids: string[]; names: string[]; agentId: string; previous?: string[] }
   | { status: 'unavailable' }
   | { status: 'identity_mismatch'; reason: string }
 
 const norm = (id: string): string => id.trim().replace(/[{}]/g, '')
 
-// The signing id is the adapter's first id when it has one, so it never depends on which form the setting uses.
+export const parseAccountIds = (setting: string): string[] => [...new Set(setting.split(',').map(norm).filter(Boolean))]
+
+// The first setting id is current, the rest are previous bot ids: trusted, never edited. The adapter's first id signs when it has one.
 export function resolveIdentity(api: AgentIdentity | null | undefined, setting: string): IdentityResult {
-  const configured = norm(setting)
-  const ids = (api?.ids ?? []).map(norm).filter(Boolean)
-  if (ids.length > 0) {
-    if (configured && !ids.includes(configured)) {
+  const [configured = '', ...rest] = parseAccountIds(setting)
+  const apiIds = (api?.ids ?? []).map(norm).filter(Boolean)
+  if (apiIds.length > 0) {
+    if (configured && !apiIds.includes(configured)) {
       return { status: 'identity_mismatch', reason: 'AGENT_ACCOUNT_ID does not match the adapter identity' }
     }
-    return { status: 'api', ids, names: api?.names ?? [], agentId: ids[0] }
+    const previous = rest.filter(id => !apiIds.includes(id))
+    return { status: 'api', ids: [...apiIds, ...previous], names: api?.names ?? [], agentId: apiIds[0], ...(previous.length ? { previous } : {}) }
   }
-  if (configured) return { status: 'setting_only', ids: [configured], names: [], agentId: configured }
+  if (configured) return { status: 'setting_only', ids: [configured, ...rest], names: [], agentId: configured, ...(rest.length ? { previous: rest } : {}) }
   return { status: 'unavailable' }
 }
 

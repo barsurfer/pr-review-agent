@@ -98,6 +98,7 @@ export interface JudgeOptions {
   alsoAffects?: boolean
   firstPassSites?: ReadonlyMap<number, FirstPassSite[]>
   route?: (kept: readonly KeptFinding[]) => ReadonlyMap<number, string>
+  compactText?: boolean
 }
 
 export type RenderJudged = (suffixes: ReadonlyMap<number, string>, order?: readonly number[], fixFree?: ReadonlySet<number>) => string

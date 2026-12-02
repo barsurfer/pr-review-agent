@@ -7,7 +7,7 @@ export const MAX_NEW_ROOTS_PER_RUN = 20
 
 const RANK: Record<Severity, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 }
 
-export interface PlanFinding { severity: Severity; title: string; body: string; file?: string; lines?: string; fix?: { block: string; body: string } }
+export interface PlanFinding { severity: Severity; title: string; body: string; file?: string; lines?: string; fix?: { block: string; body: string; code: string } }
 
 export interface PlanInput {
   findings: readonly PlanFinding[]

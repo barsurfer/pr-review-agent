@@ -88,7 +88,16 @@ published as a tag, so v0.0.47 is the first published version with its changes):
 | Delta after a rebase / force-push (old head found in the PR's iterations); a blob 404 fails the delta instead of dropping the file; a PR without `lastMergeSourceCommit` fails the run instead of posting a footer with an empty commit | v0.0.47 |
 | `TRIGGER_EVENT_KIND`, `USAGE_RECORD_FILE`; `checked_commit` only for a 12–64 hex head | v0.0.47 |
 | `--project`, `--vcs-base-url`, `--usage-record-file` flags ([Command line](#command-line)) | v0.0.54 |
-| Compact inline view on Azure (`INLINE_VIEW=compact`), classic `REPLY_MODE=mention`, `AGENT_ACCOUNT_ID` lowercased | v0.0.68 (next release) |
+| Compact inline view on Azure (`INLINE_VIEW=compact`), classic `REPLY_MODE=mention`, `AGENT_ACCOUNT_ID` lowercased and read as a list | the next release after v0.0.68 (not published yet) |
+
+**Rolling out the compact view.** It needs the release that follows v0.0.68, and both pipelines
+(build validation and reply) must move to the new `AGENT_TAG` in the same change. An older bundle
+does not recognise the v2 summary, so a run on it would post a classic review next to it.
+`AGENT_ACCOUNT_ID` is a comma-separated list: the first id is the agent's current identity (it
+must match what Azure reports for the pipeline's identity, lowercase), any further ids are earlier
+identities whose summaries and answers are still trusted and are never edited; a summary by a
+previous id is carried into a new one. Turn it on for one repository first and check the first
+summary and the first reply before widening. See [inline-engine.md](../context/review/inline-engine.md).
 
 The samples pass every setting as an **env var**, never a flag: an older bundle ignores an
 unknown env var (for example v0.0.42 ignores `ONLY_TARGET_BRANCHES` and reviews every PR), but

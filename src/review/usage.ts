@@ -441,7 +441,7 @@ export function buildUsageRecord(
   const lensCost = (lensRuns ?? []).reduce((sum, r) => sum + (r.cost_usd ?? 0), 0)
   const sectionLensActive = lenses.length > 0 && [...resolvePlacements(config.lenses).placements.values()].includes('section')
   // Inline answers run on the reply model, so they leave the reviewer stage and are priced separately.
-  const inlineReply = config.review.inlineReviews ? ctx.inline?.replyUsage : undefined
+  const inlineReply = config.review.inlineReviews || ctx.inline !== undefined ? ctx.inline?.replyUsage : undefined
   const inlineReplyCost = inlineReply ? ctx.inline?.record().reply_usage?.cost_usd ?? 0 : 0
   // A reply-only run uses the reply model (REPLY_MODEL), so log + cost it at that model, not the reviewer's.
   const recordModel = ctx.action === 'REPLY' && config.reply.model ? config.reply.model : config.anthropic.model
@@ -615,7 +615,7 @@ export function buildUsageRecord(
     ...(ctx.replyLimitNote ? { reply_limit_note: true as const } : {}),
     ...(config.reply.mode ? { reply_mode: config.reply.mode } : {}),
     ...(ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {}),
-    ...(config.review.inlineReviews ? { inline: inlineRecord(ctx) } : {}),
+    ...(config.review.inlineReviews || ctx.inline !== undefined ? { inline: inlineRecord(ctx) } : {}),
     jenkins: getJenkinsMeta(),
     // Absent when CI passed no trigger, so those records serialize exactly as before.
     ...(ctx.trigger ? { trigger: { event: ctx.trigger.event || null, comment_author: ctx.trigger.commentAuthor || null, ...(ctx.trigger.kind ? { event_kind: ctx.trigger.kind } : {}) } } : {}),

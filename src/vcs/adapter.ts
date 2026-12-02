@@ -63,8 +63,8 @@ export interface VCSAdapter {
   /** Fetch a file from the repo at a given ref (branch/commit). Returns null if not found. */
   getRepoFileContent(filePath: string, ref?: string, opts?: { found?: boolean }): Promise<string | null>
   postComment(prId: string, body: string): Promise<void>
-  /** Fetch previous review comments posted by this agent on the PR. */
-  getPreviousReviewComments(prId: string): Promise<ReviewComment[]>
+  /** Fetch previous review comments posted by this agent on the PR; probe sees every top-level comment of the same listing. */
+  getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]>
   /** Fetch human replies to the agent's review comments.
    *  When includeAnswered is true, returns all human replies (for delta review context).
    *  When false (default), returns only unanswered replies (for the reply flow). */
@@ -90,7 +90,11 @@ export interface VCSAdapter {
   postThreadComment?: CompactCapableAdapter["postThreadComment"]
   editComment?: CompactCapableAdapter["editComment"]
   getAgentIdentity?: CompactCapableAdapter["getAgentIdentity"]
+  summaryFooter?: SummaryFooter
 }
+
+// How the compact summary hides its history and state; absent means a visible history and state line.
+export interface SummaryFooter { history: 'details' | 'plain'; state: 'hidden' | 'visible' }
 
 export interface AgentIdentity { ids: string[]; names: string[] }
 
@@ -120,8 +124,12 @@ export interface CompactCapableAdapter {
   postThreadComment(prId: string, rootId: string, body: string): Promise<PostedComment>
   editComment(prId: string, commentId: string, body: string): Promise<void>
   getAgentIdentity(): Promise<AgentIdentity>
+  summaryFooter?: SummaryFooter
 }
 
 export interface InlineCapableAdapter extends CompactCapableAdapter {
   postInlineComment(prId: string, anchor: { path: string; line: number }, body: string): Promise<PostedComment>
 }
+
+// A top-level comment as the previous-review listing saw it; the probe reads it without a second request.
+export type ProbeRoot = MarkedComment & { inline?: { path: string; line?: number } }

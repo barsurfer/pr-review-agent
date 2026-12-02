@@ -5,7 +5,9 @@ import type { IdentityResult } from '../identity.js'
 import { buildRegistry, isInlineMarked } from '../registry.js'
 import { writeInline, InlineWriteError, type WriteInput, type WriterAdapter, type PlannedAnswer, type RootsResult } from '../writer.js'
 import { rootBody } from '../compose.js'
-import { withState, verify } from '../state.js'
+import { withState, withStateV2, verify } from '../state.js'
+import { COMPACT_HEADER } from '../compact-rows.js'
+import { COMMENT_BUDGET } from '../../review/suggested-fix.js'
 import { SUMMARY_HEADER, buildAnswerMarker } from '../markers.js'
 import { planRun, type PlannedRoot } from '../plan.js'
 import { threadView } from '../replies.js'
@@ -557,5 +559,23 @@ describe('writeInline: forced runs', () => {
     fake.hooks.failEdit = n => (n === 2 ? httpErr(403) : undefined)
     await expect(writeInline(inputFor(fake, { forced: true, roots: [planned(1)] }))).rejects.toBeInstanceOf(InlineWriteError)
     expect(verify(summaryOf(fake)!.body, ME)?.commits).toEqual([])
+  })
+})
+
+describe('writeInline: forced checkpoint budget', () => {
+  it('refuses a re-sign that would push the body over the comment budget, and writes nothing', async () => {
+    const head12 = HEAD.slice(0, 12)
+    const state = { n: 1, c: [head12], i: 0, s: 0, x: [], u: [] }
+    const pad = (n: number): string => withStateV2(`${COMPACT_HEADER}\n\n${'x'.repeat(n)}`, state, ME, 'visible')
+    let n = COMMENT_BUDGET - 200
+    while (pad(n).length < COMMENT_BUDGET) n++
+    expect(pad(n).length).toBe(COMMENT_BUDGET)
+    const fake = makeFake()
+    fake.add({ body: pad(n), authorIds: [ME] })
+    const input = inputFor(fake, { forced: true, roots: [planned(1)] })
+    expect(input.summary.kind === 'found' && input.summary.check).toBe('valid')
+    const res = await writeInline(input)
+    expect(res.outcome).toBe('force_invalidate_failed')
+    expect(fake.counts.edit).toBe(0)
   })
 })

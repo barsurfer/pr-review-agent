@@ -152,7 +152,17 @@
             "dropped": 0,
             "unlisted": 0,
             "fixed_claims": [],
-            "decisions": []
+            "decisions": [],
+            "cap": {
+              "limit": 20,
+              "shown": 0,
+              "parked": [],
+              "untracked": 0
+            },
+            "trim": {
+              "steps": [],
+              "retired": []
+            }
           },
           "outcome": "written"
         },
@@ -170,11 +180,11 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "### Review findings\n\nNo findings.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · no findings\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=0*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=17e82634c9c49d30*"
+      "body": "### Review findings\n\nNo open findings in this review. A human review is still required.\n\n---\n\n**Review history**\n\n- Review 1 · a1b2c3d · no new findings\n\n*inline-state v2 n=1 c=a1b2c3d4e5f6 i=0 chk=5295c37a32fd222f*"
     }
   ],
   "edits": [
-    "### Review findings\n\nNo findings.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · no findings\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=0*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=17e82634c9c49d30*"
+    "### Review findings\n\nNo open findings in this review. A human review is still required.\n\n---\n\n**Review history**\n\n- Review 1 · a1b2c3d · no new findings\n\n*inline-state v2 n=1 c=a1b2c3d4e5f6 i=0 chk=5295c37a32fd222f*"
   ],
   "calls": [
     "head",
