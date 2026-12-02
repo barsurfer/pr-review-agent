@@ -273,7 +273,7 @@ export class CodexCliProvider implements LLMProvider {
       }, timeoutSecs * 1000)
       let idleTimer: NodeJS.Timeout | undefined
       const armIdle = (): void => {
-        if (!idleSecs) return
+        if (!idleSecs || settled) return
         clearTimeout(idleTimer)
         idleTimer = setTimeout(() => {
           logEnd(`no events for ${idleSecs}s`)

@@ -317,6 +317,15 @@ describe('CodexCliProvider', () => {
     expect(usage.attempts).toHaveLength(2)
   })
 
+  it('does not re-arm the idle watchdog for output that arrives after the call was killed', async () => {
+    const killed: ChildProcess[] = []
+    const killTree = (c: ChildProcess): void => { killed.push(c); c.stdout?.emit('data', '{"type":"late"}\n') }
+    const provider = new CodexCliProvider({ spawn: fakeSpawn({ hang: true }), env: env({ CLI_CALL_TIMEOUT_SECONDS: '0.05', CLI_IDLE_TIMEOUT_SECONDS: '0.1' }), killTree })
+    await expect(provider.complete('S', 'u', OPTS)).rejects.toThrow(/timed out after 0\.05s/)
+    await new Promise(r => setTimeout(r, 200))
+    expect(killed).toHaveLength(1)
+  })
+
   it('fails when the retry stalls too', async () => {
     const calls: Call[] = []
     const provider = new CodexCliProvider({ spawn: sequence([{ hang: true }], calls), env: env({ CLI_IDLE_TIMEOUT_SECONDS: '0.05' }), killTree: () => {} })
