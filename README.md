@@ -148,7 +148,7 @@ BITBUCKET_TOKEN=ATATT3x...
 
 # Anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-CLAUDE_MODEL=claude-haiku-4-5-20251001
+REVIEW_MODEL=claude-haiku-4-5-20251001
 
 # Agent identity (defaults to BITBUCKET_USERNAME, then 'Claude')
 # AGENT_IDENTITY=
@@ -183,7 +183,7 @@ The context fetcher is selective about which files get full content:
 
 ### Judge Model (on by default)
 
-The judge runs by default (`JUDGING_MODEL=claude-sonnet-5`; set it empty to disable). The review output goes through a second validation pass before
+The judge runs by default (`JUDGE_MODEL=claude-sonnet-5`; set it empty to disable). The review output goes through a second validation pass before
 posting. The judge model receives the diff + the candidate findings and classifies each one
 against the actual code (MEDIUM/HIGH with quoted evidence, LOW more briefly). Invalid or
 fabricated findings are dropped. The agent then renders the final comment from the kept
@@ -196,7 +196,7 @@ ceiling; choose each model per repo and budget (see [docs/context/prompt/judge.m
 ### OpenRouter (optional model backend)
 
 Off by default. Set `LLM_PROVIDER=openrouter` and `OPENROUTER_API_KEY` (or reuse the `ANTHROPIC_API_KEY` slot — it's used as a fallback, with a warning) to route the reviewer and judge through
-[OpenRouter](https://openrouter.ai), e.g. to use cheaper non-Anthropic models on small repos. `CLAUDE_MODEL` and `JUDGING_MODEL` then take OpenRouter slugs
+[OpenRouter](https://openrouter.ai), e.g. to use cheaper non-Anthropic models on small repos. `REVIEW_MODEL` and `JUDGE_MODEL` then take OpenRouter slugs
 (`anthropic/claude-sonnet-5`, `openai/gpt-…`), and reviewer and judge can be different vendors.
 
 - Prompts stay Claude-tuned; structured-output reliability varies per routed model, so pick models that list `response_format`/`structured_outputs` in OpenRouter's `supported_parameters`.
@@ -354,8 +354,8 @@ bundle build on every push to `main` and every PR — the gate that keeps `main`
 | `--usage-record-file <path>` | No | From 0.0.54. Also writes this run's usage record alone to `<path>`, overwritten each run; `results.jsonl` is still appended, and `--log-usage false` writes neither (overrides `USAGE_RECORD_FILE`). An empty value falls back to the env; write it as `--usage-record-file=`, because an unquoted empty value swallows the next argument (`--usage-record-file --dry-run` names the file `--dry-run` and the run posts). A bundle without this flag exits 1 on it |
 | `--prompt <path>` | No | Path to a local prompt file (overrides repo `.agent-review-instructions.md`) |
 | `--validate-prompt` | No | Validate prompt and exit — local via `--prompt`, or repo via `--pr-id` |
-| `--model <id>` | No | Claude model ID (overrides `CLAUDE_MODEL` env var) |
-| `--judge-model <id>` | No | Judge model ID (overrides `JUDGING_MODEL` env var) |
+| `--model <id>` | No | Reviewer model ID (overrides `REVIEW_MODEL` env var) |
+| `--judge-model <id>` | No | Judge model ID (overrides `JUDGE_MODEL` env var) |
 | `--reply-model <id>` | No | Model ID for developer replies (overrides `REPLY_MODEL`; empty = reviewer model) |
 | `--min-changed-files <n>` | No | Skip review if PR has fewer reviewable files (overrides `MIN_CHANGED_FILES`) |
 | `--max-changed-files <n>` | No | Skip review if PR has more reviewable files (overrides `MAX_CHANGED_FILES`) |
@@ -410,7 +410,7 @@ All credentials and settings are provided via environment variables.
 | `OPENROUTER_API_KEY` | — | Used when `LLM_PROVIDER=openrouter`; falls back to the `ANTHROPIC_API_KEY` slot if unset |
 | `CLI_REPO_DIR` / `CODEX_CLI_PATH` / `CLI_CALL_TIMEOUT_SECONDS` / `CLI_IDLE_TIMEOUT_SECONDS` / `CLI_DEBUG_DIR` | — / `codex` / `1200` / `300` / — | `codex-cli` only: repo checkout the calls run in, Codex binary, per-attempt timeout, no-event stall watchdog (kill + one retry, `0` = off), folder for per-call prompt/event/stderr logs |
 | `OPENROUTER_BASE_URL` / `OPENROUTER_REFERER` / `OPENROUTER_TITLE` | `https://openrouter.ai/api/v1` / repo URL / `pr-review-agent` | OpenRouter endpoint and attribution headers (`HTTP-Referer` / `X-OpenRouter-Title`); referer must be non-empty to appear in the dashboard |
-| `CLAUDE_MODEL` | `claude-haiku-4-5-20251001` | Reviewer model ID (an OpenRouter slug when `LLM_PROVIDER=openrouter`) |
+| `REVIEW_MODEL` (alias `CLAUDE_MODEL`, still read) | `claude-haiku-4-5-20251001` | Reviewer model ID (an OpenRouter slug when `LLM_PROVIDER=openrouter`) |
 | `MAX_RETRIES` | `3` | Max retries on 429/5xx errors (exponential backoff) |
 | `MAX_INPUT_TOKENS` | `250000` | Over budget → drop file contexts and review diff-only; skip only if the diff alone still exceeds it (0 = disabled) |
 | `ENABLE_BUNDLED_REVIEW` | `false` | Over-budget PR is split into directory bundles, each reviewed + judged, then merged/deduped, instead of skipped (2 calls per bundle) |
@@ -425,7 +425,7 @@ All credentials and settings are provided via environment variables.
 | `ENABLE_SPLIT_CHECK` | `true` | Reviewer adds a "Can Be Split" section when the PR spans independent themes (set `false` to disable) |
 | `ENABLE_TODO_SCAN` | `true` | Scan added lines for `TODO`/`FIXME`/`HACK` and append a "TODOs Introduced" section (skips `.md`/`.mdx`/`.txt`/`.rst` files and lines quoting the section name) |
 | `AGENT_IDENTITY` | `BITBUCKET_USERNAME` | Name shown in review footers. Falls back to `BITBUCKET_USERNAME`, then `'Claude'` |
-| `JUDGING_MODEL` | `claude-sonnet-5` | Judge model for finding validation — on by default; set empty to disable |
+| `JUDGE_MODEL` (alias `JUDGING_MODEL`, still read) | `claude-sonnet-5` | Judge model for finding validation — on by default; set empty to disable |
 | `REVIEW_EFFORT` / `JUDGE_EFFORT` | (model default) | Thinking effort for reviewer / judge (`low`\|`medium`\|`high`\|`xhigh`\|`max`) |
 | `MAX_OUTPUT_TOKENS` | `32000` | Max output tokens per reviewer/judge call (raise for big PRs at high effort) |
 | `MODEL_CONTEXT_TOKENS` | `0` (derive) | Context-window size for budgeting: replaces the reviewer's window and fills in for any other model the agent doesn't map (a mapped judge still caps) |

@@ -12,6 +12,14 @@ function optional(name: string, defaultValue: string): string {
   return process.env[name] ?? defaultValue
 }
 
+// A set-but-empty new name still wins, matching optional(): JUDGE_MODEL='' disables the judge.
+function renamed(newName: string, oldName: string, defaultValue: string): string {
+  const next = process.env[newName]
+  const old = process.env[oldName]
+  if (next !== undefined && old !== undefined && next !== old) console.warn(`${newName} and ${oldName} are both set and differ - using ${newName}`)
+  return next ?? old ?? defaultValue
+}
+
 // An unknown level reads as off: an invalid per-message effort would 400 every cached pass.
 function cachedPassEffort(): string {
   const value = optional('CACHED_PASS_EFFORT', '').trim()
@@ -124,7 +132,7 @@ export const config = {
   },
 
   // OpenRouter (OpenAI-compatible gateway, when LLM_PROVIDER=openrouter). The key rides llmApiKey;
-  // model slugs come from CLAUDE_MODEL/JUDGING_MODEL (e.g. anthropic/claude-sonnet-5, openai/gpt-...).
+  // model slugs come from REVIEW_MODEL/JUDGE_MODEL (e.g. anthropic/claude-sonnet-5, openai/gpt-...).
   openrouter: {
     baseUrl: optional('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
     // Attribution: HTTP-Referer must be non-empty or usage never appears in the OpenRouter dashboard/rankings.
@@ -135,7 +143,7 @@ export const config = {
   anthropic: {
     // Sent as the anthropic-workspace-id header; a user-scoped key (sk-ant-usr-…) 400s without it.
     workspaceId: optional('ANTHROPIC_WORKSPACE_ID', ''),
-    model: optional('CLAUDE_MODEL', 'claude-haiku-4-5-20251001'),
+    model: renamed('REVIEW_MODEL', 'CLAUDE_MODEL', 'claude-haiku-4-5-20251001'),
     // ReviewBench passes the registered model endpoint here; empty keeps the SDK default.
     baseUrl: optional('RB_MODEL_BASE_URL', ''),
     maxRetries: parseInt(optional('MAX_RETRIES', '3'), 10),
@@ -150,7 +158,7 @@ export const config = {
   },
 
   judge: {
-    model: optional('JUDGING_MODEL', 'claude-sonnet-5'),   // on by default; set empty to disable
+    model: renamed('JUDGE_MODEL', 'JUDGING_MODEL', 'claude-sonnet-5'),   // on by default; set empty to disable
     maxRetries: parseInt(optional('MAX_RETRIES', '3'), 10),
     effort: optional('JUDGE_EFFORT', ''),   // output_config.effort; empty = model default (unsent)
     // Off by default: each keeps findings today's judge drops, so turning one on means more (mostly LOW) comments.
