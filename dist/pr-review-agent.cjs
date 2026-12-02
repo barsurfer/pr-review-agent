@@ -49187,7 +49187,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs5.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.69";
+    if (true) return "0.0.70";
     return "unknown";
   }
 }
@@ -49199,7 +49199,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "5c3cafe";
+    if (true) return "69d6196";
     return "unknown";
   }
 }
@@ -53189,7 +53189,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
         summary: s.reg.summary,
         entries: s.reg.entries,
         markHeadChecked: () => deps.markHeadChecked(ctx),
-        answerMeta: { model: hidden("model") ? void 0 : config.reply.model || config.anthropic.model, build: this.buildId() },
+        answerMeta: { model: this.compact || hidden("model") ? void 0 : config.reply.model || config.anthropic.model, build: this.buildId() },
         ...parts
       });
     } catch (err) {
