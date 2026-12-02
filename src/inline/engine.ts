@@ -997,10 +997,10 @@ class Engine implements InlineEngine {
       { anchors: false, cap: Infinity, twinsAsRows: true, closed: back },
     )
     this.rec.suppressed = { open_duplicate: plan.suppressed.open.length, resolved: plan.suppressed.resolved.length, in_run_duplicate: 0 }
-    // A re-report of an open row brings a fresh fix; its fix-free text replaces the row's, so the fix is not shown twice.
+    // A re-report of an open row brings a fresh fix; the fix-free text is drawn only above a rendered block, so a trimmed block keeps the full text.
     for (const { finding, id } of plan.suppressed.open) {
       const row = finds.find(f => f.id === id)
-      if (row && isOpen(row) && finding.fix) Object.assign(row, { body: finding.fix.body, fix: { code: finding.fix.code } })
+      if (row && isOpen(row) && finding.fix) Object.assign(row, { body: finding.body, fix: { code: finding.fix.code, free: finding.fix.body } })
     }
     const placed = (f: PlanFinding): Pick<Finding, 'severity' | 'title' | 'body' | 'file' | 'lines' | 'base' | 'fix'> => ({
       severity: f.severity, title: sanitizeTitle(f.title), body: f.body,
@@ -1094,10 +1094,12 @@ class Engine implements InlineEngine {
       ...(config.judge.suggestedFixes ? { fixes: true } : {}),
     })
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected }
-    rec.unlisted = o.refresh ? 0 : composed.trim.retired.filter(id => o.newIds.has(id)).length
+    const trimmedNew = o.refresh ? 0 : composed.trim.retired.filter(id => o.newIds.has(id)).length
+    // Cap-untracked findings are unlisted too but were never in newIds, so only trimmed ones come off `new`.
+    rec.unlisted = o.refresh ? 0 : trimmedNew + cs.untrackedRun
     if (o.refresh || cs.untrackedRun === 0) delete rec.untracked_run
     else rec.untracked_run = cs.untrackedRun
-    if (!o.refresh) rec.new = o.newIds.size - rec.unlisted
+    if (!o.refresh) rec.new = o.newIds.size - trimmedNew
     rec.cap = composed.cap
     rec.trim = composed.trim
     rec.rows = { open: rows.filter(isOpen).length, fixed: rows.filter(isClosed).length, ignored: rows.filter(f => f.status === 'ignored').length }

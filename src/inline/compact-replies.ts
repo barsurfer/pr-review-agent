@@ -255,7 +255,9 @@ export async function runCompactSummaryReplies(args: CompactReplyArgs): Promise<
     }
     if (attempt === 1) {
       const newest = [...args.view.pending].sort((a, b) => b.seq - a.seq)[0]
-      return { answer: answerFor((q ?? newest).id, rephraseText(replyModeFor('compact', config.reply.mode))), decisions: [], log, usage: total() }
+      const target = q ?? newest
+      if (!target) return { answer: null, decisions: [], log, usage: total() }
+      return { answer: answerFor(target.id, rephraseText(replyModeFor('compact', config.reply.mode))), decisions: [], log, usage: total() }
     }
   }
 }

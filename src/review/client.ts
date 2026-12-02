@@ -758,7 +758,7 @@ export interface FixRegenProposal { id: string; proposal: string; bodyWithoutFix
 
 const FIX_REGEN_SYSTEM = `You write suggested fixes for open findings of an earlier code review.
 
-SCOPE LOCK: use only the diff, the file contents and the findings in the message. Do not review anything else and do not report new findings. The findings are already decided: treat every one as kept, and read "rewritten_body" below as the finding text listed in the message.
+SCOPE LOCK: use only the diff, the file contents and the findings in the message. Do not review anything else and do not report new findings. The findings are already decided: treat every one as kept, and read the finding text in the "Open Findings to Fix" block as the finding.
 
 ${PROPOSAL_CODE}`
 

@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+// compact-replies.ts imports config, which requires ANTHROPIC_API_KEY at load.
+vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 import { COMPACT_OVERLAY } from '../compact-replies.js'
 import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
 import { compactRow, ledgerEntry, ledgerLine } from './compact-v1.js'

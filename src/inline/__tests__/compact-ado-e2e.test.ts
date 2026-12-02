@@ -699,7 +699,7 @@ describe('cap, parking and trims on Azure DevOps', () => {
     expect(body().indexOf('2 more findings')).toBeLessThan(body().indexOf('<details>'))
     expect(body()).toContain('- Review 1 · ')
     expect(body()).toContain(' · 20 new · 20 open · 2 found but not tracked')
-    expect(record().inline.compact).toMatchObject({ new: 20, unlisted: 0, untracked_run: 2, cap: { limit: 20, shown: 20, parked: [], untracked: 2 } })
+    expect(record().inline.compact).toMatchObject({ new: 20, unlisted: 2, ledger_full: true, untracked_run: 2, cap: { limit: 20, shown: 20, parked: [], untracked: 2 } })
     expect(parseCompactBody(body()).ledger.ids).toBe(20)
     expect(verifyAny(body(), BOT_ID)?.version).toBe(2)
   })
@@ -732,7 +732,7 @@ describe('cap, parking and trims on Azure DevOps', () => {
     await run()
     expect(rows().map(f => f.id)).not.toContain('F21')
     expect(body()).toContain('1 more finding will be re-reported once these are addressed.')
-    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 1, cap: { untracked: 1 } })
+    expect(record().inline.compact).toMatchObject({ unlisted: 1, ledger_full: true, untracked_run: 1, cap: { untracked: 1 } })
     push(F3)
     found = [{ severity: 'MEDIUM', title: 'Cache entries are never evicted', file: 'src/two.ts', lines: '30', body: 'Memory grows without bound.' }]
     await run()

@@ -440,6 +440,14 @@ describe('developer decisions in the summary thread', () => {
     expect(record().tokens.input).toBeGreaterThanOrEqual(200)
   })
 
+  it('two empty answers with nothing pending post no answer instead of throwing', async () => {
+    const view = { target: 'summary', rootId: '1', rootBody: 'root\nstate', pending: [], comments: [] } as never
+    completeStructured.mockReset()
+    completeStructured.mockResolvedValue({ object: { through: '9', text: '', decisions: [] }, usage: plain })
+    const res = await runCompactSummaryReplies({ apiKey: 'k', model: 'm', maxRetries: 0, diff: '', head12: HEAD12, view, findings: [], isAgent: () => false })
+    expect(res.answer).toBeNull()
+  })
+
   it('a failure on the resend rethrows the same error carrying both attempts', async () => {
     const view = { target: 'summary', rootId: '1', rootBody: 'root\nstate', pending: [{ id: '9', seq: 1, author: 'dev', body: 'q', createdOn: '' }], comments: [] } as never
     const boom = Object.assign(new Error('boom'), { usage: { input_tokens: 777, output_tokens: 3 } })
@@ -804,7 +812,7 @@ describe('writes and views', () => {
     await run()
     expect(rows().map(f => f.id)).toEqual(many.slice(0, 20).map((_, i) => `F${i + 1}`))
     expect(summary().body).toContain('100 more findings will be re-reported once these are addressed.')
-    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 100, new: 20, cap: { limit: 20, shown: 20, parked: [], untracked: 100 } })
+    expect(record().inline.compact).toMatchObject({ unlisted: 100, ledger_full: true, untracked_run: 100, new: 20, cap: { limit: 20, shown: 20, parked: [], untracked: 100 } })
     push(HEAD_B)
     fake.hooks.commitDiff = () => delta('src/f0.ts', 3, 'x')
     found = []
@@ -828,7 +836,7 @@ describe('writes and views', () => {
     const parsed = parseCompactBody(body)
     expect(parsed.findings).toHaveLength(20)
     expect(parsed.ledger.ids).toBe(20)
-    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 680 })
+    expect(record().inline.compact).toMatchObject({ unlisted: 680, ledger_full: true, untracked_run: 680 })
   })
 })
 
@@ -1608,7 +1616,7 @@ describe('cap, parking and trims', () => {
     await run()
     expect(rows().map(f => f.id)).not.toContain('F21')
     expect(summary().body).toContain('1 more finding will be re-reported once these are addressed.')
-    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 1, new: 0, cap: { untracked: 1 } })
+    expect(record().inline.compact).toMatchObject({ unlisted: 1, ledger_full: true, untracked_run: 1, new: 0, cap: { untracked: 1 } })
     push(HEAD_C)
     found = [more[1]]
     await run()
