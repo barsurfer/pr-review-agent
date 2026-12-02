@@ -146,7 +146,11 @@ describe('CodexCliProvider', () => {
         events: [{ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 50, reasoning_output_tokens: 20 } }, { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 5 } }],
       }, calls),
       platform: 'linux',
-      env: env({ OPENAI_API_KEY: 'a', codex_api_key: 'b', ANTHROPIC_API_KEY: 'c', ANTHROPIC_AUTH_TOKEN: 'd', OPENROUTER_API_KEY: 'e', KEEP: 'yes', CODEX_CLI_PATH: '/opt/codex' }),
+      env: env({
+        OPENAI_API_KEY: 'a', codex_api_key: 'b', ANTHROPIC_API_KEY: 'c', ANTHROPIC_AUTH_TOKEN: 'd', OPENROUTER_API_KEY: 'e',
+        BITBUCKET_TOKEN: 'f', AZURE_PAT: 'g', GITHUB_TOKEN: 'h', KEEP: 'no', CODEX_CLI_PATH: '/opt/codex',
+        CODEX_HOME: '/h', UserProfile: 'C:/u', https_proxy: 'http://p',
+      }),
     })
     const { object, usage } = await provider.completeStructured<{ summary: string; findings: unknown[] }>('SYS', [{ text: 'part1 ', cache: true }, { text: 'part2' }], SCHEMA, { ...OPTS, effort: 'high' })
     expect(object).toEqual({ summary: 'ok', findings: [{ severity: 'LOW' }] })
@@ -159,9 +163,26 @@ describe('CodexCliProvider', () => {
     expect(call.options.cwd).toBe(emptyDir)
     expect(call.cwdExisted).toBe(true)
     expect(call.stdin).toBe('# Instructions\n\nSYS\n\n# Input\n\npart1 part2\n')
-    expect(call.options.env).toEqual({ PATH: '/bin', KEEP: 'yes', CODEX_CLI_PATH: '/opt/codex' })
+    expect(call.options.env).toEqual({ PATH: '/bin', CODEX_HOME: '/h', UserProfile: 'C:/u', https_proxy: 'http://p' })
     assertStrict(call.schemaFile)
     expect(existsSync(dirname(call.outFile))).toBe(false)
+  })
+
+  it('joins a multi-byte character split across stdout chunks', async () => {
+    const message = { type: 'turn.failed', error: { message: 'café ✓' } }
+    const bytes = Buffer.from(JSON.stringify(message) + '\n', 'utf8')
+    const cut = bytes.indexOf(Buffer.from('✓', 'utf8')) + 1
+    const spawn: SpawnFn = (command, args, options) => {
+      const child = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; pid: number }
+      child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.pid = 1
+      child.stdin.on('finish', () => {
+        child.stdout.write(bytes.subarray(0, cut))
+        setImmediate(() => { child.stdout.write(bytes.subarray(cut)); setImmediate(() => child.emit('close', 1)) })
+      })
+      child.stdin.resume()
+      return child as unknown as ChildProcess
+    }
+    await expect(new CodexCliProvider({ spawn, env: env() }).complete('S', 'u', OPTS)).rejects.toThrow(/exited with code 1: café ✓$/)
   })
 
   it('runs in the repo with the access add-on when CLI_REPO_DIR is set', async () => {

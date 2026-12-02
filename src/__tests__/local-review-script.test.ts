@@ -12,6 +12,7 @@ interface ScriptModule {
   buildAgentEnv(o: { values: Record<string, unknown>; repo: string; outDir: string; inputs: Inputs; source?: Record<string, string> }): Record<string, string>
   parseUsageRecord(log: string): { action: string; error: { message: string } | null } | null
   renderFindings(report: unknown, o: { baseRef: string; head: string }): string
+  readFindings(path: string): { findings: unknown[] }
   main(argv: string[]): Promise<number>
 }
 
@@ -105,6 +106,12 @@ describe('model checks', () => {
     expect(() => script.assertModels({ model: 'm', 'judge-model': 'j' }, {})).not.toThrow()
   })
 
+  it('takes the models from REVIEW_MODEL / JUDGE_MODEL, then the old names, and ignores empty values', () => {
+    expect(() => script.assertModels({}, { REVIEW_MODEL: 'm', JUDGE_MODEL: 'j' })).not.toThrow()
+    expect(() => script.assertModels({}, { CLAUDE_MODEL: 'm', JUDGING_MODEL: 'j' })).not.toThrow()
+    expect(() => script.assertModels({}, { REVIEW_MODEL: '', JUDGE_MODEL: 'j' })).toThrow(/explicit reviewer and judge model/)
+  })
+
   it('main refuses before running the agent when a model is missing', async () => {
     await expect(script.main(['--repo', repo, '--model', 'm'])).rejects.toThrow(/explicit reviewer and judge model/)
   })
@@ -117,17 +124,17 @@ describe('buildAgentEnv', () => {
     const inputs = script.prepareInputs({ repo, outDir: join(root, 'out5') })
     const env = script.buildAgentEnv({
       values, repo, outDir: join(root, 'out5'), inputs,
-      source: { PATH: '/bin', Path: 'x', OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', OPENROUTER_API_KEY: 'k', ENABLE_HIGH_IMPACT: 'true', MAX_CHANGED_LINES: '5', CODEX_HOME: '/h' },
+      source: { PATH: '/bin', Path: 'x', OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', OPENROUTER_API_KEY: 'k', ENABLE_HIGH_IMPACT: 'true', MAX_CHANGED_LINES: '5', CODEX_HOME: '/h', CLI_IDLE_TIMEOUT_SECONDS: '0' },
     })
     expect(env).toMatchObject({
-      LLM_PROVIDER: 'codex-cli', VCS_PROVIDER: 'reviewbench', CLAUDE_MODEL: 'm1', JUDGING_MODEL: 'j1', REVIEW_EFFORT: 'high',
+      LLM_PROVIDER: 'codex-cli', VCS_PROVIDER: 'reviewbench', REVIEW_MODEL: 'm1', JUDGE_MODEL: 'j1', REVIEW_EFFORT: 'high', CLI_IDLE_TIMEOUT_SECONDS: '0',
       MODEL_CONTEXT_TOKENS: '1000000', BENCHMARK_DEADLINE_SECONDS: '7200', ENABLE_PROMPT_CACHE: 'false', ENABLE_HIGH_IMPACT: 'false',
       ENABLE_BUNDLED_REVIEW: 'false', ENABLE_INLINE_REVIEWS: 'false', ENABLE_SECOND_LOOK: 'true', ENABLE_BREADTH_REVIEW: 'false', ENABLE_LENSES: 'true', LENSES: 'rel',
       PATH: '/bin', CODEX_HOME: '/h', RB_PR_NUMBER: '1',
     })
     expect(env.CLI_REPO_DIR).toBe(resolve(repo))
     expect(env.RB_DIFF).toBe(inputs.diffPath)
-    for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'MAX_CHANGED_LINES']) expect(env).not.toHaveProperty(k)
+    for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'MAX_CHANGED_LINES', 'CLAUDE_MODEL', 'JUDGING_MODEL']) expect(env).not.toHaveProperty(k)
     expect(env).not.toHaveProperty('JUDGE_EFFORT')
     expect(env).not.toHaveProperty('CLI_DEBUG_DIR')
   })
@@ -148,6 +155,20 @@ describe('renderFindings', () => {
     expect(md).toContain('## 1. a.ts:3-5')
     expect(md).toContain('Bug: bad')
     expect(md).toContain('Proposed fix: fix it')
+  })
+})
+
+describe('readFindings', () => {
+  it('fails instead of reporting a clean result when findings.json is missing or malformed', () => {
+    const dir = join(root, 'findings')
+    mkdirSync(dir, { recursive: true })
+    expect(() => script.readFindings(join(dir, 'missing.json'))).toThrow(/could not read/)
+    writeFileSync(join(dir, 'broken.json'), '{not json')
+    expect(() => script.readFindings(join(dir, 'broken.json'))).toThrow(/could not read/)
+    writeFileSync(join(dir, 'shape.json'), '{"summary":"x"}')
+    expect(() => script.readFindings(join(dir, 'shape.json'))).toThrow(/no findings array/)
+    writeFileSync(join(dir, 'ok.json'), '{"findings":[]}')
+    expect(script.readFindings(join(dir, 'ok.json'))).toEqual({ findings: [] })
   })
 })
 

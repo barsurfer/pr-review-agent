@@ -13,7 +13,7 @@ const LOG_TAIL_CHARS = 4_000_000
 const PASSTHROUGH_ENV = new Set([
   'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
   'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'USERNAME', 'USER', 'LANG', 'LC_ALL', 'SHELL',
-  'CODEX_HOME', 'CODEX_CLI_PATH', 'CLI_CALL_TIMEOUT_SECONDS',
+  'CODEX_HOME', 'CODEX_CLI_PATH', 'CLI_CALL_TIMEOUT_SECONDS', 'CLI_IDLE_TIMEOUT_SECONDS',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
 ])
 
@@ -25,8 +25,11 @@ const gitOk = (repo, args) => {
   try { return git(repo, args).trim() } catch { return null }
 }
 
+const reviewModel = (values, env) => values.model || env.REVIEW_MODEL || env.CLAUDE_MODEL || ''
+const judgeModel = (values, env) => values['judge-model'] || env.JUDGE_MODEL || env.JUDGING_MODEL || ''
+
 export function assertModels(values, env = process.env) {
-  if (!(values.model || env.CLAUDE_MODEL) || !(values['judge-model'] || env.JUDGING_MODEL)) {
+  if (!reviewModel(values, env) || !judgeModel(values, env)) {
     throw new UsageError('codex-cli needs an explicit reviewer and judge model (--model / --judge-model)')
   }
 }
@@ -82,8 +85,8 @@ export function buildAgentEnv({ values, repo, outDir, inputs, source = process.e
     VCS_PROVIDER: 'reviewbench',
     LLM_PROVIDER: 'codex-cli',
     CLI_REPO_DIR: resolve(repo),
-    CLAUDE_MODEL: values.model ?? source.CLAUDE_MODEL,
-    JUDGING_MODEL: values['judge-model'] ?? source.JUDGING_MODEL,
+    REVIEW_MODEL: reviewModel(values, source),
+    JUDGE_MODEL: judgeModel(values, source),
     MODEL_CONTEXT_TOKENS: '1000000',
     BENCHMARK_DEADLINE_SECONDS: '7200',
     ENABLE_PROMPT_CACHE: 'false',
@@ -158,8 +161,11 @@ export function parseUsageRecord(log) {
   try { return JSON.parse(end < 0 ? body : body.slice(0, end + 2)) } catch { return null }
 }
 
-const readJson = path => {
-  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+export function readFindings(path) {
+  let report
+  try { report = JSON.parse(readFileSync(path, 'utf8')) } catch (err) { throw new Error(`could not read ${path}: ${err.message}`) }
+  if (!Array.isArray(report?.findings)) throw new Error(`${path} has no findings array`)
+  return report
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -204,7 +210,7 @@ export async function main(argv = process.argv.slice(2)) {
       console.error(`Review skipped: ${record.skip_reason}`)
       return 0
     }
-    process.stdout.write(renderFindings(readJson(join(outDir, 'findings.json')), { baseRef: inputs.baseRef, head: inputs.pr.head }) + '\n')
+    process.stdout.write(renderFindings(readFindings(join(outDir, 'findings.json')), { baseRef: inputs.baseRef, head: inputs.pr.head }) + '\n')
     return 0
   } finally {
     rmSync(emptyCwd, { recursive: true, force: true })

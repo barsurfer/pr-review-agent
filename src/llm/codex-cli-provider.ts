@@ -14,7 +14,13 @@ export interface CodexCliOptions {
   killTree?: (child: ChildProcess) => void
 }
 
-const SCRUBBED_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENROUTER_API_KEY']
+// Codex's shell tools can read their env, so only what Codex needs to start and find its login reaches it; VCS tokens and API keys never do.
+const CHILD_ENV = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PSMODULEPATH', 'TEMP', 'TMP', 'TMPDIR',
+  'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
+  'USERNAME', 'USER', 'LANG', 'LC_ALL', 'SHELL', 'CODEX_HOME', 'RUST_LOG',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
+])
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh']
 const DEFAULT_TIMEOUT_SECONDS = 1200
 // Codex's websocket to the model can hang for ~18 min until the server resets it, with no idle detection of its own; normal gaps between --json events stay under 30s.
@@ -211,8 +217,7 @@ export class CodexCliProvider implements LLMProvider {
   }
 
   private childEnv(debug: boolean): NodeJS.ProcessEnv {
-    const scrubbed = new Set(SCRUBBED_ENV)
-    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(this.env).filter(([k]) => !scrubbed.has(k.toUpperCase())))
+    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(this.env).filter(([k]) => CHILD_ENV.has(k.toUpperCase())))
     // The --json stream goes silent during a stalled model turn; Codex's own tracing on stderr shows reconnects and retries.
     if (debug && !env.RUST_LOG) env.RUST_LOG = 'info'
     return env
@@ -290,6 +295,9 @@ export class CodexCliProvider implements LLMProvider {
       child.on('error', (err: NodeJS.ErrnoException) => finish(() => reject(err.code === 'ENOENT'
         ? new Error(`Codex CLI not found at "${command}"; install it or set CODEX_CLI_PATH`)
         : err)))
+      // A multi-byte character can straddle two chunks; the stream decoder joins it instead of each chunk decoding to U+FFFD.
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: Buffer | string) => {
         armIdle()
         const lines = (pending + chunk.toString()).split('\n')
