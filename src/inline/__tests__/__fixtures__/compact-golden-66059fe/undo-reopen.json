@@ -491,7 +491,7 @@
       "calls": [
         {
           "system": "1060aa54b92ce483",
-          "user": "59bc132372a57bc4",
+          "user": "c1d281f254c0b3d5",
           "schema": "ea2979de709b4029",
           "opts": {
             "model": "claude-haiku-5-5",
@@ -696,7 +696,7 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "Marked F3 as ignored.\n\nUnderstood.\n\nWrong finding, or changed your mind? Mention me and say \"F3 still applies\".\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment 2 · \"F3 stays, by design.\"*\n\n*Answer on summary | through 2 | claude-haiku-5-5 | Build <commit>*"
+      "body": "Marked F3 as ignored.\n\nUnderstood.\n\nWrong finding, or changed your mind? Mention me and say \"F3 still applies\".\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment 2 · \"F3 stays, by design.\"*\n\n*Answer on summary | through 2 | Build <commit>*"
     },
     {
       "id": 4,
@@ -716,7 +716,7 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "Reopened F3.\n\nUnderstood.\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · reopened by dev · comment 4 · \"F3 still applies.\"*\n\n*Answer on summary | through 4 | claude-haiku-5-5 | Build <commit>*"
+      "body": "Reopened F3.\n\nUnderstood.\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · reopened by dev · comment 4 · \"F3 still applies.\"*\n\n*Answer on summary | through 4 | Build <commit>*"
     }
   ],
   "edits": [

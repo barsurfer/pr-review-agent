@@ -497,7 +497,7 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "Because it leaks.\n\n*Answer on summary | through 2 | claude-haiku-5-5 | Build <commit>*"
+      "body": "Because it leaks.\n\n*Answer on summary | through 2 | Build <commit>*"
     }
   ],
   "edits": [
