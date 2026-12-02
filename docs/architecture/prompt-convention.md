@@ -146,7 +146,7 @@ critical behavioral rules.
 
 ### Judge Model (Finding Validation, on by default)
 
-The judge runs by default (`JUDGING_MODEL=claude-sonnet-5`; set it empty to disable). The review output is sent to a second model for validation
+The judge runs by default (`JUDGE_MODEL=claude-sonnet-5`; set it empty to disable). The review output is sent to a second model for validation
 before posting. The judge receives the diff + review text and validates each MEDIUM/HIGH
 finding against the actual code. Invalid findings are dropped; the judge produces a clean
 final comment with only validated findings and a **Merge Confidence** score.
@@ -280,4 +280,4 @@ model: claude-sonnet-5
 | Key | Values | Effect |
 |-----|--------|--------|
 | `mode` | `summary` \| `inline` \| `both` | Override `REVIEW_MODE` env var |
-| `model` | any Claude model ID | Override `CLAUDE_MODEL` env var |
+| `model` | any Claude model ID | Override `REVIEW_MODEL` env var |

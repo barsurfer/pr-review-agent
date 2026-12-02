@@ -104,7 +104,7 @@ pr-review-agent/
 | Model SDK | `@anthropic-ai/sdk` (default); OpenRouter via `axios` (`LLM_PROVIDER=openrouter`) |
 | HTTP client | `axios` |
 | CLI args | `commander` |
-| Model | reviewer `claude-haiku-4-5-20251001` (`CLAUDE_MODEL`), judge `claude-sonnet-5` (`JUDGING_MODEL`, on by default) |
+| Model | reviewer `claude-haiku-4-5-20251001` (`REVIEW_MODEL`), judge `claude-sonnet-5` (`JUDGE_MODEL`, on by default) |
 
 ---
 
@@ -139,14 +139,14 @@ FETCH_PR_INFO → CHECK_BRANCHES
                                                ├─ [NO_CHANGE] → CHECK_REPLIES (reply if one is pending, else SKIP) → DONE
                                                └─ BREADTH_REVIEW (no-op unless enabled + enough untouched files) → SECOND_LOOK (no-op unless enabled)
                                                     → [LENS_REVIEW, only with ENABLE_LENSES + a known lens] → JUDGE_REVIEW
-                                                    ├─ [JUDGING_MODEL set] → validate → POST_REVIEW → DONE
+                                                    ├─ [JUDGE_MODEL set] → validate → POST_REVIEW → DONE
                                                     └─ [no judge] → POST_REVIEW → DONE
 ```
 
 **22 states**, **11 possible outcomes**: skip (ignored comment author), skip (branch exclusion), skip (no reviewable changes),
 skip (threshold), skip (same commit, no replies), skip (delta diff empty, no replies),
 skip (reply limit reached), skip (no new findings), reply to developer, skip (NO_CHANGE), or post review. The optional `JUDGE_REVIEW` state sends the review output and diff to a
-separate judge model (`JUDGING_MODEL`) that validates each finding against the actual code
+separate judge model (`JUDGE_MODEL`) that validates each finding against the actual code
 before posting. When no judge is configured, this state is a no-op passthrough. The optional
 `BREADTH_REVIEW` state (`ENABLE_BREADTH_REVIEW`) runs a second reviewer pass focused on files
 the first pass left without findings and appends its findings to the judge's candidates.
