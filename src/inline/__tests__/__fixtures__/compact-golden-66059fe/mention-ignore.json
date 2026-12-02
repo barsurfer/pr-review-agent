@@ -657,7 +657,7 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "Marked F3 as ignored.\n\nUnderstood.\n\nWrong finding, or changed your mind? Mention me and say \"F3 still applies\".\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment 2 · \"F3 stays, by design.\"*\n\n*Answer on summary | through 2 | claude-haiku-5-5 | Build <commit>*"
+      "body": "Marked F3 as ignored.\n\nUnderstood.\n\nWrong finding, or changed your mind? Mention me and say \"F3 still applies\".\n\n*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment 2 · \"F3 stays, by design.\"*\n\n*Answer on summary | through 2 | Build <commit>*"
     }
   ],
   "edits": [

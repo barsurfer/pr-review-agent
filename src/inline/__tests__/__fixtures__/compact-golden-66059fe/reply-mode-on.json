@@ -499,7 +499,7 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "Understood.\n\n*Answer on summary | through 2 | claude-haiku-5-5 | Build <commit>*"
+      "body": "Understood.\n\n*Answer on summary | through 2 | Build <commit>*"
     }
   ],
   "edits": [

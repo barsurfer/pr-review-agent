@@ -207,6 +207,8 @@ describe('compact on Azure DevOps', () => {
     expect(answer.parentCommentId).toBe(1)
     expect(answer.content).toContain('*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by Jane Doe · comment 2 · "F3 is by design."*')
     expect(parseAnswerMarker(answer.content)).toMatchObject({ target: 'summary', through: '2' })
+    expect(parseAnswerMarker(answer.content)!.model).toBeUndefined()
+    expect(answer.content).not.toContain('claude-')
     expect(rowOf('F3')).toMatchObject({ status: 'ignored', reason: 'F3 is by design.' })
     expect(parseCompactBody(body()).ledger.seen).toBe(3)
     expect(record().inline).toMatchObject({ outcome: 'replies_only', summary: 'edited', compact: { refreshed: true } })
