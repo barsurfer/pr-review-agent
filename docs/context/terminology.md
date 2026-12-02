@@ -36,7 +36,7 @@ Focus on shared vocabulary used across code, docs, and prompts.
 | **Repo Prompt** | `.agent-review-instructions.md` fetched from the target repo via API; provides ROLE, REVIEW PRIORITIES, EXCEPTIONS, MENTAL MODEL | Custom prompt |
 | **Repo Prompt Sections** | The five injectable sections: ROLE, REVIEW PRIORITIES, SECURITY, MENTAL MODEL, EXCEPTIONS | Prompt sections |
 | **Generator-Verifier** | Two-model pattern: the reviewer model proposes candidate findings, the judge model filters them against the diff before posting | Judge pattern |
-| **Judge Model** | Second model call (`JUDGING_MODEL`) that classifies every candidate finding against the diff and produces a Merge Confidence score | Verifier, reviewer |
+| **Judge Model** | Second model call (`JUDGE_MODEL`) that classifies every candidate finding against the diff and produces a Merge Confidence score | Verifier, reviewer |
 | **Merge Confidence** | Holistic merge-safety score (0–100%) produced by the judge model; not arithmetic — considers findings, scope, and critical path | Score, confidence |
 
 ## Relationships
@@ -45,7 +45,7 @@ Focus on shared vocabulary used across code, docs, and prompts.
 - A **Delta Review** builds on the most recent PR Review, which is included in context
 - A **Reply Comment** is a child of a PR Review comment; can itself receive replies (recursive threading)
 - A **NO_CHANGE** response produces no PR Review; the run still posts a Reply if a developer question is pending
-- The **Generator-Verifier** pattern uses a `CLAUDE_MODEL` (reviewer) and a `JUDGING_MODEL` (judge, on by default); set `JUDGING_MODEL` empty and the reviewer output posts directly
+- The **Generator-Verifier** pattern uses a `REVIEW_MODEL` (reviewer) and a `JUDGE_MODEL` (judge, on by default); set `JUDGE_MODEL` empty and the reviewer output posts directly
 
 ## Example dialogue
 
