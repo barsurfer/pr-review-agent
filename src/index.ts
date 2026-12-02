@@ -36,8 +36,8 @@ program
   .option('--usage-record-file <path>', 'Also write the usage record of this run alone to this file, overwritten each run; results.jsonl is still appended, and --log-usage false writes neither (overrides USAGE_RECORD_FILE)')
   .option('--prompt <path>', 'Path to a local prompt file (overrides repo .agent-review-instructions.md)')
   .option('--validate-prompt', 'Validate prompt and exit (local via --prompt, or repo via --pr-id)')
-  .option('--model <id>', 'Claude model ID (overrides CLAUDE_MODEL)')
-  .option('--judge-model <id>', 'Judge model ID (overrides JUDGING_MODEL)')
+  .option('--model <id>', 'Reviewer model ID (overrides REVIEW_MODEL / CLAUDE_MODEL)')
+  .option('--judge-model <id>', 'Judge model ID (overrides JUDGE_MODEL / JUDGING_MODEL)')
   .option('--reply-model <id>', 'Model ID for developer replies (overrides REPLY_MODEL; empty = reviewer model)')
   .option('--min-changed-files <n>', 'Skip review if fewer files changed (overrides MIN_CHANGED_FILES)')
   .option('--max-changed-files <n>', 'Skip review if more files changed (overrides MAX_CHANGED_FILES)')
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
   if (opts.lenses) { config.lenses.enabled = true; config.lenses.list = opts.lenses }
   if (opts.lensRecommendation) config.lenses.recommend = true
   const fixOutput = config.judge.suggestedFixes ? 'suggested fixes' : 'proposals'
-  if ((config.judge.proposals || config.judge.suggestedFixes) && !config.judge.model) console.warn(`Warning: ${fixOutput} requested but the judge is disabled (JUDGING_MODEL empty) - no ${fixOutput} will be produced.`)
+  if ((config.judge.proposals || config.judge.suggestedFixes) && !config.judge.model) console.warn(`Warning: ${fixOutput} requested but the judge is disabled (JUDGE_MODEL empty) - no ${fixOutput} will be produced.`)
   if (opts.repoSlug) config.repoSlug = opts.repoSlug
   const trigger = resolveTrigger(opts, { ...config.trigger, eventKind: config.triggerEventKind })
   if (!trigger && config.trigger.ignoreCommentAuthors.length) console.warn('Warning: IGNORE_COMMENT_AUTHORS is set but no --event/--comment-author (TRIGGER_EVENT/TRIGGER_COMMENT_AUTHOR) was given - the ignore list is inactive.')
