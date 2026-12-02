@@ -159,7 +159,10 @@ describe('CodexCliProvider', () => {
     const [call] = calls
     expect(call.command).toBe('/opt/codex')
     const emptyDir = call.args[call.args.indexOf('-C') + 1]
-    expect(call.args).toEqual(['exec', '-s', 'read-only', '-C', emptyDir, '-m', 'gpt-test', '--output-schema', expect.any(String), '-c', 'model_reasoning_effort=high', '--ephemeral', '--json', '-o', call.outFile, '--skip-git-repo-check', '-'])
+    expect(call.args).toEqual([
+      'exec', '-s', 'read-only', '--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
+      '-C', emptyDir, '-m', 'gpt-test', '--output-schema', expect.any(String), '-c', 'model_reasoning_effort=high', '--ephemeral', '--json', '-o', call.outFile, '--skip-git-repo-check', '-',
+    ])
     expect(call.options.cwd).toBe(emptyDir)
     expect(call.cwdExisted).toBe(true)
     expect(call.stdin).toBe('# Instructions\n\nSYS\n\n# Input\n\npart1 part2\n')
@@ -183,6 +186,18 @@ describe('CodexCliProvider', () => {
       return child as unknown as ChildProcess
     }
     await expect(new CodexCliProvider({ spawn, env: env() }).complete('S', 'u', OPTS)).rejects.toThrow(/exited with code 1: café ✓$/)
+  })
+
+  it('selects the MXC sandbox on Windows only', async () => {
+    const run = async (platform: NodeJS.Platform) => {
+      const calls: Call[] = []
+      await new CodexCliProvider({ spawn: fakeSpawn({ lastMessage: 'ok' }, calls), platform, env: env() }).complete('S', 'u', OPTS)
+      return calls[0].args
+    }
+    const win = await run('win32')
+    expect(win.slice(0, 5)).toEqual(['exec', '-s', 'read-only', '-c', 'windows.sandbox="mxc"'])
+    expect(win).toContain('--ignore-user-config')
+    expect(await run('darwin')).not.toContain('windows.sandbox="mxc"')
   })
 
   it('runs in the repo with the access add-on when CLI_REPO_DIR is set', async () => {
@@ -210,7 +225,7 @@ describe('CodexCliProvider', () => {
     const { text, usage } = await provider.complete('S', 'u', OPTS)
     expect(text).toBe('plain answer')
     expect(calls[0].args).not.toContain('--output-schema')
-    expect(calls[0].args).not.toContain('-c')
+    expect(calls[0].args.some(a => a.startsWith('model_reasoning_effort'))).toBe(false)
     expect(usage).toMatchObject({ input_tokens: 0, output_tokens: 0, cost_usd: 0 })
   })
 

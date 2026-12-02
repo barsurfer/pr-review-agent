@@ -21,6 +21,10 @@ const CHILD_ENV = new Set([
   'USERNAME', 'USER', 'LANG', 'LC_ALL', 'SHELL', 'CODEX_HOME', 'RUST_LOG',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
 ])
+// User config adds plugins and MCP servers that run outside the sandbox, web search can open the reviewed PR's page, and a PR-authored AGENTS.md would become instructions.
+const LOCKDOWN_ARGS = ['--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0']
+// Under -s read-only the elevated and unelevated Windows sandboxes still let node fetch reach the internet; only MXC blocks egress, and an explicit mxc fails instead of falling back.
+const WINDOWS_SANDBOX_ARGS = ['-c', 'windows.sandbox="mxc"']
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh']
 const DEFAULT_TIMEOUT_SECONDS = 1200
 // Codex's websocket to the model can hang for ~18 min until the server resets it, with no idle detection of its own; normal gaps between --json events stay under 30s.
@@ -177,7 +181,7 @@ export class CodexCliProvider implements LLMProvider {
       const emptyDir = join(dir, 'cwd')
       mkdirSync(emptyDir)
       const lastMessage = join(dir, 'last-message.txt')
-      const args = ['exec', '-s', 'read-only', '-C', repoDir || emptyDir, '-m', opts.model]
+      const args = ['exec', '-s', 'read-only', ...(this.platform === 'win32' ? WINDOWS_SANDBOX_ARGS : []), ...LOCKDOWN_ARGS, '-C', repoDir || emptyDir, '-m', opts.model]
       if (strictSchema) {
         const schemaFile = join(dir, 'schema.json')
         writeFileSync(schemaFile, JSON.stringify(strictSchema))
