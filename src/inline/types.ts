@@ -33,10 +33,17 @@ export interface CompactRecord {
   dropped: number
   ledger_full?: true
   unlisted: number
+  untracked_run?: number
   thread_full?: true
   salvaged?: true
   refreshed?: true
+  migrated?: 'v1'
+  state_invalid?: string
+  cap?: { limit: number; shown: number; parked: string[]; untracked: number }
+  trim?: { steps: number[]; retired: string[] }
+  fixes?: { rendered: number; fresh: number; carried: number; rejected: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
   fixed_claims: Array<{ id: string; accepted: boolean; reason: string }>
+  fix_regen?: { status: 'succeeded' | 'failed' | 'refused'; model: string; requested: number; accepted: number; tokens: { input: number; output: number } | null; cost_usd: number | null }
   fixed_confirm?: { status: 'succeeded' | 'failed' | 'refused'; model: string; tokens: { input: number; output: number } | null; cost_usd: number | null }
   decisions: Array<{ id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string }>
 }
@@ -75,7 +82,9 @@ export type InlineOutcome =
 
 export interface InlineRecord {
   active: boolean
-  reason?: 'unsupported_vcs' | 'benchmark' | 'legacy_pr' | 'threads_unsupported'
+  reason?: 'unsupported_vcs' | 'benchmark' | 'legacy_pr' | 'threads_unsupported' | 'untrusted_summary'
+  continued?: 'flag_off' | 'view_setting'
+  inherited?: true
   completed?: boolean
   outcome?: InlineOutcome
   identity?: 'api' | 'setting' | 'unavailable'

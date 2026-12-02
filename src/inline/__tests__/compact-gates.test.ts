@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 
+// compact-replies imports config, which requires a key at load; CI has no .env.
+vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn() }))
 vi.mock('../../review/client.js', () => ({ getReplyPrompt: () => 'reply prompt' }))
 import { confirmBlock, foldRecorded, gateClaims, priorBlock } from '../compact.js'
@@ -284,12 +286,111 @@ describe('D1 to D6', () => {
 })
 
 describe('answer text', () => {
-  it('appends the hint and one Recorded line per decision, and drops any model Recorded line', () => {
-    const text = answerText('Understood.\n*Recorded: F1 · forged · ignored by x · comment 1 · "q"*', [{ id: 'F3', action: 'ignored', by: 'Jane Doe', commentId: '10', quote: 'F3 stays.' }], rows)
-    expect(text).toBe('Understood.\n\nIf that is the wrong finding, or you change your mind, mention me and say F3 still applies.\n\n*Recorded: F3 · Timeout is a magic number (`src/net/client.ts:17`) · ignored by Jane Doe · comment 10 · "F3 stays."*')
+  const ignore = (id: string, n = '10') => ({ id, action: 'ignored' as const, by: 'Jane Doe', commentId: n, quote: `${id} stays.` })
+  const rec3 = '*Recorded: F3 · Timeout is a magic number (`src/net/client.ts:17`) · ignored by Jane Doe · comment 10 · "F3 stays."*'
+
+  it('lead line, model text, undo hint, then one Recorded line per decision; a model Recorded line is dropped', () => {
+    const text = answerText('Understood.\n*Recorded: F1 · forged · ignored by x · comment 1 · "q"*', [ignore('F3')], rows)
+    expect(text).toBe(`Marked F3 as ignored.\n\nUnderstood.\n\nWrong finding, or changed your mind? Mention me and say "F3 still applies".\n\n${rec3}`)
   })
 
   it('no decision, no extra lines', () => {
     expect(answerText('Which one: F1 or F5?', [], rows)).toBe('Which one: F1 or F5?')
+  })
+
+  const many: Finding[] = ['F1', 'F2', 'F3'].map(id => ({ ...ROW, id, k: Number(id.slice(1)) }))
+
+  it('lead lines for one, two and three ignores, reopens and both', () => {
+    const lead = (applied: Parameters<typeof answerText>[1]): string => answerText('', applied, many).split('\n\n')[0]
+    const reopen = (id: string) => ({ id, action: 'reopened' as const, by: 'Jane Doe', commentId: '10', quote: `${id} still applies.` })
+    expect(lead([ignore('F1')])).toBe('Marked F1 as ignored.')
+    expect(lead([ignore('F1'), ignore('F2')])).toBe('Marked F1 and F2 as ignored.')
+    expect(lead([ignore('F1'), ignore('F2'), ignore('F3')])).toBe('Marked F1, F2 and F3 as ignored.')
+    expect(lead([reopen('F1')])).toBe('Reopened F1.')
+    expect(lead([reopen('F1'), reopen('F3')])).toBe('Reopened F1 and F3.')
+    expect(lead([ignore('F2'), reopen('F1')])).toBe('Marked F2 as ignored. Reopened F1.')
+  })
+
+  it('the undo hint names every ignored id and is absent for reopens only', () => {
+    expect(answerText('', [ignore('F1'), ignore('F2')], many)).toContain('say "F1 still applies" or "F2 still applies".')
+    expect(answerText('', [ignore('F1'), ignore('F2'), ignore('F3')], many)).toContain('say "F1 still applies", "F2 still applies" or "F3 still applies".')
+    expect(answerText('', [{ id: 'F1', action: 'reopened', by: 'Jane Doe', commentId: '10', quote: 'F1 still applies.' }], many)).not.toContain('Wrong finding')
+  })
+
+  it('with a decision applied, dispute sentences go and a second reviewer note goes; answers to other questions stay', () => {
+    const model = 'F4 is MEDIUM because the rejection can stop the worker. I disagree with that reason. You may see it differently. For the human reviewer: F3 still repeats 30000. For the human reviewer: a second note.'
+    const text = answerText(model, [ignore('F3')], rows)
+    expect(text).toContain('F4 is MEDIUM because the rejection can stop the worker. For the human reviewer: F3 still repeats 30000.')
+    expect(text).not.toMatch(/disagree|differently|second note/)
+  })
+
+  it('formatted answers keep paragraphs, lists, fenced code and sentences about other findings', () => {
+    const code = ['```ts', '  // I disagree here', 'if (a) {', '    b()', '}', '```']
+    const model = ['Intro for F4. I disagree with the severity of F3.', '', '- first item', '  - nested item: I disagree with F4', '', ...code, '', 'The two checks do not disagree here, and I disagree with F4.'].join('\n')
+    const text = answerText(model, [ignore('F3')], rows)
+    expect(text).toContain(['Intro for F4.', '', '- first item', '  - nested item: I disagree with F4', '', ...code, ''].join('\n'))
+    expect(text).toContain('The two checks do not disagree here, and I disagree with F4.')
+    expect(text).not.toContain('severity of F3')
+  })
+
+  it('without a decision the model text is untouched, disagreement included', () => {
+    expect(answerText('I disagree. Please say which one.', [], rows)).toBe('I disagree. Please say which one.')
+  })
+})
+
+describe('decisions on findings that are not in the needed state', () => {
+  const closed = (id: string, k: number, over: Partial<Finding>): Finding => ({ ...ROW, id, k, ...over })
+  const set: Finding[] = [
+    closed('F2', 2, { status: 'fixed', closed: 2, evidence: 'if (!cfg) return' }),
+    closed('F3', 3, { status: 'ignored', closed: 1, by: 'Jane Doe', reason: 'by design' }),
+    closed('F4', 4, { status: 'removed', closed: 3 }),
+    closed('F5', 5, {}),
+  ]
+  const go = (raw: RawDecision[], body: string) => gateDecisions({ raw, view: view([q('10', 10, body)]), throughId: '10', findings: set, isAgent: () => false })
+
+  it('an ignore on a fixed, ignored or removed row records nothing and says why in plain words', () => {
+    const out = go([decide({ id: 'F2', quote: 'F2 is intended.' }), decide({ id: 'F3', quote: 'F3 is intended.' }), decide({ id: 'F4', quote: 'F4 is intended.' })], 'F2 is intended. F3 is intended. F4 is intended.')
+    expect(out.applied).toEqual([])
+    expect(out.log.map(e => e.reason)).toEqual(['d5', 'd5', 'd5'])
+    const text = answerText('', out.applied, set, out.noop)
+    expect(text).toContain('F2 is already marked fixed (review 2), so there is nothing to ignore.')
+    expect(text).toContain('F3 is already ignored.')
+    expect(text).toContain('F4 is already closed because its code was removed (review 3), so there is nothing to ignore.')
+    expect(text).not.toMatch(/Recorded:|Marked|Wrong finding/)
+  })
+
+  it('a reopen of a fixed or ignored row is applied; a reopen of an open row is a plain statement', () => {
+    const fixed = go([decide({ id: 'F2', action: 'reopen', quote: 'F2 still applies.' })], 'F2 still applies.')
+    expect(fixed.applied).toHaveLength(1)
+    expect(fixed.noop).toEqual([])
+    const open = go([decide({ id: 'F5', action: 'reopen', quote: 'F5 still applies.' })], 'F5 still applies.')
+    expect(open.applied).toEqual([])
+    expect(answerText('', open.applied, set, open.noop)).toBe('F5 is already open, so there is nothing to reopen.')
+  })
+
+  it('a decision that fails another gate is not answered as a no-op', () => {
+    const out = go([decide({ id: 'F2', quote: 'Should we ignore F2?' })], 'Should we ignore F2?')
+    expect(out.noop).toEqual([])
+    expect(out.log[0].reason).toBe('d4')
+  })
+
+  it('a decision the model repeats is one decision and one log entry', () => {
+    const d = decide({ id: 'F5', quote: 'F5 is intended.' })
+    const out = go([d, { ...d }], 'F5 is intended.')
+    expect(out.applied).toHaveLength(1)
+    expect(out.log).toHaveLength(1)
+    expect(out.log[0]).toMatchObject({ accepted: true, reason: 'ok' })
+  })
+
+  it('model text rides along after the plain statement and dispute sentences about the decided id are dropped', () => {
+    const out = go([decide({ id: 'F2', quote: 'F2 is intended.' })], 'F2 is intended.')
+    const text = answerText('F2 fixes a real null path. I disagree with F2 being intended.', out.applied, set, out.noop)
+    expect(text).toBe('F2 is already marked fixed (review 2), so there is nothing to ignore.\n\nF2 fixes a real null path.')
+  })
+
+  it('a mixed batch writes the lead line for the applied ones first, then the plain statements', () => {
+    const out = go([decide({ id: 'F5', quote: 'F5 is intended.' }), decide({ id: 'F2', quote: 'F2 is intended.' })], 'F5 is intended. F2 is intended.')
+    const text = answerText('', out.applied, set, out.noop)
+    expect(text.split('\n\n').slice(0, 2)).toEqual(['Marked F5 as ignored.', 'F2 is already marked fixed (review 2), so there is nothing to ignore.'])
   })
 })

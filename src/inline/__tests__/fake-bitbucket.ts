@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { MarkedComment, MarkedThread, PostedComment, VCSAdapter } from '../../vcs/adapter.js'
+import type { MarkedComment, MarkedThread, PostedComment, ProbeRoot, VCSAdapter } from '../../vcs/adapter.js'
 
 export const ME = 'acc-1'
 export const HEAD = 'a1b2c3d4e5f6' + '0'.repeat(28)
@@ -62,7 +62,10 @@ export function makeFake() {
     getChangedFiles: vi.fn(async () => hooks.files ?? []),
     getFileContent: vi.fn(async () => ''),
     getRepoFileContent: vi.fn(async () => null),
-    getPreviousReviewComments: vi.fn(async () => []),
+    getPreviousReviewComments: vi.fn(async (_pr: string, probe?: (root: ProbeRoot) => void) => {
+      for (const c of comments) if (!c.parentId) probe?.({ id: String(c.id), seq: c.id, body: c.body, author: c.authorIds[0] === ME ? 'review-bot' : 'dev', authorIds: c.authorIds, createdOn: '', ...(c.inline ? { inline: c.inline } : {}) })
+      return []
+    }),
     getRepliesToReviewComments: vi.fn(async () => ({ replies: [], agentReplyCount: 0 })),
     getAgentIdentity: vi.fn(async () => {
       if (hooks.identity instanceof Error) throw hooks.identity

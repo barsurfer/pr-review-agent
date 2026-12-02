@@ -31,7 +31,7 @@ const PROPOSAL = `## PROPOSAL
 
 For each candidate you keep, give \`proposal\`: the specific code change that resolves it, written as an instruction to the person or agent who will make the edit ("Wrap X in try/finally and release the client in finally."). It must be standalone - understandable without the finding text - and must not repeat the problem or why it matters (that is \`body\`/\`rewritten_body\`). At most 2 sentences plus one optional fenced snippet of up to 4 lines, under ~500 characters total. If you cannot name a concrete change from the code you were shown, omit \`proposal\`; never write "consider", "verify" or "ensure". Dropped candidates get no proposal.`
 
-const PROPOSAL_CODE = `## PROPOSAL
+export const PROPOSAL_CODE = `## PROPOSAL
 
 For each candidate you keep, give \`proposal\`: the fix, posted to the developer as a copyable plain-text block. Start with one or two short lines that say what to change and where (file, function or line). When the fix is a local edit you can write from the code you were shown, follow with the corrected code as it should read after the fix, with its original indentation, at most 5 lines. When it is not (a choice between options, a config or design change, a change across files), give only the instruction lines. Plain text only: no markdown, no fences, no diff markers, no line-number gutter. Keep each line under ~100 characters, and the whole to at most 7 lines with no blank lines, under ~450 characters. Do not restate the problem or why it matters. Omit \`proposal\` only when you cannot name a concrete change; never write "consider", "verify" or "ensure".
 

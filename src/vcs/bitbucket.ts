@@ -1,7 +1,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import { decideDirectedElsewhere, mentionsAgent } from './mention-filter.js'
-import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread } from './adapter.js'
+import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread, ProbeRoot } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf } from './adapter.js'
 import { createVcsClients } from './http-retry.js'
 
@@ -188,10 +188,16 @@ export class BitbucketAdapter implements VCSAdapter {
     return out
   }
 
-  async getPreviousReviewComments(prId: string): Promise<ReviewComment[]> {
+  async getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]> {
     const comments: ReviewComment[] = []
     for (const c of await this.fetchComments(prId)) {
       const body: string = c.content?.raw ?? ''
+      if (probe && !c.parent?.id) {
+        probe({
+          id: String(c.id), seq: Number(c.id), body, author: c.user?.display_name ?? 'Unknown', authorIds: this.idsOf(c.user), createdOn: c.created_on ?? '',
+          ...(c.inline?.path ? { inline: { path: String(c.inline.path), ...(typeof c.inline.to === 'number' ? { line: c.inline.to } : {}) } } : {}),
+        })
+      }
       // Match the agent's exact footer line, not a substring — a human writing
       // "Reviewed by me" must not be mistaken for an agent review
       if (hasReviewFooter(body)) {

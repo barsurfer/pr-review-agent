@@ -222,7 +222,7 @@ export interface ReviewContext {
   readonly logUsage: boolean
   readonly repoSlug: string
   readonly outcomeSink?: OutcomeSink
-  readonly inline?: InlineEngine
+  inline?: InlineEngine
   readonly trigger?: TriggerInfo
   readonly checkedCommit?: string
   readonly startTime: number
@@ -237,6 +237,7 @@ export interface ReviewContext {
   reviewableFileCount?: number
   reviewableLineCount?: number
   previousReviews?: ReviewComment[]
+  probedReviews?: ReviewComment[]
   replies?: CommentReply[]
   prompt?: LoadedPrompt
   fileContexts?: FileContext[]

@@ -36,12 +36,14 @@ import { ContentFilterError } from '../../llm/shared.js'
 import { loadPrompt } from '../../prompt/loader.js'
 import { fetchContext } from '../../context/fetcher.js'
 import type { ReviewObject } from '../../review/formatter.js'
-import { COMPACT_HEADER, parseCompactBody } from '../compact-rows.js'
+import { COMPACT_HEADER, helpLine, parseCompactBody, parseCompactHistory, type Finding } from '../compact-rows.js'
 import { parseAnswerMarker, SUMMARY_HEADER, LEGACY_HEADER_LINE, LEGACY_HEADER_TAG } from '../markers.js'
-import { verify, withState } from '../state.js'
+import { splitAnyState, verify, verifyAny, withState, withStateV2 } from '../state.js'
+import { v1Summary } from './compact-v1.js'
 import { makeFake, httpErr, ME, HEAD, HEAD12, type Fake } from './fake-bitbucket.js'
 import { REVIEW_OUTPUT_SCHEMA, JUDGE_OUTPUT_SCHEMA, BREADTH_OUTPUT_SCHEMA, reviewOutputSchema, judgeOutputSchema } from '../../review/client.js'
 import { selectInlineEngine } from '../engine.js'
+import { runCompactSummaryReplies } from '../compact-replies.js'
 import { PARTIAL_FILTER_LINE } from '../../review/content-filter.js'
 import { readFileSync } from 'fs'
 
@@ -80,6 +82,7 @@ let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string
 let verdicts: Record<string, string> = {}
 let reply: (schema: any, user: string) => object = () => ({})
 let failSummaryReply: Error | undefined
+let replyUsage: Record<string, number> = plain
 
 function respond(): void {
   completeStructured.mockImplementation(async (_system: string, user: unknown, schema: any) => {
@@ -110,7 +113,7 @@ function respond(): void {
     }
     if (props.through) {
       if (failSummaryReply) throw failSummaryReply
-      return { object: reply(schema, String(user)), usage: plain }
+      return { object: reply(schema, String(user)), usage: replyUsage }
     }
     if (props.summary) return { object: { ...(noChangeReply ? { summary: '', findings: [], behavioral_diff: [], production_risk: [], unresolved_questions: [], no_change: true } : object(found)), ...(props.prior_status ? { prior_status: claims } : {}) }, usage: plain }
     if ('findings' in props) return { object: { findings: lensFound }, usage: plain }
@@ -172,6 +175,7 @@ const resetWorld = (): void => {
   noChangeReply = false
   verdicts = {}
   failSummaryReply = undefined
+  replyUsage = plain
   reply = () => ({})
   respond()
 }
@@ -183,21 +187,21 @@ describe('first review', () => {
     expect(fake.comments).toHaveLength(1)
     expect(fake.calls.filter(c => c === 'root')).toHaveLength(0)
     const body = summary().body
-    expect(body.startsWith(`${COMPACT_HEADER}\n\n*Mention this bot`)).toBe(true)
-    expect(body).toContain('- F1 · **HIGH – Pool leaks connections** (`src/one.ts:5@' + HEAD12 + '`) · found in review 1\n  Connections are never released.')
-    expect(body).toContain('F3 · **LOW – Timeout is a magic number**')
-    expect(body).toContain('- Review 1 · ' + HEAD12 + ' · 3 findings · 3 new · 3 open')
+    expect(body.startsWith(`${COMPACT_HEADER}\n\n*Reply here and @mention this bot`)).toBe(true)
+    expect(body).toContain('#### F1 · HIGH – Pool leaks connections\n`src/one.ts:5` · found in review 1 · ' + HEAD12.slice(0, 7) + '\n\n  Connections are never released.')
+    expect(body).toContain('#### F3 · LOW – Timeout is a magic number')
+    expect(body).toContain('- Review 1 · ' + HEAD12.slice(0, 7) + ' · 3 new · 3 open')
     expect(body).not.toMatch(/Merge Confidence|Inline review by/)
-    expect(verify(body, ME)).toEqual({ n: 1, commits: [HEAD12] })
-    const lines = body.trimEnd().split('\n')
-    expect(lines[lines.length - 3]).toMatch(/^\*inline-ledger v1 \| ids=3\*$/)
+    expect(verifyAny(body, ME)).toEqual({ state: { n: 1, commits: [HEAD12] }, version: 2 })
+    expect(body.trimEnd().split('\n').pop()).toBe(`*inline-state v2 n=1 c=${HEAD12} o=${HEAD12}:F1.F2.F3 i=3 chk=${body.trimEnd().slice(-17, -1)}*`)
+    expect(body).toContain('\n\n---\n\n**Review history**\n\n')
     expect(record().inline).toMatchObject({ view: 'compact', outcome: 'written', roots: { posted: 0 }, compact: { new: 3, rows: { open: 3 } } })
   })
 
-  it('a clean PR says No findings and nothing else', async () => {
+  it('a clean PR says there are no open findings and nothing else', async () => {
     await run()
-    expect(summary().body).toContain('### Review findings\n\nNo findings.\n\n### Review History\n- Review 1 · ' + HEAD12 + ' · no findings')
-    expect(summary().body).not.toContain('Mention this bot')
+    expect(summary().body).toContain('### Review findings\n\nNo open findings in this review. A human review is still required.\n\n---\n\n**Review history**\n\n- Review 1 · ' + HEAD12.slice(0, 7) + ' · no new findings')
+    expect(summary().body).not.toContain('@mention this bot')
   })
 
   it('same head: no write, no model call', async () => {
@@ -208,6 +212,38 @@ describe('first review', () => {
     expect(writes()).toBe(before)
     expect(completeStructured).not.toHaveBeenCalled()
     expect(r.action).toBe('DEDUP_SKIP')
+  })
+})
+
+describe('opening commit', () => {
+  it('the commit on a finding is the one it was first found at, whatever the row base does on later reviews', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = [RACE]
+    await run()
+    push(HEAD_C)
+    found = []
+    await run()
+    const body = summary().body
+    expect(body).toContain('`src/one.ts:5` · found in review 1 · ' + HEAD12.slice(0, 7) + '\n')
+    expect(body).toContain('found in review 2 · ' + B12.slice(0, 7) + '\n')
+    expect(rowOf('F1')).toMatchObject({ opened: HEAD12 })
+    expect(rowOf('F4')).toMatchObject({ opened: B12 })
+    expect(rowOf('F1').base).toBe(C12)
+    expect(new Set(parseCompactBody(body).state!.o!.map(g => g.commit + ":" + g.ids.join(".")))).toEqual(new Set([HEAD12 + ":F1.F2.F3", B12 + ":F4"]))
+  })
+
+  it('a reopened row keeps the commit it was first found at', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    await run()
+    mention(summary().id, 'F1 still applies.')
+    replyWith('', [decide('F1', 'F1 still applies.', { action: 'reopen' })])
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'reopened', opened: HEAD12 })
+    expect(summary().body).toContain('found in review 1 · ' + HEAD12.slice(0, 7) + ' · reopened by')
   })
 })
 
@@ -224,9 +260,10 @@ describe('fixed: reviewer claim, gates and judge', () => {
     expect(rowOf('F2').status).toBe('open')
     expect(rowOf('F4')).toMatchObject({ status: 'open', found: 2, title: 'Race in token refresh' })
     const body = summary().body
-    expect(body).toContain('**Fixed**\n\n- F1 · **HIGH – Pool leaks connections**')
-    expect(body).toContain(' · fixed in review 2\n  Evidence: `' + FIX_LINE + '`')
-    expect(body).toContain('- Review 2 · ' + B12 + ' · 1 finding · 1 new · 1 fixed · 3 open')
+    expect(body).toContain('**Fixed**\n\n- F1 · HIGH – Pool leaks connections')
+    expect(body).toContain(' · fixed in review 2: `' + FIX_LINE + '`')
+    expect(body).toContain('- Review 2 · ' + B12.slice(0, 7) + ' · 1 new · 1 fixed · 3 open')
+    expect(body).toContain('- F1: Connections are never released.')
     expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok' }])
     expect(confirmOnlyCalls()).toHaveLength(0)
   })
@@ -352,6 +389,185 @@ describe('fixed: reviewer claim, gates and judge', () => {
 describe('developer decisions in the summary thread', () => {
   const answerBodies = (): string[] => answers().map(a => a.body)
 
+  it('empty text with a valid decision: the app writes the answer and the decision is recorded in the same run', async () => {
+    await firstReview()
+    const q = mention(summary().id, 'F3 stays, by design.')
+    replyWith('', [decide('F3', 'F3 stays, by design.')])
+    await run()
+    const answer = answerBodies()[0]
+    expect(answer).toContain('Marked F3 as ignored.')
+    expect(answer).toContain('*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment ' + q + ' · "F3 stays, by design."*')
+    expect(answer).toContain('Mention me and say "F3 still applies".')
+    expect(parseAnswerMarker(answer)).toMatchObject({ target: 'summary', through: String(q) })
+    expect(rowOf('F3')).toMatchObject({ status: 'ignored' })
+    expect(completeStructured.mock.calls.filter(c => c[2]?.properties?.through)).toHaveLength(1)
+  })
+
+  const replyCalls = (): number => completeStructured.mock.calls.filter(c => c[2]?.properties?.through).length
+  const REPHRASE = 'I could not produce an answer to this. Please rephrase it or add detail, then mention me again.'
+
+  it('empty text and no decision: one resend, then the app posts the rephrase answer and the question is covered', async () => {
+    await firstReview()
+    const q = mention(summary().id, 'why is F1 rated HIGH?')
+    replyWith('', [])
+    await run()
+    expect(replyCalls()).toBe(2)
+    expect(answerBodies()).toHaveLength(1)
+    expect(answerBodies()[0]).toContain(REPHRASE)
+    expect(parseAnswerMarker(answerBodies()[0])).toMatchObject({ target: 'summary', through: String(q) })
+    await run()
+    expect(replyCalls()).toBe(2)
+  })
+
+  it('REPLY_MODE=on ends the rephrase answer with "reply again"', async () => {
+    (cfg.reply as { mode?: string }).mode = 'on'
+    await firstReview()
+    mention(summary().id, 'why is F1 rated HIGH?')
+    replyWith('', [])
+    await run()
+    expect(answerBodies()[0]).toContain('then reply again.')
+    delete (cfg.reply as { mode?: string }).mode
+  })
+
+  it('a resend that returns text recovers: one answer, two calls, usage summed', async () => {
+    await firstReview()
+    mention(summary().id, 'why is F1 rated HIGH?')
+    let n = 0
+    reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: ++n === 1 ? '' : 'It leaks on error paths.', decisions: [] })
+    await run()
+    expect(replyCalls()).toBe(2)
+    expect(answerBodies()).toEqual([expect.stringContaining('It leaks on error paths.')])
+    expect(record().tokens.input).toBeGreaterThanOrEqual(200)
+  })
+
+  it('a failure on the resend rethrows the same error carrying both attempts', async () => {
+    const view = { target: 'summary', rootId: '1', rootBody: 'root\nstate', pending: [{ id: '9', seq: 1, author: 'dev', body: 'q', createdOn: '' }], comments: [] } as never
+    const boom = Object.assign(new Error('boom'), { usage: { input_tokens: 777, output_tokens: 3 } })
+    completeStructured.mockReset()
+    completeStructured.mockResolvedValueOnce({ object: { through: '9', text: '', decisions: [] }, usage: plain }).mockRejectedValueOnce(boom)
+    const err = await runCompactSummaryReplies({ apiKey: 'k', model: 'm', maxRetries: 0, diff: '', head12: HEAD12, view, findings: [], isAgent: () => false }).catch(e => e)
+    expect(err).toBe(boom)
+    expect(err.usage).toMatchObject({ input_tokens: 877, output_tokens: 53 })
+  })
+
+  it('cost_usd sums both reply attempts', async () => {
+    await firstReview()
+    mention(summary().id, 'why is F1 rated HIGH?')
+    replyWith('', [])
+    replyUsage = { input_tokens: 10, output_tokens: 5, cost_usd: 0.25 }
+    await run()
+    expect(record().cost_usd).toBeGreaterThanOrEqual(0.5)
+    expect(record().cost_usd).toBeLessThan(0.6)
+  })
+
+  it('two decisions with empty text: both are recorded under one lead line', async () => {
+    await firstReview()
+    const q = mention(summary().id, 'F2 stays, by design. F3 stays, by design.')
+    replyWith('', [decide('F2', 'F2 stays, by design.'), decide('F3', 'F3 stays, by design.')])
+    await run()
+    expect(replyCalls()).toBe(1)
+    const a = answerBodies()[0]
+    expect(a).toContain('Marked F2 and F3 as ignored.')
+    expect(a.match(/\*Recorded: F\d/g)).toHaveLength(2)
+    expect(parseAnswerMarker(a)).toMatchObject({ through: String(q) })
+    expect(rowOf('F2').status).toBe('ignored')
+    expect(rowOf('F3').status).toBe('ignored')
+  })
+
+  it('an invalid-quote decision with empty text: resend, then the rephrase answer, nothing recorded, d3 logged once', async () => {
+    await firstReview()
+    mention(summary().id, 'F3 stays, by design.')
+    replyWith('', [decide('F3', 'something the developer never wrote')])
+    await run()
+    expect(replyCalls()).toBe(2)
+    expect(answerBodies()).toEqual([expect.stringContaining(REPHRASE)])
+    expect(answerBodies()[0]).not.toContain('Recorded:')
+    expect(rowOf('F3').status).toBe('open')
+    expect(record().inline.compact.decisions).toEqual([{ id: 'F3', action: 'ignore', comment_id: expect.any(String), matched_by: 'id', accepted: false, reason: 'd3' }])
+  })
+
+  it('an ignore decision on a finding that is already fixed gets a plain answer: one call, no rephrase, one logged decision, nothing recorded', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    await run()
+    expect(rowOf('F1').status).toBe('fixed')
+    completeStructured.mockClear()
+    const q = mention(summary().id, 'F1 is intended.')
+    replyWith('', [decide('F1', 'F1 is intended.')])
+    await run()
+    expect(replyCalls()).toBe(1)
+    expect(answerBodies()).toEqual([expect.stringContaining('F1 is already marked fixed (review 2), so there is nothing to ignore.')])
+    expect(answerBodies()[0]).not.toContain(REPHRASE)
+    expect(answerBodies()[0]).not.toContain('Recorded:')
+    expect(parseAnswerMarker(answerBodies()[0])).toMatchObject({ target: 'summary', through: String(q) })
+    expect(rowOf('F1').status).toBe('fixed')
+    expect(record().inline.compact.decisions).toEqual([{ id: 'F1', action: 'ignore', comment_id: expect.any(String), matched_by: 'id', accepted: false, reason: 'd5' }])
+    await run()
+    expect(replyCalls()).toBe(1)
+  })
+
+  it('a second ignore on an already ignored finding says so; a reopen of a fixed one still applies', async () => {
+    await firstReview()
+    mention(summary().id, 'F3 is intended.')
+    replyWith('', [decide('F3', 'F3 is intended.')])
+    await run()
+    expect(rowOf('F3').status).toBe('ignored')
+    mention(summary().id, 'F3 is intended, again.')
+    replyWith('', [decide('F3', 'F3 is intended, again.')])
+    await run()
+    expect(answerBodies().at(-1)).toContain('F3 is already ignored.')
+    expect(answerBodies().at(-1)).not.toContain(REPHRASE)
+    expect(rowOf('F3').status).toBe('ignored')
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    await run()
+    expect(rowOf('F1').status).toBe('fixed')
+    mention(summary().id, 'F1 still applies.')
+    replyWith('', [decide('F1', 'F1 still applies.', { action: 'reopen' })])
+    await run()
+    expect(rowOf('F1').status).toBe('reopened')
+    expect(answerBodies().at(-1)).toContain('Reopened F1.')
+  })
+
+  it('history labels: a reviewer no_change answer reads "reviewed · nothing to report"', async () => {
+    await firstReview()
+    push(HEAD_B)
+    noChangeReply = true
+    await run()
+    expect(summary().body).toContain('- Review 2 · ' + B12.slice(0, 7) + ' · reviewed · nothing to report')
+  })
+
+  it('history labels: a delta with no reviewable lines reads "no reviewable changes · not re-reviewed"', async () => {
+    await firstReview()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => ''
+    await run()
+    expect(summary().body).toContain('- Review 2 · ' + B12.slice(0, 7) + ' · no reviewable changes · not re-reviewed')
+  })
+
+  it('a run with nothing new reads "no new findings" and the old and new history forms both parse', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    await run()
+    expect(summary().body).toContain('- Review 2 · ' + B12.slice(0, 7) + ' · no new findings · 3 open')
+    expect(parseCompactHistory('- Review 1 · a1b2c3d · 2 new · 2 open\n- Review 2 · a1b2c3d4e5f6 · 2 findings · 1 new\n- Review 3 · a1b2c3d4e5f6 · no change\n- Review x · nope')).toHaveLength(3)
+  })
+
+  it('an ignore with a disputing model answer: lead line, no disagreement, one reviewer note, undo hint, Recorded line', async () => {
+    await firstReview()
+    mention(summary().id, 'F3 stays, by design.')
+    replyWith('I disagree with that reason. For the human reviewer: 30000 is still repeated in two places. For the human reviewer: another note.', [decide('F3', 'F3 stays, by design.')])
+    await run()
+    const a = answerBodies()[0]
+    expect(a.startsWith('Marked F3 as ignored.\n\nFor the human reviewer: 30000 is still repeated in two places.\n\nWrong finding, or changed your mind? Mention me and say "F3 still applies".\n\n*Recorded: F3 ')).toBe(true)
+    expect(a).not.toMatch(/disagree|another note/)
+  })
+
+
   it('ignore by id: Recorded echo, refresh, ignored row; a rerun writes nothing', async () => {
     await firstReview()
     const q = mention(summary().id, 'F3 stays, by design.')
@@ -361,11 +577,12 @@ describe('developer decisions in the summary thread', () => {
     expect(rowOf('F3')).toMatchObject({ status: 'ignored', by: 'dev', closed: 1, reason: 'F3 stays, by design.' })
     const answer = answerBodies()[0]
     expect(answer).toContain('*Recorded: F3 · Timeout is a magic number (`src/two.ts:20`) · ignored by dev · comment ' + q + ' · "F3 stays, by design."*')
-    expect(answer).toContain('mention me and say F3 still applies.')
+    expect(answer).toContain('Mention me and say "F3 still applies".')
     expect(parseAnswerMarker(answer)).toMatchObject({ target: 'summary', through: String(q) })
-    expect(summary().body).toContain('**Ignored by developers**\n\n- F3 · **LOW – Timeout is a magic number**')
-    expect(summary().body).toContain('Reason: "F3 stays, by design."')
-    expect(verify(summary().body, ME)).toEqual({ n: 1, commits: [HEAD12] })
+    expect(summary().body).toContain('**Ignored by developers**\n\n- F3 · LOW – Timeout is a magic number')
+    expect(summary().body).toContain(' · ignored by dev after review 1: "F3 stays, by design."')
+    expect(summary().body).toContain('- F3: 30000 is repeated in two places.')
+    expect(verifyAny(summary().body, ME)?.state).toEqual({ n: 1, commits: [HEAD12] })
     expect(record().inline).toMatchObject({ outcome: 'replies_only', summary: 'edited', compact: { refreshed: true, decisions: [{ id: 'F3', accepted: true, reason: 'ok' }] } })
     expect(parseCompactBody(summary().body).ledger.seen).toBe(Number(answers()[0].id))
     const before = writes()
@@ -402,6 +619,27 @@ describe('developer decisions in the summary thread', () => {
     await run()
     expect(rowOf('F3')).toMatchObject({ status: 'reopened', by: 'dev', closed: 1 })
     expect(summary().body).toContain(' · reopened by dev after review 1')
+  })
+
+  it('a reopened finding gets its explanation back from the notes', async () => {
+    await firstReview()
+    mention(summary().id, 'F3 stays, by design.')
+    replyWith('Noted.', [decide('F3', 'F3 stays, by design.')])
+    await run()
+    expect(summary().body).not.toContain('\n  30000 is repeated in two places.')
+    expect(summary().body).toContain('- F3: 30000 is repeated in two places.')
+    mention(summary().id, 'F3 still applies.')
+    replyWith('Reopened.', [decide('F3', 'F3 still applies.', { action: 'reopen' })])
+    await run()
+    expect(summary().body).toContain('#### F3 · LOW – Timeout is a magic number\n`src/two.ts:20` · found in review 1 · ' + HEAD12.slice(0, 7) + ' · reopened by dev after review 1\n\n  30000 is repeated in two places.')
+    expect(summary().body).not.toContain('- F3: 30000')
+  })
+
+  it('Bitbucket summaries carry no HTML and no hidden state line', async () => {
+    await firstReview()
+    expect(summary().body).not.toMatch(/<\/?(details|summary)/i)
+    expect(summary().body).not.toContain('[//]:')
+    expect(summary().body.trimEnd().split('\n').pop()).toMatch(/^\*inline-state v2 /)
   })
 
   it('reopens a fixed finding on "F1 is not fixed"', async () => {
@@ -537,7 +775,11 @@ describe('writes and views', () => {
     fake.hooks.failEdit = undefined
     expect(rows().map(f => f.id)).toEqual(['F1', 'F2', 'F3'])
     expect(parseCompactBody(summary().body).ledger.ids).toBe(3)
-    expect(verify(summary().body, ME)).toEqual({ n: 1, commits: [] })
+    expect(verifyAny(summary().body, ME)?.state).toEqual({ n: 1, commits: [] })
+    // The re-sign pinned the removed head as the default base, so no row lost its base.
+    const kept = parseCompactBody(summary().body)
+    expect(kept.state?.b).toBe(HEAD12)
+    expect(kept.findings.map(f => f.base)).toEqual([HEAD12, HEAD12, HEAD12])
   })
 
   it('a summary signed by another id of the agent still verifies', async () => {
@@ -554,24 +796,27 @@ describe('writes and views', () => {
     expect(fake.comments).toHaveLength(0)
   })
 
-  it('a 120-finding PR keeps every id and status across two runs', async () => {
+  it('a 120-finding PR lists 20, counts the other 100 and keeps that count on a delta run with no new findings', async () => {
     const many = Array.from({ length: 120 }, (_, i): F => ({ severity: 'LOW', title: `Distinct problem number ${i} here`, file: `src/f${i}.ts`, lines: '3', body: `Body ${i}.` }))
     fake.hooks.files = many.map(f => ({ path: f.file!, status: 'added' }))
     fake.hooks.diff = many.map(f => bulk(f.file!, 10)).join('')
     found = many
     await run()
-    expect(rows()).toHaveLength(120)
+    expect(rows().map(f => f.id)).toEqual(many.slice(0, 20).map((_, i) => `F${i + 1}`))
+    expect(summary().body).toContain('100 more findings will be re-reported once these are addressed.')
+    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 100, new: 20, cap: { limit: 20, shown: 20, parked: [], untracked: 100 } })
     push(HEAD_B)
     fake.hooks.commitDiff = () => delta('src/f0.ts', 3, 'x')
     found = []
     await run()
-    const after = rows()
-    expect(after).toHaveLength(120)
-    expect(after.map(f => f.id)).toEqual(many.map((_, i) => `F${i + 1}`))
+    expect(rows().map(f => f.id)).toEqual(many.slice(0, 20).map((_, i) => `F${i + 1}`))
+    expect(summary().body).toContain('100 more findings will be re-reported once these are addressed.')
+    expect(summary().body).toContain(' · 100 found but not tracked')
+    expect(record().inline.compact.cap.untracked).toBe(100)
     expect(summary().body.length).toBeLessThanOrEqual(32_000)
   })
 
-  it('the hard cap: closed entries drop to the short form, ids are not reused and open ones stay', async () => {
+  it('700 findings: only 20 get ids, the comment stays under the limit and the rest is counted', async () => {
     Object.assign(cfg.thresholds, { maxChangedFiles: 1000, maxChangedLines: 100000 })
     const many = Array.from({ length: 700 }, (_, i): F => ({ severity: 'LOW', title: `Distinct problem number ${i} here`, file: `src/dir/sub/f${i}.ts`, lines: '3', body: `Body ${i}.` }))
     fake.hooks.files = many.map(f => ({ path: f.file!, status: 'added' }))
@@ -581,8 +826,9 @@ describe('writes and views', () => {
     const body = summary().body
     expect(body.length).toBeLessThanOrEqual(32_000)
     const parsed = parseCompactBody(body)
-    expect(parsed.findings.length + (record().inline.compact.ledger_full ? 1 : 0)).toBeGreaterThan(0)
-    expect(parsed.ledger.ids).toBe(Math.max(...parsed.findings.map(f => f.k)))
+    expect(parsed.findings).toHaveLength(20)
+    expect(parsed.ledger.ids).toBe(20)
+    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 680 })
   })
 })
 
@@ -640,7 +886,7 @@ describe('threads stays what it was', () => {
     }
   })
 
-  it('T6/T7: the shared schemas are never touched, a threads re-review gets no add-on, and the judge hash is the legacy one', async () => {
+  it('T6/T7: the shared schemas are never touched, a threads re-review gets no add-on, and only the compact judge asks for the richer text', async () => {
     found = [POOL, NULLS]
     await run()
     const threadsHash = record().judge_prompt_hash
@@ -659,8 +905,10 @@ describe('threads stays what it was', () => {
     fake.hooks.files = FILES
     fake.hooks.commitDiff = () => delta('src/one.ts', 5, FIX_LINE)
     found = [POOL, NULLS]
+    completeStructured.mockClear()
     await run()
-    expect(record().judge_prompt_hash).toBe(threadsHash)
+    expect(record().judge_prompt_hash).not.toBe(threadsHash)
+    expect(judgeCalls().every(c => c[0].includes('## COMPACT FINDING TEXT') && c[2] !== JUDGE_OUTPUT_SCHEMA)).toBe(true)
     const firstPromptHash = record().prompt_hash
     push(HEAD_B)
     claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
@@ -739,7 +987,7 @@ describe('identity drift and salvage', () => {
   it('a summary signed under another id of the agent is kept as rows, flagged salvaged and re-reviewed in full', async () => {
     fake.hooks.identity = { ids: ['uuid-1', ME], names: ['review-bot'] }
     await firstReview()
-    expect(verify(summary().body, 'uuid-1')).not.toBeNull()
+    expect(verifyAny(summary().body, 'uuid-1')).not.toBeNull()
     fake.hooks.identity = null
     cfg.review.inlineAgentAccountId = ME
     push(HEAD_B)
@@ -750,13 +998,13 @@ describe('identity drift and salvage', () => {
     expect(rows().map(f => f.id)).toEqual(['F1', 'F2', 'F3', 'F4'])
     expect(rowOf('F1').status).toBe('open')
     expect(completeStructured.mock.calls.filter(c => c[2]?.properties?.prior_status)).toHaveLength(0)
-    expect(verify(summary().body, ME)).toEqual({ n: 2, commits: [B12] })
+    expect(verifyAny(summary().body, ME)?.state).toEqual({ n: 2, commits: [B12] })
     cfg.review.inlineAgentAccountId = ''
   })
 })
 
 describe('suggested fixes and bundles', () => {
-  it('ENABLE_SUGGESTED_FIXES leaves the body text and no fix block in a row', async () => {
+  it('ENABLE_SUGGESTED_FIXES without an accepted proposal leaves the body text and draws no fix block', async () => {
     cfg.judge.suggestedFixes = true
     found = [POOL]
     await run()
@@ -782,6 +1030,8 @@ describe('suggested fixes and bundles', () => {
     })
     await run()
     expect(rows().length).toBeGreaterThan(0)
+    expect(judgeCalls().length).toBeGreaterThan(0)
+    expect(judgeCalls().every(c => c[0].includes('## COMPACT FINDING TEXT'))).toBe(true)
     expect(summary().body).not.toContain(PARTIAL_FILTER_LINE)
 
     push(HEAD_B)
@@ -801,7 +1051,7 @@ describe('suggested fixes and bundles', () => {
     claims = []
     await run()
     expect(summary().body).toContain(PARTIAL_FILTER_LINE)
-    expect(summary().body.indexOf(PARTIAL_FILTER_LINE)).toBeLessThan(summary().body.indexOf('### Review History'))
+    expect(summary().body.indexOf(PARTIAL_FILTER_LINE)).toBeLessThan(summary().body.indexOf('*AI-generated findings'))
   })
 })
 
@@ -977,7 +1227,7 @@ describe('review fixes: promptCache, G1 and verdict handling', () => {
     replyWith('Noted.', [decide('F3', 'F3 stays, by design.')])
     await run()
     cfg.review.inlineAgentAccountId = ''
-    expect(verify(summary().body, ME)?.n).toBeGreaterThan(0)
+    expect(verifyAny(summary().body, ME)?.state.n).toBeGreaterThan(0)
   })
 
   it('a fold at load is persisted on a same-head rerun', async () => {
@@ -1105,28 +1355,21 @@ describe('review fixes: bundles, mentions and size', () => {
     expect(rowOf('F3').status).toBe('ignored')
   })
 
-  it('300 findings above the collapse threshold keep every id and status across three runs, with no empty-title row', async () => {
+  it('300 findings: 20 are listed, the rest is only counted, no id is spent on it and the state stays valid', async () => {
     const many = Array.from({ length: 300 }, (_, i): F => ({ severity: 'LOW', title: `Distinct problem number ${i} found in the handler of this module`, file: `src/some/deeper/module/component-${i}.ts`, lines: '3', body: `A fairly long body for finding ${i} that takes room in the comment. ${'x'.repeat(60)}` }))
     fake.hooks.files = many.map(f => ({ path: f.file!, status: 'added' }))
     fake.hooks.diff = many.map(f => bulk(f.file!, 10)).join('')
     Object.assign(cfg.thresholds, { maxChangedFiles: 1000, maxChangedLines: 100000 })
     found = many
     await run()
-    expect(record().inline.rows_collapsed).toBeGreaterThan(0)
-    push(HEAD_B)
-    fake.hooks.commitDiff = () => delta('src/some/deeper/module/component-299.ts', 3, FIX_LINE)
-    claims = [{ id: 'F300', status: 'fixed', evidence: FIX_LINE }]
-    found = []
-    await run()
-    expect(rowOf('F300').status).toBe('fixed')
-    push(HEAD_C)
-    claims = []
-    await run()
-    const after = rows()
-    expect(after.map(f => f.id)).toEqual(many.map((_, i) => `F${i + 1}`))
-    expect(after.filter(f => f.status === 'open')).toHaveLength(299)
-    expect(summary().body).not.toMatch(/– \*\*/)
-    expect(summary().body.length).toBeLessThanOrEqual(32_000)
+    const body = summary().body
+    expect(body.length).toBeLessThanOrEqual(32_000)
+    expect(record().inline.compact.untracked_run).toBe(280)
+    const listed = rows()
+    expect(listed.map(f => f.id)).toEqual(Array.from({ length: 20 }, (_, i) => `F${i + 1}`))
+    expect(parseCompactBody(body).ledger.ids).toBe(20)
+    expect(verifyAny(body, ME)?.version).toBe(2)
+    expect(body).toContain('280 more findings will be re-reported once these are addressed.')
   })
 })
 
@@ -1242,5 +1485,209 @@ describe('REPLY_MODE=mention is the unset compact behaviour', () => {
     expect(actual.record.reply_mode).toBe('mention')
     delete actual.record.reply_mode
     expect(actual).toEqual(expected)
+  })
+})
+
+describe('v1 to v2 migration', () => {
+  const v1Rows = (): Finding[] => [
+    { id: 'F1', k: 1, severity: 'HIGH', found: 1, status: 'open', title: POOL.title, file: 'src/one.ts', lines: '5', base: HEAD12, body: POOL.body },
+    { id: 'F2', k: 2, severity: 'MEDIUM', found: 1, status: 'open', title: NULLS.title, file: 'src/two.ts', lines: '10', base: HEAD12, body: NULLS.body },
+    { id: 'F3', k: 3, severity: 'LOW', found: 1, status: 'fixed', closed: 1, title: TIMEOUT.title, file: 'src/two.ts', lines: '20', base: HEAD12, evidence: 'x = 1' },
+  ]
+  const seed = (): void => {
+    const entries = ['F8 i', 'F9 f L 1-2 src/gone.ts']
+    fake.add({ body: v1Summary(v1Rows(), { n: 1, commits: [HEAD12] }, ME, { help: helpLine('mention'), ids: 9, seen: 77, entries, history: [`- Review 1 · ${HEAD12} · 2 findings · 2 new · 2 open`] }), authorIds: [ME] })
+  }
+
+  it('a same-head run rewrites a valid v1 summary once, keeping ids, seen, rows and history', async () => {
+    seed()
+    const r = await run()
+    expect(r.action).toBe('DEDUP_SKIP')
+    expect(summaries()).toHaveLength(1)
+    const body = summary().body
+    expect(verifyAny(body, ME)).toEqual({ state: { n: 1, commits: [HEAD12] }, version: 2 })
+    const parsed = parseCompactBody(body)
+    expect(parsed.findings.map(f => [f.id, f.status, f.base])).toEqual([['F1', 'open', HEAD12], ['F2', 'open', HEAD12], ['F3', 'fixed', HEAD12]])
+    expect(parsed.ledger).toEqual({ ids: 9, seen: 77, dropped: 0 })
+    expect(body).toContain(`- Review 1 · ${HEAD12} · 2 findings · 2 new · 2 open`)
+    expect(body).not.toMatch(/inline-ledger|### Review History/)
+    expect(record().inline.compact).toMatchObject({ refreshed: true, migrated: 'v1' })
+    const before = writes()
+    await run()
+    expect(writes()).toBe(before)
+  })
+
+  it('a review on a new head converts the summary too, with ids above the old high-water mark', async () => {
+    seed()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/three.ts', 15, 'x')
+    found = [RACE]
+    await run()
+    const parsed = parseCompactBody(summary().body)
+    expect(parsed.version).toBe(2)
+    expect(parsed.findings.map(f => f.id)).toEqual(['F1', 'F2', 'F3', 'F10'])
+    expect(parsed.ledger.ids).toBe(10)
+    expect(record().inline.compact.migrated).toBe('v1')
+  })
+
+  it('a v1 summary that fails its signature is salvaged and written as v2 without reusing ids', async () => {
+    seed()
+    fake.comments[0].body = fake.comments[0].body.replace(/sig=[0-9a-f]{16}/, 'sig=0000000000000000')
+    push(HEAD_B)
+    found = [RACE]
+    await run()
+    const parsed = parseCompactBody(summary().body)
+    expect(parsed.version).toBe(2)
+    expect(parsed.ledger.ids).toBeGreaterThanOrEqual(10)
+    expect(record().inline).toMatchObject({ summary_check: 'tampered', compact: { salvaged: true } })
+  })
+
+  it('a v2 summary whose state contradicts its rows is treated as tampered and logged', async () => {
+    await firstReview()
+    const split = splitAnyState(fake.comments[0].body)!
+    if (split.version !== 2) throw new Error('expected a v2 summary')
+    const { sig: _sig, form, ...fields } = split.state
+    fake.comments[0].body = withStateV2(split.above, { ...fields, i: 1 }, ME, form)
+    push(HEAD_B)
+    found = []
+    await run()
+    expect(record().inline.summary_check).toBe('tampered')
+    expect(vi.mocked(console.log).mock.calls.some(c => String(c[0]).includes('state_invalid'))).toBe(true)
+  })
+})
+
+describe('cap, parking and trims', () => {
+  const filler = (n: number, severity: F['severity'], from = 0): F[] =>
+    Array.from({ length: n }, (_, i): F => ({ severity, title: `Distinct filler problem number ${from + i} here`, file: `src/f${from + i}.ts`, lines: '3', body: `Filler body ${from + i}.` }))
+  const world = (all: F[]): void => {
+    const extra = all.filter(f => !PATHS.includes(f.file!))
+    fake.hooks.files = [...FILES, ...extra.map(f => ({ path: f.file!, status: 'added' }))]
+    fake.hooks.diff = DIFF + extra.map(f => bulk(f.file!, 10)).join('')
+  }
+  const touch = (): void => { fake.hooks.commitDiff = () => delta('src/f0.ts', 3, 'x') }
+  const blockIds = (): string[] => (summary().body.match(/^#### (F\d+)/gm) ?? []).map(l => l.slice(5))
+
+  it('a new HIGH parks the lowest open row, which keeps its id and returns when a slot frees', async () => {
+    const twenty = filler(20, 'MEDIUM')
+    world([...twenty, RACE])
+    found = twenty
+    await run()
+    expect(blockIds()).toHaveLength(20)
+    expect(record().inline.compact.cap).toEqual({ limit: 20, shown: 20, parked: [], untracked: 0 })
+    push(HEAD_B)
+    touch()
+    found = [RACE]
+    await run()
+    expect(blockIds()[0]).toBe('F21')
+    expect(blockIds()).not.toContain('F20')
+    expect(summary().body).toContain('- F20 · MEDIUM – Distinct filler problem number 19 here · `src/f19.ts:3` · found in review 1 · not listed (limit 20)')
+    expect(summary().body).toContain('1 more finding is listed below and will be shown once these are addressed.')
+    expect(summary().body).toContain(' · 21 open (20 listed, 1 parked)')
+    expect(rowOf('F20')).toMatchObject({ status: 'open', body: 'Filler body 19.' })
+    expect(record().inline.compact).toMatchObject({ new: 1, unlisted: 0, cap: { shown: 20, parked: ['F20'], untracked: 0 } })
+    expect(record().inline.compact.trim).toEqual({ steps: [], retired: [] })
+    mention(summary().id, 'F1 stays, by design.')
+    replyWith('Noted.', [decide('F1', 'F1 stays, by design.')])
+    await run()
+    expect(blockIds()).toContain('F20')
+    expect(blockIds()).not.toContain('F1')
+    expect(summary().body).toContain('  Filler body 19.')
+    expect(summary().body).not.toContain('more finding')
+    expect(record().inline.compact.cap).toMatchObject({ shown: 20, parked: [] })
+  })
+
+  it('a fresh finding that does not outrank the open set gets no id; a delta run replaces the count when it reports and a full re-review resets it', async () => {
+    const twenty = filler(20, 'MEDIUM')
+    const more = filler(2, 'MEDIUM', 20)
+    world([...twenty, ...more])
+    found = twenty
+    await run()
+    push(HEAD_B)
+    touch()
+    found = [more[0]]
+    await run()
+    expect(rows().map(f => f.id)).not.toContain('F21')
+    expect(summary().body).toContain('1 more finding will be re-reported once these are addressed.')
+    expect(record().inline.compact).toMatchObject({ unlisted: 0, untracked_run: 1, new: 0, cap: { untracked: 1 } })
+    push(HEAD_C)
+    found = [more[1]]
+    await run()
+    expect(summary().body).toContain('1 more finding will be re-reported once these are addressed.')
+    expect(parseCompactBody(summary().body).ledger.ids).toBe(20)
+    found = []
+    await run('re-review')
+    expect(summary().body).not.toContain('more finding')
+  })
+
+  it('a re-review that re-reports untracked findings replaces the count: 20 shown, 14 untracked, then 2 more tracked and parked', async () => {
+    const all = filler(34, 'MEDIUM')
+    const hot: F[] = [{ ...RACE, title: 'Hot problem one here', file: 'src/h1.ts' }, { ...RACE, title: 'Hot problem two here', file: 'src/h2.ts' }]
+    world([...all, ...hot])
+    found = all
+    await run()
+    expect(record().inline.compact.cap).toEqual({ limit: 20, shown: 20, parked: [], untracked: 14 })
+    expect(summary().body).toContain('14 more findings will be re-reported once these are addressed.')
+    push(HEAD_B)
+    touch()
+    found = [...hot, ...all.slice(20, 26)]
+    await run()
+    const body = summary().body
+    expect(blockIds()).toHaveLength(20)
+    expect(record().inline.compact).toMatchObject({ untracked_run: 6, cap: { shown: 20, parked: ['F19', 'F20'], untracked: 6 } })
+    expect(body).toContain('8 more findings (2 listed below; 6 will be re-reported once these are addressed).')
+    expect(body).toContain(' · 22 open (20 listed, 2 parked) · 6 found but not tracked')
+    expect(parseCompactBody(body).hidden).toBe(8)
+    push(HEAD_C)
+    found = []
+    await run()
+    expect(summary().body).toContain('8 more findings (2 listed below; 6 will be re-reported once these are addressed).')
+  })
+
+  it('a reopen can push the open set past 20 and the newest lowest row is parked', async () => {
+    const lows = filler(19, 'LOW')
+    const extra = filler(1, 'LOW', 19)
+    world([POOL, ...lows, ...extra])
+    found = [POOL, ...lows]
+    await run()
+    push(HEAD_B)
+    found = extra
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    await run()
+    expect(rowOf('F1').status).toBe('fixed')
+    expect(rowOf('F21').status).toBe('open')
+    push(HEAD_C)
+    fake.hooks.commitDiff = () => delta('src/f0.ts', 3, 'x')
+    claims = []
+    found = [POOL]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'reopened', closed: 3 })
+    expect(blockIds()[0]).toBe('F1')
+    expect(record().inline.compact.cap.parked).toEqual(['F21'])
+    expect(rowOf('F21').status).toBe('open')
+    expect(summary().body).toContain('1 more finding is listed below and will be shown once these are addressed.')
+  })
+
+  it('a v1 summary with 25 open rows is rewritten as v2 with 20 shown and 5 parked, ids unchanged', async () => {
+    const rows25 = Array.from({ length: 25 }, (_, i): Finding => ({ id: `F${i + 1}`, k: i + 1, severity: 'LOW', found: 1, status: 'open', title: `Old problem number ${i}`, file: 'src/one.ts', lines: '5', base: HEAD12, body: `Old body ${i}.` }))
+    fake.add({ body: v1Summary(rows25, { n: 1, commits: [HEAD12] }, ME, { help: helpLine('mention'), ids: 25, seen: 0, entries: [], history: [`- Review 1 · ${HEAD12} · 25 findings · 25 new · 25 open`] }), authorIds: [ME] })
+    const r = await run()
+    expect(r.action).toBe('DEDUP_SKIP')
+    expect(blockIds()).toHaveLength(20)
+    expect(summary().body).toContain('5 more findings are listed below and will be shown once these are addressed.')
+    expect(rows().map(f => f.id)).toEqual(rows25.map(f => f.id))
+    expect(record().inline.compact).toMatchObject({ migrated: 'v1', refreshed: true, cap: { shown: 20, parked: ['F21', 'F22', 'F23', 'F24', 'F25'], untracked: 0 } })
+    expect(rowOf('F25')).toMatchObject({ status: 'open', body: 'Old body 24.' })
+  })
+
+  it('a comment over the limit trims and records the steps, and the next run reads the trimmed text', async () => {
+    const long = filler(20, 'LOW').map((f, i): F => ({ ...f, file: `src/${'d'.repeat(1100)}/f${i}.ts`, body: `Lead sentence ${i}. ${'x'.repeat(470)}` }))
+    world(long)
+    found = long
+    await run()
+    const rec = record().inline.compact
+    expect(summary().body.length).toBeLessThanOrEqual(32_000)
+    expect(rec.trim.steps).toEqual([7])
+    expect(rows().some(f => f.body === 'Lead sentence 19.')).toBe(true)
+    expect(rows()).toHaveLength(20)
   })
 })

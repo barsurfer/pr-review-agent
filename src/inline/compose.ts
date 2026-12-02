@@ -47,7 +47,7 @@ export function rootBody(r: RootInput): string {
   return `${first}\n\n${text}${r.fixBlock ?? ''}\n\n${buildRootMarker(r.id, r.c12, { model: r.model, build: r.build })}`
 }
 
-export interface FixPart { block: string; body: string }
+export interface FixPart { block: string; body: string; code: string }
 
 // Same acceptance rules as the legacy composer, so a proposal that would be rejected there never reaches a thread.
 export function fixPart(f: { body: string; proposal?: string; bodyWithoutFix?: string }): FixPart | undefined {
@@ -56,7 +56,7 @@ export function fixPart(f: { body: string; proposal?: string; bodyWithoutFix?: s
   if (code === null) return undefined
   const body = f.bodyWithoutFix && fixFreeContent(f.bodyWithoutFix) !== null ? f.bodyWithoutFix : f.body
   const fence = fenceFor(code, body)
-  return fence.length > MAX_FENCE ? undefined : { block: renderFixBlock(code, fence), body }
+  return fence.length > MAX_FENCE ? undefined : { block: renderFixBlock(code, fence), body, code }
 }
 
 export const inlineFooter = (identity: string, model: string | undefined, n: number, c12: string, build?: string): string =>

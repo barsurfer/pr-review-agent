@@ -7,10 +7,10 @@ import { sumAttempts, ContentFilterError } from '../llm/shared.js'
 import { renderReview, ISSUE_TYPES, SCENARIOS, type ReviewObject, type ReviewFinding, type FindingScore } from './formatter.js'
 import type { KeptFinding, FirstPassSite } from './findings-output.js'
 import {
-  REASON_CATEGORIES, DEFAULT_JUDGE_POLICY, applyJudgeDecisions, renderCandidatesForJudge, summarizeDecisions,
+  REASON_CATEGORIES, DEFAULT_JUDGE_POLICY, sanitizeCodeProposal, applyJudgeDecisions, renderCandidatesForJudge, summarizeDecisions,
   type JudgeOutput, type JudgePolicy, type JudgeOptions, type AppliedDecision, type JudgeAnomalies, type RenderJudged,
 } from './judge-decisions.js'
-import { composeJudgePrompt, QUALITY_DECISION_PROPERTIES, PROPOSAL_DECISION_PROPERTIES, PROPOSAL_CODE_DECISION_PROPERTIES, SHOWN_ANCHOR_DESCRIPTIONS } from './judge-quality.js'
+import { composeJudgePrompt, PROPOSAL_CODE, QUALITY_DECISION_PROPERTIES, PROPOSAL_DECISION_PROPERTIES, PROPOSAL_CODE_DECISION_PROPERTIES, SHOWN_ANCHOR_DESCRIPTIONS } from './judge-quality.js'
 import { stripOwnSuggestedFixes } from './suggested-fix.js'
 import { stripOwnSections } from './section-render.js'
 import { numberDiffLines, numberFileLines } from './parsers.js'
@@ -585,6 +585,22 @@ The message ends with "Fixed Claims to Confirm". They are not candidates: never 
 - "unsure" when the shown code is not enough to tell.
 A changed line near the finding is not enough on its own.`
 
+// Compact findings get a block of their own, so the TERSE limit is replaced for that review.
+export const JUDGE_COMPACT_TEXT = `## COMPACT FINDING TEXT
+
+These findings are shown one per block with room for detail. For every candidate you keep, give \`rewritten_body\`: 2-4 sentences, 250-500 characters, naming the function or variable: what is wrong, what goes wrong and for whom or when (the impact), and the input or condition that triggers it. Without \`proposal\`, end with one sentence on the fix. With \`proposal\`, \`body_without_fix\` follows the same rule without the fix. This replaces the TERSE limit of 1-3 sentences for this review. No background, no hedging, no restating the code.`
+
+const COMPACT_REWRITE_DESCRIPTION = 'For a candidate you keep: 2-4 sentences, 250-500 characters, naming the function or variable: what is wrong, the impact (what goes wrong and for whom or when) and the triggering input or condition. Without proposal, end with one sentence on the fix.'
+const COMPACT_FIX_FREE_DESCRIPTION = 'Only with proposal: the same 2-4 sentences, 250-500 characters, as rewritten_body without the fix: what is wrong, the impact and the trigger. No fix, no "should", no code snippet.'
+
+function compactTextSchema(base: Record<string, unknown>): Record<string, unknown> {
+  const schema = structuredClone(base) as { properties: { decisions: { items: { properties: Record<string, { description?: string }> } } } }
+  const props = schema.properties.decisions.items.properties
+  props.rewritten_body.description = COMPACT_REWRITE_DESCRIPTION
+  if (props.body_without_fix) props.body_without_fix.description = COMPACT_FIX_FREE_DESCRIPTION
+  return schema
+}
+
 function confirmationsSchema(base: Record<string, unknown>, ids: readonly string[]): Record<string, unknown> {
   const schema = structuredClone(base) as { properties: Record<string, unknown>; required: string[] }
   schema.properties.fixed_confirmations = {
@@ -663,8 +679,11 @@ export async function runJudge(
   const codeProposals = proposals && !!options?.codeProposals
   const composedPrompt = quality || shownAnchors || proposals ? composeJudgePrompt(getJudgePrompt(), { quality, shownAnchors, proposals, codeProposals }) : getJudgePrompt()
   const withOpen = open ? `${composedPrompt.trimEnd()}\n\n${JUDGE_OPEN_FINDINGS}\n` : composedPrompt
-  const judgePrompt = confirm ? `${withOpen.trimEnd()}\n\n${JUDGE_FIXED_CLAIMS}\n` : withOpen
-  const plainSchema = judgeOutputSchema(quality, shownAnchors, proposals, codeProposals)
+  const withClaims = confirm ? `${withOpen.trimEnd()}\n\n${JUDGE_FIXED_CLAIMS}\n` : withOpen
+  const compactText = !!options?.compactText
+  const judgePrompt = compactText ? `${withClaims.trimEnd()}\n\n${JUDGE_COMPACT_TEXT}\n` : withClaims
+  const baseSchema = judgeOutputSchema(quality, shownAnchors, proposals, codeProposals)
+  const plainSchema = compactText ? compactTextSchema(baseSchema) : baseSchema
   const schema = confirm ? confirmationsSchema(plainSchema, confirm.ids) : plainSchema
   const baseOpts = { model, maxTokens, maxRetries, effort: effort || undefined }
   const callOpts = confirm ? { ...baseOpts, tolerateMissing: ['fixed_confirmations'] } : baseOpts
@@ -733,6 +752,34 @@ export async function runFixConfirm(apiKey: string, model: string, maxRetries: n
   const schema = confirmationsSchema({ type: 'object', properties: {}, required: [], additionalProperties: false }, confirm.ids)
   const { object, usage } = await createProvider(apiKey).completeStructured<{ fixed_confirmations?: unknown }>(system, user, schema, { model, maxTokens, maxRetries, effort: effort || undefined, tolerateMissing: ['fixed_confirmations'] })
   return { confirmations: sanitizeConfirmations(object?.fixed_confirmations, confirm.ids), usage }
+}
+
+export interface FixRegenProposal { id: string; proposal: string; bodyWithoutFix?: string }
+
+const FIX_REGEN_SYSTEM = `You write suggested fixes for open findings of an earlier code review.
+
+SCOPE LOCK: use only the diff, the file contents and the findings in the message. Do not review anything else and do not report new findings. The findings are already decided: treat every one as kept, and read "rewritten_body" below as the finding text listed in the message.
+
+${PROPOSAL_CODE}`
+
+// Compact view only: one call for open findings whose fix a push removed; no proposal means no fix.
+export async function runFixRegen(apiKey: string, model: string, maxRetries: number, maxTokens: number, effort: string, diff: string, fileContexts: FileContext[], input: ConfirmInput, lineNumbers = false): Promise<{ proposals: FixRegenProposal[]; usage: LLMUsage }> {
+  const user = [renderDiff(diff, lineNumbers), ...(fileContexts.length > 0 ? [renderFileContexts(fileContexts, lineNumbers)] : []), input.block].join('\n\n')
+  const props = structuredClone(PROPOSAL_CODE_DECISION_PROPERTIES)
+  const schema = {
+    type: 'object',
+    properties: { fixes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string', enum: [...input.ids] }, ...props }, required: ['id'], additionalProperties: false } } },
+    required: ['fixes'],
+    additionalProperties: false,
+  }
+  const { object, usage } = await createProvider(apiKey).completeStructured<{ fixes?: unknown }>(FIX_REGEN_SYSTEM, user, schema, { model, maxTokens, maxRetries, effort: effort || undefined, tolerateMissing: ['fixes'] })
+  const proposals: FixRegenProposal[] = []
+  for (const r of Array.isArray(object?.fixes) ? object.fixes as Array<Record<string, unknown>> : []) {
+    if (!r || typeof r.id !== 'string' || !input.ids.includes(r.id) || proposals.some(p => p.id === r.id)) continue
+    const proposal = sanitizeCodeProposal(r.proposal)
+    if (proposal) proposals.push({ id: r.id, proposal, ...(typeof r.body_without_fix === 'string' ? { bodyWithoutFix: r.body_without_fix } : {}) })
+  }
+  return { proposals, usage }
 }
 
 export function getReplyPrompt(): string {

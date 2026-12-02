@@ -3,7 +3,8 @@ import { isTrusted } from './identity.js'
 import type { IdentityResult } from './identity.js'
 import { isInlineMarked, buildRegistry, type Registry } from './registry.js'
 import { parseAnswerMarker, parseNoteMarker, type MarkerMeta } from './markers.js'
-import { addCommit, canonical, splitState, withState } from './state.js'
+import { addCommit, canonical, resignV2, splitAnyState, withState } from './state.js'
+import { COMMENT_BUDGET } from '../review/suggested-fix.js'
 import { answerBody, noteBody, targetOf } from './replies.js'
 import type { PlannedRoot } from './plan.js'
 import type { InlineOutcome, SummaryState, ThreadEntry } from './types.js'
@@ -128,12 +129,19 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     return { ok: true, threads, reg }
   }
 
-  if (input.mode === 'review' && input.forced && input.summary.kind === 'found' && input.summary.check === 'valid' && loaded.commits.includes(head12)) {
+  if (input.mode === 'review' && input.forced && input.summary.kind === 'found' && !input.summary.inherited && input.summary.check === 'valid' && loaded.commits.includes(head12)) {
     if (await headMoved()) return stop(moved())
     const comment = input.summary.comment
-    const split = splitState(comment.body)
+    const split = splitAnyState(comment.body)
     if (!trusted(comment.authorIds) || !split) return stop('identity_mismatch')
-    const body = withState(split.above, { n: loaded.n, commits: loaded.commits.filter(c => c !== head12) }, identity.agentId)
+    const body = split.version === 2
+      ? resignV2(split, head12, identity.agentId)
+      : withState(split.above, { n: loaded.n, commits: loaded.commits.filter(c => c !== head12) }, identity.agentId)
+    // The re-sign can grow the state line; an over-budget body is never posted.
+    if (body.length > COMMENT_BUDGET) {
+      console.warn('  Forced-run checkpoint would exceed the comment budget - nothing written')
+      return stop('force_invalidate_failed')
+    }
     try {
       await adapter.editComment(prId, comment.id, body)
     } catch (err: unknown) {
@@ -303,7 +311,8 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
         return refused(err) ? 'ok' : 'uncertain'
       }
     }
-    if (current.kind === 'none') return create()
+    // The current account cannot edit a previous id's summary, so the inherited state is written into a new one.
+    if (current.kind === 'none' || current.inherited) return create()
     if (!trusted(current.comment.authorIds)) return 'identity_mismatch'
     try {
       await adapter.editComment(prId, current.comment.id, bodyFor(withHead))

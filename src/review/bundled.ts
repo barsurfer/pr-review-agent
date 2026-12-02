@@ -172,7 +172,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
     if (config.judge.model && result.review && found.high + found.medium + found.low > 0) {
       // Shown-context anchors need per-pass provenance a bundle does not carry, so only the quality flag is forwarded here.
       const open = ctx.inline?.judgeOpenFor?.(bundle.files)
-      const quality = config.judge.quality ? { quality: true } : undefined
+      const quality: JudgeOptions | undefined = inlineCompact(ctx) ? { ...(config.judge.quality ? { quality: true } : {}), compactText: true } : config.judge.quality ? { quality: true } : undefined
       const judgeTail: [number?, JudgeOptions?, { block: string }?, (boolean | 'undecided')?, ConfirmInput?] = inlineActive(ctx) ? (inlineCompact(ctx) ? [undefined, quality, open, 'undecided', confirm] : [undefined, quality, open, true]) : open ? [undefined, quality, open] : quality ? [undefined, quality] : []
       let judgeRefused = false
       try {

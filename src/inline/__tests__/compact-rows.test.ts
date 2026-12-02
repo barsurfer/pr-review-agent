@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { compactRow, ledgerEntry, ledgerLine, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, stripRecordedLines, type Finding } from '../compact-rows.js'
+import { COMPACT_OVERLAY } from '../compact-replies.js'
+import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
+import { compactRow, ledgerEntry, ledgerLine } from './compact-v1.js'
 import { stripGeneratedFooters, buildAnswerMarker } from '../markers.js'
 import { answerBody } from '../replies.js'
 import { withState } from '../state.js'
@@ -107,5 +109,30 @@ describe('state line stays the threads one', () => {
     const body = withState(`${compactRow(open)}\n\n${ledgerLine([], { ids: 1, seen: 0, dropped: 0 })}`, { n: 1, commits: ['a1b2c3d4e5f6'] }, 'acc-1')
     expect(body.trimEnd().split('\n').pop()).toMatch(/^\*inline-state v1 \| n=1 \| commits=a1b2c3d4e5f6 \| sig=[0-9a-f]{16}\*$/)
     expect(parseCompactBody(body).n).toBe(1)
+  })
+})
+
+describe('help line', () => {
+  it('is stale for a different mode, the v0.0.68 wording, or a line that should be gone', () => {
+    const body = `x\n\n${helpLine('mention')}\n\ny`
+    expect(helpIsStale(body, 'mention', true)).toBe(false)
+    expect(helpIsStale(body, 'on', true)).toBe(true)
+    expect(helpIsStale(`x\n\n${LEGACY_HELP_LINE}\n\ny`, 'mention', true)).toBe(true)
+    expect(helpIsStale(body, 'off', true)).toBe(true)
+    expect(helpIsStale(body, 'mention', false)).toBe(true)
+    expect(helpIsStale('x\n\ny', 'off', true)).toBe(false)
+  })
+
+  it('gives each mode an example and the undo phrase', () => {
+    for (const m of ['on', 'mention'] as const) expect(helpLine(m)).toContain('e.g. "F1 is intended because …". To undo, say "F1 still applies".')
+    expect(helpLine('on')).not.toContain('@mention')
+  })
+})
+
+describe('compact reply overlay', () => {
+  it('bans disputing a recorded decision and keeps the shared reply prompt apart', () => {
+    expect(COMPACT_OVERLAY).toContain('Never write "I disagree"')
+    expect(COMPACT_OVERLAY).not.toContain('You may disagree')
+    expect(COMPACT_OVERLAY).toContain('For the human reviewer:')
   })
 })

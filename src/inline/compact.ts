@@ -45,7 +45,6 @@ export interface Answer { id: string; body: string }
 export function applyDecision(f: Finding, d: { action: 'ignored' | 'reopened'; by: string; quote: string }, completed: number): boolean {
   if (d.action === 'ignored' && isOpen(f)) {
     Object.assign(f, { status: 'ignored', by: d.by, closed: completed, reason: d.quote })
-    delete f.body
     return true
   }
   if (d.action === 'reopened' && (isClosed(f) || f.status === 'ignored')) {
@@ -138,6 +137,11 @@ export function gateClaims(input: GateInput): GateResult[] {
 }
 
 const fenceOf = (text: string): string => '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(m => m.length + 1)))
+
+export function regenBlock(rows: readonly Finding[]): string {
+  const parts = rows.map(r => `### ${r.id} · ${r.severity} · ${where(r).replace(/ · $/, '')}\n${sanitizeTitle(r.title ?? '')}: ${oneLine(r.body ?? '')}`)
+  return ['## Open Findings to Fix', 'Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.', ...parts].join('\n')
+}
 
 export function confirmBlock(accepted: ReadonlyArray<{ row: Finding; evidence: string; section: string; base: string }>): string {
   const parts = accepted.map(({ row, evidence, section, base }) => {

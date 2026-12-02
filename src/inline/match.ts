@@ -116,6 +116,8 @@ export function createDeltaMapper(fetchDelta: (base: string, head: string) => Pr
   }
   return {
     async map(file, lines, base) {
+      // A row with no known base has no revision to map from.
+      if (!base) return null
       if (base === head) {
         const r = parseLineRange(lines)
         return { file, ...(r ? { line: r.start, end: r.end } : {}), g: 0, changed: false }
