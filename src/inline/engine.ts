@@ -655,11 +655,12 @@ class Engine implements InlineEngine {
   }
 
   private async write(ctx: ReviewContext, deps: InlineDeps, parts: Pick<WriteInput, 'mode' | 'nextN' | 'roots' | 'rootText' | 'answers' | 'notes' | 'buildSummary' | 'coveredByOpen' | 'keepState' | 'writeAlways'>): Promise<WriteResult> {
+    // The compact view never names the model; old markers that carry one still parse.
     const s = this.s!
     try {
       return await writeInline({
         adapter: this.adapter, prId: ctx.prId, head: s.head, identity: s.identity, dryRun: ctx.dryRun, forced: forced(ctx),
-        summary: s.reg.summary, entries: s.reg.entries, markHeadChecked: () => deps.markHeadChecked(ctx), answerMeta: { model: hidden('model') ? undefined : config.reply.model || config.anthropic.model, build: this.buildId() }, ...parts,
+        summary: s.reg.summary, entries: s.reg.entries, markHeadChecked: () => deps.markHeadChecked(ctx), answerMeta: { model: this.compact || hidden('model') ? undefined : config.reply.model || config.anthropic.model, build: this.buildId() }, ...parts,
       })
     } catch (err: unknown) {
       if (err instanceof InlineWriteError) {

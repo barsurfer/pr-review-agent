@@ -89,6 +89,10 @@ describe('marker suffix', () => {
     expect(parseAnswerMarker('*Answer on F7 | through 12*')).toEqual({ target: 'F7', through: '12' })
   })
 
+  it('an old compact answer marker that carries the model still reads as covering the question', () => {
+    expect(parseAnswerMarker('*Answer on summary | through 12 | claude-haiku-5-5 | Build d15c640-dirty*')).toEqual({ target: 'summary', through: '12', model: 'claude-haiku-5-5', build: 'd15c640-dirty' })
+  })
+
   it('omits the build when there is none, and the whole suffix with neither', () => {
     expect(buildRootMarker('F1', C, { model: 'm' })).toBe(`*Finding F1 | opened at ${C} | m*`)
     expect(parseRootMarker(buildRootMarker('F1', C, { model: 'm' }))).toEqual({ id: 'F1', openedAt: C, model: 'm' })
