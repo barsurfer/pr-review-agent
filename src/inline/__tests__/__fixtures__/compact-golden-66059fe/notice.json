@@ -151,7 +151,17 @@
             "dropped": 0,
             "unlisted": 0,
             "fixed_claims": [],
-            "decisions": []
+            "decisions": [],
+            "cap": {
+              "limit": 20,
+              "shown": 0,
+              "parked": [],
+              "untracked": 0
+            },
+            "trim": {
+              "steps": [],
+              "retired": []
+            }
           },
           "outcome": "written"
         },
@@ -173,9 +183,9 @@
           }
         },
         {
-          "system": "3c4bdfdaba163339",
+          "system": "d13fcbe696900c16",
           "user": "a50e54b6a1ec4118",
-          "schema": "40f6be83e39a3172",
+          "schema": "3e8fc11790e5b953",
           "opts": {
             "model": "claude-haiku-5-5",
             "maxTokens": 64000,
@@ -235,7 +245,7 @@
         "force": "off",
         "prompt_source": "repo",
         "prompt_hash": "10052f24e175",
-        "judge_prompt_hash": "3c4bdfdaba16",
+        "judge_prompt_hash": "d13fcbe69690",
         "judge_status": "succeeded",
         "verdict_score": 70,
         "computed_score": 88,
@@ -375,7 +385,17 @@
             "dropped": 0,
             "unlisted": 0,
             "fixed_claims": [],
-            "decisions": []
+            "decisions": [],
+            "cap": {
+              "limit": 20,
+              "shown": 1,
+              "parked": [],
+              "untracked": 0
+            },
+            "trim": {
+              "steps": [],
+              "retired": []
+            }
           },
           "outcome": "written"
         },
@@ -393,12 +413,12 @@
       "authorIds": [
         "acc-1"
       ],
-      "body": "### Review findings\n\n*Mention this bot in a reply to ask about a finding or to say you will not change it.*\n\n**Findings**\n\n- F1 · **HIGH – Pool leaks connections** (`src/one.ts:5@bbbbbbbbbbbb`) · found in review 1\n  Connections are never released.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n- Review 2 · bbbbbbbbbbbb · 1 finding · 1 new · 1 open\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=1*\n\n*inline-state v1 | n=2 | commits=a1b2c3d4e5f6,bbbbbbbbbbbb | sig=e6e88efb3aac28ff*"
+      "body": "### Review findings\n\n*Reply here and @mention this bot to ask about a finding or to skip it, e.g. \"F1 is intended because …\". To undo, say \"F1 still applies\". Without a mention the bot does not answer or change anything.*\n\n#### F1 · HIGH – Pool leaks connections\n`src/one.ts:5` · found in review 1 · bbbbbbb\n\n  Connections are never released.\n\n*AI-generated findings; a human reviewer makes the final call.*\n\n---\n\n**Review history**\n\n- Review 1 · a1b2c3d · review not completed (content filter)\n- Review 2 · bbbbbbb · 1 new · 1 open\n\n*inline-state v2 n=2 c=a1b2c3d4e5f6,bbbbbbbbbbbb o=bbbbbbbbbbbb:F1 i=1 chk=309ca2a722ec2094*"
     }
   ],
   "edits": [
-    "### Review findings\n\n*Review not completed: content filter*\n\n**Automated review not completed**\n\nThe review model's safety filters declined to process this pull request, so no review was produced. This usually happens when a change includes code that resembles security-sensitive behaviour, for example collecting credentials from browser storage or replaying authentication headers.\n\nPlease take a look at those areas and consider a different approach, such as authenticating through the API layer or test fixtures. The next push will be reviewed again.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=0*\n\n*inline-state v1 | n=1 | commits=a1b2c3d4e5f6 | sig=9f89f6459bc70c29*",
-    "### Review findings\n\n*Mention this bot in a reply to ask about a finding or to say you will not change it.*\n\n**Findings**\n\n- F1 · **HIGH – Pool leaks connections** (`src/one.ts:5@bbbbbbbbbbbb`) · found in review 1\n  Connections are never released.\n\n### Review History\n- Review 1 · a1b2c3d4e5f6 · review not completed (content filter)\n- Review 2 · bbbbbbbbbbbb · 1 finding · 1 new · 1 open\n\n*\"This verdict is opinionated and must be validated by a human reviewer.\"*\n\n*inline-ledger v1 | ids=1*\n\n*inline-state v1 | n=2 | commits=a1b2c3d4e5f6,bbbbbbbbbbbb | sig=e6e88efb3aac28ff*"
+    "### Review findings\n\n*Review not completed: content filter*\n\n**Automated review not completed**\n\nThe review model's safety filters declined to process this pull request, so no review was produced. This usually happens when a change includes code that resembles security-sensitive behaviour, for example collecting credentials from browser storage or replaying authentication headers.\n\nPlease take a look at those areas and consider a different approach, such as authenticating through the API layer or test fixtures. The next push will be reviewed again.\n\n---\n\n**Review history**\n\n- Review 1 · a1b2c3d · review not completed (content filter)\n\n*inline-state v2 n=1 c=a1b2c3d4e5f6 i=0 chk=92972af9e8c883a6*",
+    "### Review findings\n\n*Reply here and @mention this bot to ask about a finding or to skip it, e.g. \"F1 is intended because …\". To undo, say \"F1 still applies\". Without a mention the bot does not answer or change anything.*\n\n#### F1 · HIGH – Pool leaks connections\n`src/one.ts:5` · found in review 1 · bbbbbbb\n\n  Connections are never released.\n\n*AI-generated findings; a human reviewer makes the final call.*\n\n---\n\n**Review history**\n\n- Review 1 · a1b2c3d · review not completed (content filter)\n- Review 2 · bbbbbbb · 1 new · 1 open\n\n*inline-state v2 n=2 c=a1b2c3d4e5f6,bbbbbbbbbbbb o=bbbbbbbbbbbb:F1 i=1 chk=309ca2a722ec2094*"
   ],
   "calls": [
     "head",
