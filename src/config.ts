@@ -75,12 +75,13 @@ export function modelContextWindow(model: string): number {
 
 // Which LLM backend the reviewer/judge use; the seam (src/llm/provider.ts) makes a second provider
 // a new impl, not a re-plumb. Anthropic is the native SDK; OpenRouter is the OpenAI-compatible gateway.
-const llmProvider = optional('LLM_PROVIDER', 'anthropic') as 'anthropic' | 'openrouter'
+const llmProvider = optional('LLM_PROVIDER', 'anthropic') as 'anthropic' | 'openrouter' | 'codex-cli'
 
 // OpenRouter prefers OPENROUTER_API_KEY, else reuses a non-empty ANTHROPIC_API_KEY slot (warned) so a
 // run can use a registered bench/CI secret slot that only exposes that name. Anthropic keeps the exact
 // ANTHROPIC_API_KEY throw that the entrypoint test and ReviewBench fail-safe rely on.
-function resolveLlmApiKey(provider: 'anthropic' | 'openrouter'): string {
+function resolveLlmApiKey(provider: 'anthropic' | 'openrouter' | 'codex-cli'): string {
+  if (provider === 'codex-cli') return ''
   if (provider !== 'openrouter') return required('ANTHROPIC_API_KEY')
   const key = optional('OPENROUTER_API_KEY', '')
   if (key) return key

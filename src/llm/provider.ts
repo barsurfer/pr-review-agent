@@ -3,6 +3,7 @@
 import { config } from '../config.js'
 import { AnthropicProvider } from './anthropic-provider.js'
 import { OpenRouterProvider } from './openrouter-provider.js'
+import { CodexCliProvider } from './codex-cli-provider.js'
 import type { LLMProvider } from './shared.js'
 
 export type { LLMProvider, LLMUsage, LLMOptions, UserPart, ContentFilterSignal } from './shared.js'
@@ -15,7 +16,9 @@ export function createProvider(apiKey: string): LLMProvider {
       return new AnthropicProvider(apiKey)
     case 'openrouter':
       return new OpenRouterProvider(apiKey)
+    case 'codex-cli':
+      return new CodexCliProvider()
     default:
-      throw new Error(`Unknown LLM_PROVIDER "${config.llmProvider}" (supported: anthropic, openrouter)`)
+      throw new Error(`Unknown LLM_PROVIDER "${config.llmProvider}" (supported: anthropic, openrouter, codex-cli)`)
   }
 }

@@ -406,8 +406,9 @@ All credentials and settings are provided via environment variables.
 |----------|---------|-------------|
 | `VCS_PROVIDER` | `bitbucket` | Which VCS adapter to use — `bitbucket` (production), `azure`/`github` (experimental); `gitlab` is not implemented (from 0.0.46 it exits 1 at startup) |
 | `BITBUCKET_BASE_URL` | `https://api.bitbucket.org/2.0` | Bitbucket Cloud API base URL (Server/DC is not supported — different v1 API; can also use `--vcs-base-url`) |
-| `LLM_PROVIDER` | `anthropic` | Model backend: `anthropic` or `openrouter` (see [OpenRouter](#openrouter-optional-model-backend)) |
+| `LLM_PROVIDER` | `anthropic` | Model backend: `anthropic`, `openrouter` (see [OpenRouter](#openrouter-optional-model-backend)) or `codex-cli` (local Codex login via `scripts/local-review.mjs`, no key) |
 | `OPENROUTER_API_KEY` | — | Used when `LLM_PROVIDER=openrouter`; falls back to the `ANTHROPIC_API_KEY` slot if unset |
+| `CLI_REPO_DIR` / `CODEX_CLI_PATH` / `CLI_CALL_TIMEOUT_SECONDS` / `CLI_IDLE_TIMEOUT_SECONDS` / `CLI_DEBUG_DIR` | — / `codex` / `1200` / `300` / — | `codex-cli` only: repo checkout the calls run in, Codex binary, per-attempt timeout, no-event stall watchdog (kill + one retry, `0` = off), folder for per-call prompt/event/stderr logs |
 | `OPENROUTER_BASE_URL` / `OPENROUTER_REFERER` / `OPENROUTER_TITLE` | `https://openrouter.ai/api/v1` / repo URL / `pr-review-agent` | OpenRouter endpoint and attribution headers (`HTTP-Referer` / `X-OpenRouter-Title`); referer must be non-empty to appear in the dashboard |
 | `CLAUDE_MODEL` | `claude-haiku-4-5-20251001` | Reviewer model ID (an OpenRouter slug when `LLM_PROVIDER=openrouter`) |
 | `MAX_RETRIES` | `3` | Max retries on 429/5xx errors (exponential backoff) |
