@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { beforeAll, afterAll } from 'vitest'
+import { afterAll } from 'vitest'
 import { spawnSync } from 'child_process'
 import { spawn, type ChildProcess } from 'child_process'
 import { mkdtempSync } from 'fs'
@@ -17,10 +17,14 @@ const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli')
 const INDEX = fileURLToPath(new URL('../index.ts', import.meta.url))
 const TIMEOUT = 60_000
 
+const runCliDirs = new Set<string>()
+
 function runCli(args: string[], extraEnv: Record<string, string> = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'pr-agent-cli-'))
+  runCliDirs.add(cwd)
   const result = spawnSync(process.execPath, [TSX_CLI, INDEX, '--repo-slug', 'r', '--pr-id', '1', '--dry-run', '--log-usage', 'false', ...args], {
     // A fresh cwd keeps the repo's .env away from dotenv; the unroutable base URL turns any VCS call into a fast exit 1.
-    cwd: mkdtempSync(join(tmpdir(), 'pr-agent-cli-')),
+    cwd,
     encoding: 'utf-8',
     env: {
       ...process.env,
@@ -310,14 +314,8 @@ async function runAgainstPr(pr: { source: string; target: string }, args: string
   }
 }
 
-// runCli predates temp-dir cleanup, so the dirs this file leaves behind are removed once it finishes.
-const tempDirsBefore = new Set<string>()
-beforeAll(() => { for (const d of readdirSync(tmpdir())) if (d.startsWith('pr-agent-cli-')) tempDirsBefore.add(d) })
-afterAll(() => {
-  for (const d of readdirSync(tmpdir())) {
-    if (d.startsWith('pr-agent-cli-') && !tempDirsBefore.has(d)) rmSync(join(tmpdir(), d), { recursive: true, force: true, maxRetries: 5 })
-  }
-})
+// Only runCli's own dirs: a prefix sweep also deleted dirs of a concurrent test run in another checkout, which fails with EBUSY.
+afterAll(() => { for (const d of runCliDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
 
 describe('CLI branch-list overrides (src/index.ts)', () => {
   const FEATURE_TO_MAIN = { source: 'feature/x', target: 'main' }
