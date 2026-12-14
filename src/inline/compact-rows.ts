@@ -142,13 +142,34 @@ export function parkedRow(f: Finding, s: RowStyle): string {
   return `- ${f.id} · ${sevTitle(f, s)}${where} · found in review ${f.found}${statusText(f, s)}${was} · not listed (limit ${OPEN_CAP})`
 }
 
-export function firstSentence(t: string, max: number): string {
-  const s = (/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t)
+// A gist cut mid-word ("throws a Ty…") reads like a glitch, so it ends at the last whole word.
+export function wordCut(s: string, max: number): string {
   if (s.length <= max) return s
-  // A gist cut mid-word ("throws a Ty…") reads like a glitch, so it ends at the last whole word.
   const head = s.slice(0, max - 1)
   const space = head.lastIndexOf(' ')
   return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + '…'
+}
+
+export const firstSentence = (t: string, max: number): string => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max)
+
+export const SUMMARY_LEAD = '**Summary:** '
+export const SUMMARY_MAX = 600
+// One line under a fixed bold lead keeps model text from ever starting like a row, a heading or a state line.
+export const cleanSummary = (t: string): string => wordCut(oneLine(t).replace(/`{3,}|~{3,}/g, '`'), SUMMARY_MAX)
+export const summaryLine = (text: string, s: RowStyle): string => `${SUMMARY_LEAD}${s.clean(text)}`
+
+// The judged text opens with `### Summary`; its body is the only part the compact view shows.
+// A bundled review prefixes the merged summary with a count and a label per bundle, which is noise next to the findings.
+export function judgedSummary(text: string): string {
+  const body = /(?:^|\n)### Summary[ \t]*\r?\n([\s\S]*?)(?=\r?\n### |\s*$)/.exec(text)?.[1] ?? ''
+  return body.split(/\r?\n/).filter(l => !/^Large PR reviewed in \d+ bundle\(s\)\.\s*$/.test(l)).map(l => l.replace(/^- \*\*.+?\*\*: /, '')).join('\n').trim()
+}
+
+// Only the first line under the header counts, so a body without it (setting off, notice) carries nothing.
+export function parseSummaryLine(body: string): string | undefined {
+  const lines = body.replace(/\r\n/g, '\n').split('\n').filter(l => l.trim() !== '')
+  if (lines[0]?.trimEnd() !== COMPACT_HEADER || !lines[1]?.startsWith(SUMMARY_LEAD)) return undefined
+  return lines[1].slice(SUMMARY_LEAD.length).replace(/\u200b/g, '').trim() || undefined
 }
 
 // The full text is already in the findings list while a row is open; a note only has to let a returning row say what it was about.

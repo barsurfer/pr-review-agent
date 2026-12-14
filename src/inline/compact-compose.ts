@@ -1,7 +1,7 @@
 import { CONTENT_FILTER_MARKER, CONTENT_FILTER_NOTICE_TEXT, PARTIAL_FILTER_LINE } from '../review/content-filter.js'
 import { COMMENT_BUDGET, MAX_FENCE, blocksStandAlone, fenceFor, hasUnclosedFence, renderFixBlock } from '../review/suggested-fix.js'
 import type { SummaryFooter } from '../vcs/adapter.js'
-import { COMPACT_HEADER, DISCLAIMER, NOTES_HEADING, OPEN_CAP, PARKED_HEADING, untrackedLine, byRank, closedRow, defangHtml, firstSentence, helpLine, hiddenLine, historyWithCounts, isClosed, isOpen, noteLine, openBlock, parkedRow, type Finding, type HelpMode, type LedgerState, type RowStyle } from './compact-rows.js'
+import { COMPACT_HEADER, DISCLAIMER, NOTES_HEADING, OPEN_CAP, PARKED_HEADING, untrackedLine, byRank, closedRow, defangHtml, firstSentence, helpLine, summaryLine, cleanSummary, hiddenLine, historyWithCounts, isClosed, isOpen, noteLine, openBlock, parkedRow, type Finding, type HelpMode, type LedgerState, type RowStyle } from './compact-rows.js'
 import { lastNonEmptyLine } from './markers.js'
 import { MAX_HISTORY, capHistory, historyLine } from './rows.js'
 import { canonical, withStateV2, type StateFields } from './state.js'
@@ -22,7 +22,7 @@ export type FooterForm = SummaryFooter
 export const DEFAULT_FOOTER: FooterForm = { history: 'plain', state: 'visible' }
 
 // Record step numbers: 1-11 follow the spec ladder, 12-14 are T1-T3, 15-16 and 18 are the state budget, 17 is the counts-only last resort.
-export const STEP = { history: 1, notesFixed: 2, notesIgnored: 3, retireFixed: 4, fixLow: 5, fixMedium: 6, shortLow: 7, shortMedium: 8, retireIgnored: 9, notesParked: 10, fixHigh: 11, parkMore: 12, dropParkedNotes: 13, retireParked: 14, stateRetire: 15, stateToU: 16, minimal: 17, stateOpened: 18 } as const
+export const STEP = { history: 1, notesFixed: 2, notesIgnored: 3, retireFixed: 4, fixLow: 5, fixMedium: 6, shortLow: 7, shortMedium: 8, retireIgnored: 9, notesParked: 10, fixHigh: 11, parkMore: 12, dropParkedNotes: 13, retireParked: 14, stateRetire: 15, stateToU: 16, minimal: 17, stateOpened: 18, summary: 19 } as const
 
 export interface CompactInput {
   findings: readonly Finding[]
@@ -41,6 +41,7 @@ export interface CompactInput {
   help?: HelpMode | false
   footer?: FooterForm
   fixes?: boolean
+  summary?: string
 }
 
 export interface FixStats { rendered: number; fresh: number; carried: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
@@ -52,9 +53,11 @@ export interface CompactComposed {
   cap: { limit: number; shown: number; parked: string[]; untracked: number }
   trim: { steps: number[]; retired: string[] }
   fixes?: FixStats
+  summary?: true
 }
 
 interface Layout {
+  summary: 0 | 1 | 2
   history: number
   notesFixed: number
   notesIgnored: number
@@ -74,7 +77,7 @@ interface Layout {
   minimal: boolean
 }
 
-type Counted = Exclude<keyof Layout, 'history' | 'dropParkedNotes' | 'openToU' | 'openedLevel' | 'minimal'>
+type Counted = Exclude<keyof Layout, 'summary' | 'history' | 'dropParkedNotes' | 'openToU' | 'openedLevel' | 'minimal'>
 
 interface Rendered extends CompactComposed { stateLen: number; above: string; plain: string; drawn: Finding[]; fenceTooLong: boolean }
 
@@ -125,6 +128,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
   const footer = input.footer ?? DEFAULT_FOOTER
   const prior = input.retired ?? { fixed: 0, ignored: 0 }
   const allDrawable = input.findings.filter(drawable)
+  const summary = input.summary && !input.notice ? cleanSummary(input.summary) : ''
   const style: RowStyle = { details: true, clean: footer.history === 'details' ? defangHtml : t => t }
   // Retired and untracked findings keep their numbers below i, so an id is never reused.
   const maxK = Math.max(input.ledger.ids, ...input.findings.map(f => f.k))
@@ -132,7 +136,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
 
   const render = (layout: Layout): Rendered => {
     // The last resort lists nothing and keeps only counts and the state, so it can never outgrow the budget.
-    const l: Layout = layout.minimal ? { ...layout, retireFixed: Infinity, retireIgnored: Infinity, parkMore: OPEN_CAP, retireParked: Infinity, history: 0 } : layout
+    const l: Layout = layout.minimal ? { ...layout, summary: 2 as const, retireFixed: Infinity, retireIgnored: Infinity, parkMore: OPEN_CAP, retireParked: Infinity, history: 0 } : layout
     const closed = allDrawable.filter(isClosed).sort(byK)
     const ignored = allDrawable.filter(f => f.status === 'ignored').sort(byK)
     const goneRows = [...closed.slice(0, l.retireFixed), ...ignored.slice(0, l.retireIgnored)]
@@ -195,10 +199,12 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
     const wrapped = footer.history === 'details' ? `<details><summary>Review history</summary>\n\n${area}\n\n</details>` : `---\n\n**Review history**\n\n${area}`
 
     const anyRows = openAll.length - droppedParked.length + keptClosed.length + keptIgnored.length > 0 || hidden > 0
+    const summaryText = l.summary === 0 ? summary : l.summary === 1 ? firstSentence(summary, SHORT_EXPLANATION) : ''
     const head = [
       COMPACT_HEADER,
       input.notice ? CONTENT_FILTER_MARKER : '',
       input.notice ? CONTENT_FILTER_NOTICE_TEXT : '',
+      summaryText ? summaryLine(summaryText, style) : '',
       anyRows && input.help !== false ? helpLine(input.help ?? 'mention') : '',
     ].filter(Boolean)
     const headLen = head.length
@@ -217,7 +223,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
     // The signature covers every line above the state line, fix blocks included, so it is made over the final text.
     const body = withStateV2(above, state, input.agentId, footer.state)
     return {
-      body, above, plain, drawn, fenceTooLong, collapsed: gone.size, retired, stateLen: lastNonEmptyLine(body).length,
+      ...(summaryText ? { summary: true as const } : {}), body, above, plain, drawn, fenceTooLong, collapsed: gone.size, retired, stateLen: lastNonEmptyLine(body).length,
       cap: { limit: OPEN_CAP, shown: shown.length, parked: parked.map(f => f.id), untracked },
       trim: { steps: [], retired: [...goneRows, ...droppedParked].map(f => f.id).sort(byId) },
     }
@@ -225,7 +231,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
 
   const fits = (c: Rendered): boolean => c.body.length <= BODY_BUDGET
   const stateFits = (c: Rendered): boolean => c.stateLen <= STATE_BUDGET
-  let layout: Layout = { history: MAX_HISTORY, notesFixed: 0, notesIgnored: 0, retireFixed: 0, fixLow: 0, fixMedium: 0, fixHigh: 0, shortLow: 0, shortMedium: 0, retireIgnored: 0, notesParked: 0, parkMore: 0, dropParkedNotes: false, retireParked: 0, openToU: false, openedLevel: 0, minimal: false }
+  let layout: Layout = { summary: 0, history: MAX_HISTORY, notesFixed: 0, notesIgnored: 0, retireFixed: 0, fixLow: 0, fixMedium: 0, fixHigh: 0, shortLow: 0, shortMedium: 0, retireIgnored: 0, notesParked: 0, parkMore: 0, dropParkedNotes: false, retireParked: 0, openToU: false, openedLevel: 0, minimal: false }
   let out = render(layout)
   // Every counted rung only grows, so the smallest count that satisfies the check is found by bisection.
   const widen = (key: Counted, max: number, ok: (c: Rendered) => boolean): boolean => {
@@ -277,7 +283,9 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
       layout = { ...before, dropParkedNotes: true }
       return widen('parkMore', maxPark, fits)
     }
+    const shortSummary = firstSentence(summary, SHORT_EXPLANATION)
     const ladder: Array<{ keys: Array<keyof Layout>; run: () => boolean; skip?: boolean }> = [
+      { keys: ['summary'], skip: !summary, run: () => (shortSummary !== summary && step({ summary: 1 }, fits)) || step({ summary: 2 }, fits) },
       { keys: ['history'], skip: historyLines <= MIN_HISTORY, run: () => step({ history: MIN_HISTORY }, fits) },
       { keys: ['notesFixed'], run: () => widen('notesFixed', closedNoted, fits) },
       { keys: ['notesIgnored'], run: () => widen('notesIgnored', ignoredNoted, fits) },
@@ -303,7 +311,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
   const candidates = input.fixes ? openAll.slice(0, out.cap.shown).filter(f => f.fix).length : 0
   const stats: FixStats = { rendered: out.drawn.length, fresh: out.drawn.filter(f => !f.fix!.carried).length, carried: out.drawn.filter(f => f.fix!.carried).length, trimmed: candidates - out.drawn.length }
   const flagged = input.fixes ? { fixes: stats } : {}
-  const result: CompactComposed = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged }
+  const result: CompactComposed = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...(out.summary ? { summary: true as const } : {}) }
   if (out.drawn.length === 0) return { out: result }
   if (out.fenceTooLong) return { out: result, fallback: 'fence' }
   // The state line is signed and posted in canonical form, so the blocks are compared in that form too.

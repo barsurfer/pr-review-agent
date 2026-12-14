@@ -42,6 +42,13 @@ function trueUnlessFalse(name: string): boolean {
   return true
 }
 
+// Only `true` (trimmed) turns it on, so CI passing an empty or mistyped value never enables it.
+function falseUnlessTrue(name: string): boolean {
+  const value = optional(name, '').trim()
+  if (value !== '' && value !== 'true' && value !== 'false') console.warn(`${name}=${value} is not true or false - using the default (false)`)
+  return value === 'true'
+}
+
 // Anything but `compact` means threads, so a typo can never move a PR onto the new view.
 function parseInlineView(value: string): 'threads' | 'compact' {
   const v = value.trim().toLowerCase()
@@ -241,6 +248,7 @@ export const config = {
     inlineAgentAccountId: optional('AGENT_ACCOUNT_ID', '').trim(),
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
     inlineView: parseInlineView(optional('INLINE_VIEW', '')),
+    compactSummary: falseUnlessTrue('COMPACT_SUMMARY'),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',
     todoScan: optional('ENABLE_TODO_SCAN', 'true') !== 'false',
