@@ -29,7 +29,7 @@ import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutco
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
 import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
-import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
+import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
 import { sanitizeBodyWithoutFix } from '../review/judge-decisions.js'
@@ -143,6 +143,7 @@ interface CompactSession {
   // 'all' keeps every carried fix, 'delta' those whose file the delta left alone, 'none' none.
   carry: 'all' | 'delta' | 'none'
   fixRejected: number
+  summary?: string
 }
 
 interface ClaimState { row: Finding; evidence: string; section: string; path: string; verdict?: FixConfirmation['verdict'] | 'missing' }
@@ -176,6 +177,7 @@ interface RunSource {
   notice?: boolean
   sections?: SectionBlock[]
   compact?: { label?: string; noClaims?: boolean }
+  summary?: string
 }
 
 const lineString = (m: Mapped): string | undefined =>
@@ -462,7 +464,9 @@ class Engine implements InlineEngine {
     if (this.cs && config.judge.suggestedFixes) this.cs.fixRejected = reported.filter((f, i) => 'proposal' in f && f.proposal && !found[i].fix).length
     if (this.compact) {
       finalizeContextSections(ctx, this.openAnchors ?? [], false)
-      return this.writeRun(ctx, deps, { plain: '', findings: found, todoSection: '', historyText: () => '', ...(ctx.declinedBundles ? { declined: true } : {}) })
+      // A quiet run reviewed nothing, so it leaves the summary unset and the previous text is carried.
+      const summary = quiet ? undefined : judgedSummary(guard?.ok ? guard.cleaned : ctx.reviewText ?? '')
+      return this.writeRun(ctx, deps, { plain: '', findings: found, todoSection: '', historyText: () => '', ...(summary !== undefined ? { summary } : {}), ...(ctx.declinedBundles ? { declined: true } : {}) })
     }
     const carry = this.s!.carry
     const sections = finalizeContextSections(ctx, [...(this.openAnchors ?? []), ...(quiet ? this.carriedAnchors : [])], false)
@@ -779,7 +783,7 @@ class Engine implements InlineEngine {
       identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
       ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseCompactHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
     }
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0 }
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
     if (this.cs.carry === 'none') for (const f of parsed.findings) delete f.fix
     this.openAnchors = parsed.findings.filter(f => isOpen(f) && f.file).map(f => ({ file: f.file!, ...(f.lines ? { lines: f.lines } : {}) }))
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
@@ -1086,6 +1090,8 @@ class Engine implements InlineEngine {
     const helpMode = replyModeFor('compact', config.reply.mode)
     // Untracked findings have no identity, so a re-report replaces the old count (summing would count the same finding twice); a delta run that reports none keeps it.
     const untracked = o.refresh || o.src?.compact?.noClaims ? cs.untracked : cs.untrackedRun > 0 || !cs.delta ? cs.untrackedRun : cs.untracked
+    // An empty fresh summary still wins over the carried one, so only an unset value falls back.
+    const summary = config.review.compactSummary && !o.src?.notice ? o.src?.summary ?? cs.summary : undefined
     const composed = composeCompact({
       findings: rows, untracked, ledger: { ...cs.ledger, seen }, history: s.history, historyText: o.src?.compact?.label ?? text(o.newIds.size),
       head12: o.refresh ? cs.lastHead : s.head12, baseDefault: o.refresh ? cs.defaultBase : s.head12, retired: cs.retired, state, agentId: s.identity.agentId,
@@ -1093,7 +1099,10 @@ class Engine implements InlineEngine {
       ...(o.src?.notice ? { notice: true } : {}), ...(o.src?.declined ? { declined: true } : {}), ...(o.refresh ? { refresh: true } : {}),
       help: helpMode === 'off' ? false : helpMode,
       ...(config.judge.suggestedFixes ? { fixes: true } : {}),
+      ...(summary ? { summary } : {}),
     })
+    if (composed.summary) rec.summary = true
+    else delete rec.summary
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected }
     const trimmedNew = o.refresh ? 0 : composed.trim.retired.filter(id => o.newIds.has(id)).length
     // Cap-untracked findings are unlisted too but were never in newIds, so only trimmed ones come off `new`.

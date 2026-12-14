@@ -37,6 +37,7 @@ export interface CompactRecord {
   thread_full?: true
   salvaged?: true
   refreshed?: true
+  summary?: true
   migrated?: 'v1'
   state_invalid?: string
   cap?: { limit: number; shown: number; parked: string[]; untracked: number }
