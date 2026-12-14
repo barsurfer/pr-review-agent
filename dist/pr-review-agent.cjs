@@ -36294,6 +36294,11 @@ function trueUnlessFalse(name) {
   console.warn(`${name}=${value} is not true or false - using the default (true)`);
   return true;
 }
+function falseUnlessTrue(name) {
+  const value = optional(name, "").trim();
+  if (value !== "" && value !== "true" && value !== "false") console.warn(`${name}=${value} is not true or false - using the default (false)`);
+  return value === "true";
+}
 function parseInlineView(value) {
   const v = value.trim().toLowerCase();
   if (v === "compact") return "compact";
@@ -36463,6 +36468,7 @@ var config = {
     inlineAgentAccountId: optional("AGENT_ACCOUNT_ID", "").trim(),
     inlineHide: parseInlineHide(optional("INLINE_HIDE", "")),
     inlineView: parseInlineView(optional("INLINE_VIEW", "")),
+    compactSummary: falseUnlessTrue("COMPACT_SUMMARY"),
     maxFindings: parseInt(optional("MAX_FINDINGS", "0"), 10),
     // 0 = unlimited
     splitCheck: optional("ENABLE_SPLIT_CHECK", "true") !== "false",
@@ -45616,6 +45622,8 @@ var CHILD_ENV = /* @__PURE__ */ new Set([
   "SSL_CERT_FILE",
   "NODE_EXTRA_CA_CERTS"
 ]);
+var LOCKDOWN_ARGS = ["--ignore-user-config", "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0"];
+var WINDOWS_SANDBOX_ARGS = ["-c", 'windows.sandbox="mxc"'];
 var CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
 var DEFAULT_TIMEOUT_SECONDS = 1200;
 var DEFAULT_IDLE_SECONDS = 300;
@@ -45759,7 +45767,7 @@ ${flatten(user)}
       const emptyDir = (0, import_path70.join)(dir, "cwd");
       (0, import_fs2.mkdirSync)(emptyDir);
       const lastMessage = (0, import_path70.join)(dir, "last-message.txt");
-      const args = ["exec", "-s", "read-only", "-C", repoDir || emptyDir, "-m", opts2.model];
+      const args = ["exec", "-s", "read-only", ...this.platform === "win32" ? WINDOWS_SANDBOX_ARGS : [], ...LOCKDOWN_ARGS, "-C", repoDir || emptyDir, "-m", opts2.model];
       if (strictSchema) {
         const schemaFile = (0, import_path70.join)(dir, "schema.json");
         (0, import_fs2.writeFileSync)(schemaFile, JSON.stringify(strictSchema));
@@ -49187,7 +49195,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs5.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.70";
+    if (true) return "0.0.71";
     return "unknown";
   }
 }
@@ -49199,7 +49207,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "69d6196";
+    if (true) return "14e5d09";
     return "unknown";
   }
 }
@@ -50849,12 +50857,25 @@ function parkedRow(f, s) {
   const was = f.was ? ` \xB7 was ${f.was} (ignored)` : "";
   return `- ${f.id} \xB7 ${sevTitle(f, s)}${where3} \xB7 found in review ${f.found}${statusText(f, s)}${was} \xB7 not listed (limit ${OPEN_CAP})`;
 }
-function firstSentence2(t, max) {
-  const s = /^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t;
+function wordCut(s, max) {
   if (s.length <= max) return s;
   const head = s.slice(0, max - 1);
   const space = head.lastIndexOf(" ");
   return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + "\u2026";
+}
+var firstSentence2 = (t, max) => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max);
+var SUMMARY_LEAD = "**Summary:** ";
+var SUMMARY_MAX = 600;
+var cleanSummary = (t) => wordCut(oneLine(t).replace(/`{3,}|~{3,}/g, "`"), SUMMARY_MAX);
+var summaryLine = (text, s) => `${SUMMARY_LEAD}${s.clean(text)}`;
+function judgedSummary(text) {
+  const body = /(?:^|\n)### Summary[ \t]*\r?\n([\s\S]*?)(?=\r?\n### |\s*$)/.exec(text)?.[1] ?? "";
+  return body.split(/\r?\n/).filter((l) => !/^Large PR reviewed in \d+ bundle\(s\)\.\s*$/.test(l)).map((l) => l.replace(/^- \*\*.+?\*\*: /, "")).join("\n").trim();
+}
+function parseSummaryLine(body) {
+  const lines = body.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() !== "");
+  if (lines[0]?.trimEnd() !== COMPACT_HEADER || !lines[1]?.startsWith(SUMMARY_LEAD)) return void 0;
+  return lines[1].slice(SUMMARY_LEAD.length).replace(/\u200b/g, "").trim() || void 0;
 }
 var NOTE_MAX = 160;
 var noteLine = (f, s) => `- ${f.id}: ${s.clean(firstSentence2(cleanBody(f.body ?? ""), NOTE_MAX))}`;
@@ -51974,7 +51995,7 @@ var BODY_BUDGET = COMMENT_BUDGET - RESIGN_SLACK;
 var SHORT_EXPLANATION = 160;
 var NO_OPEN = "No open findings in this review. A human review is still required.";
 var DEFAULT_FOOTER = { history: "plain", state: "visible" };
-var STEP = { history: 1, notesFixed: 2, notesIgnored: 3, retireFixed: 4, fixLow: 5, fixMedium: 6, shortLow: 7, shortMedium: 8, retireIgnored: 9, notesParked: 10, fixHigh: 11, parkMore: 12, dropParkedNotes: 13, retireParked: 14, stateRetire: 15, stateToU: 16, minimal: 17, stateOpened: 18 };
+var STEP = { history: 1, notesFixed: 2, notesIgnored: 3, retireFixed: 4, fixLow: 5, fixMedium: 6, shortLow: 7, shortMedium: 8, retireIgnored: 9, notesParked: 10, fixHigh: 11, parkMore: 12, dropParkedNotes: 13, retireParked: 14, stateRetire: 15, stateToU: 16, minimal: 17, stateOpened: 18, summary: 19 };
 var severityCounts = (open) => {
   const n = (s) => open.filter((f) => f.severity === s).length;
   return `Open findings: ${n("HIGH")} high, ${n("MEDIUM")} medium, ${n("LOW")} low.`;
@@ -52020,11 +52041,12 @@ function composeOnce(input, fixesOn) {
   const footer = input.footer ?? DEFAULT_FOOTER;
   const prior = input.retired ?? { fixed: 0, ignored: 0 };
   const allDrawable = input.findings.filter(drawable);
+  const summary = input.summary && !input.notice ? cleanSummary(input.summary) : "";
   const style = { details: true, clean: footer.history === "details" ? defangHtml : (t) => t };
   const maxK = Math.max(input.ledger.ids, ...input.findings.map((f) => f.k));
   const openAll = allDrawable.filter(isOpen).sort(byRank);
   const render = (layout2) => {
-    const l = layout2.minimal ? { ...layout2, retireFixed: Infinity, retireIgnored: Infinity, parkMore: OPEN_CAP, retireParked: Infinity, history: 0 } : layout2;
+    const l = layout2.minimal ? { ...layout2, summary: 2, retireFixed: Infinity, retireIgnored: Infinity, parkMore: OPEN_CAP, retireParked: Infinity, history: 0 } : layout2;
     const closed = allDrawable.filter(isClosed).sort(byK);
     const ignored = allDrawable.filter((f) => f.status === "ignored").sort(byK);
     const goneRows = [...closed.slice(0, l.retireFixed), ...ignored.slice(0, l.retireIgnored)];
@@ -52099,10 +52121,12 @@ ${area}
 
 ${area}`;
     const anyRows = openAll.length - droppedParked.length + keptClosed.length + keptIgnored.length > 0 || hidden2 > 0;
+    const summaryText = l.summary === 0 ? summary : l.summary === 1 ? firstSentence2(summary, SHORT_EXPLANATION) : "";
     const head = [
       COMPACT_HEADER,
       input.notice ? CONTENT_FILTER_MARKER : "",
       input.notice ? CONTENT_FILTER_NOTICE_TEXT : "",
+      summaryText ? summaryLine(summaryText, style) : "",
       anyRows && input.help !== false ? helpLine(input.help ?? "mention") : ""
     ].filter(Boolean);
     const headLen = head.length;
@@ -52119,6 +52143,7 @@ ${area}`;
     })) : plain;
     const body = withStateV2(above, state, input.agentId, footer.state);
     return {
+      ...summaryText ? { summary: true } : {},
       body,
       above,
       plain,
@@ -52133,7 +52158,7 @@ ${area}`;
   };
   const fits = (c) => c.body.length <= BODY_BUDGET;
   const stateFits = (c) => c.stateLen <= STATE_BUDGET;
-  let layout = { history: MAX_HISTORY, notesFixed: 0, notesIgnored: 0, retireFixed: 0, fixLow: 0, fixMedium: 0, fixHigh: 0, shortLow: 0, shortMedium: 0, retireIgnored: 0, notesParked: 0, parkMore: 0, dropParkedNotes: false, retireParked: 0, openToU: false, openedLevel: 0, minimal: false };
+  let layout = { summary: 0, history: MAX_HISTORY, notesFixed: 0, notesIgnored: 0, retireFixed: 0, fixLow: 0, fixMedium: 0, fixHigh: 0, shortLow: 0, shortMedium: 0, retireIgnored: 0, notesParked: 0, parkMore: 0, dropParkedNotes: false, retireParked: 0, openToU: false, openedLevel: 0, minimal: false };
   let out = render(layout);
   const widen = (key, max, ok) => {
     let lo = layout[key];
@@ -52185,7 +52210,9 @@ ${area}`;
       layout = { ...before, dropParkedNotes: true };
       return widen("parkMore", maxPark, fits);
     };
+    const shortSummary = firstSentence2(summary, SHORT_EXPLANATION);
     const ladder = [
+      { keys: ["summary"], skip: !summary, run: () => shortSummary !== summary && step({ summary: 1 }, fits) || step({ summary: 2 }, fits) },
       { keys: ["history"], skip: historyLines <= MIN_HISTORY2, run: () => step({ history: MIN_HISTORY2 }, fits) },
       { keys: ["notesFixed"], run: () => widen("notesFixed", closedNoted, fits) },
       { keys: ["notesIgnored"], run: () => widen("notesIgnored", ignoredNoted, fits) },
@@ -52211,7 +52238,7 @@ ${area}`;
   const candidates = input.fixes ? openAll.slice(0, out.cap.shown).filter((f) => f.fix).length : 0;
   const stats = { rendered: out.drawn.length, fresh: out.drawn.filter((f) => !f.fix.carried).length, carried: out.drawn.filter((f) => f.fix.carried).length, trimmed: candidates - out.drawn.length };
   const flagged = input.fixes ? { fixes: stats } : {};
-  const result = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged };
+  const result = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...out.summary ? { summary: true } : {} };
   if (out.drawn.length === 0) return { out: result };
   if (out.fenceTooLong) return { out: result, fallback: "fence" };
   if (!blocksStandAlone(canonical(out.above), canonical(out.plain), out.drawn.map((f) => canonical(f.fix.code))) || hasUnclosedFence(out.plain)) return { out: result, fallback: "unbalanced" };
@@ -52952,7 +52979,8 @@ var Engine = class {
     if (this.cs && config.judge.suggestedFixes) this.cs.fixRejected = reported.filter((f, i) => "proposal" in f && f.proposal && !found[i].fix).length;
     if (this.compact) {
       finalizeContextSections(ctx, this.openAnchors ?? [], false);
-      return this.writeRun(ctx, deps, { plain: "", findings: found, todoSection: "", historyText: () => "", ...ctx.declinedBundles ? { declined: true } : {} });
+      const summary = quiet ? void 0 : judgedSummary(guard?.ok ? guard.cleaned : ctx.reviewText ?? "");
+      return this.writeRun(ctx, deps, { plain: "", findings: found, todoSection: "", historyText: () => "", ...summary !== void 0 ? { summary } : {}, ...ctx.declinedBundles ? { declined: true } : {} });
     }
     const carry = this.s.carry;
     const sections2 = finalizeContextSections(ctx, [...this.openAnchors ?? [], ...quiet ? this.carriedAnchors : []], false);
@@ -53310,7 +53338,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       afterNotice,
       completed
     };
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor("compact", config.reply.mode), parsed.findings.length > 0)), deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? "all" : "none", fixRejected: 0 };
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor("compact", config.reply.mode), parsed.findings.length > 0)), deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? "all" : "none", fixRejected: 0, ...config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {} };
     if (this.cs.carry === "none") for (const f of parsed.findings) delete f.fix;
     this.openAnchors = parsed.findings.filter((f) => isOpen(f) && f.file).map((f) => ({ file: f.file, ...f.lines ? { lines: f.lines } : {} }));
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter((f) => f.status === "ignored").length };
@@ -53613,6 +53641,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     ].filter(Boolean).join(" \xB7 ");
     const helpMode = replyModeFor("compact", config.reply.mode);
     const untracked = o.refresh || o.src?.compact?.noClaims ? cs.untracked : cs.untrackedRun > 0 || !cs.delta ? cs.untrackedRun : cs.untracked;
+    const summary = config.review.compactSummary && !o.src?.notice ? o.src?.summary ?? cs.summary : void 0;
     const composed = composeCompact({
       findings: rows,
       untracked,
@@ -53629,8 +53658,11 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       ...o.src?.declined ? { declined: true } : {},
       ...o.refresh ? { refresh: true } : {},
       help: helpMode === "off" ? false : helpMode,
-      ...config.judge.suggestedFixes ? { fixes: true } : {}
+      ...config.judge.suggestedFixes ? { fixes: true } : {},
+      ...summary ? { summary } : {}
     });
+    if (composed.summary) rec.summary = true;
+    else delete rec.summary;
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected };
     const trimmedNew = o.refresh ? 0 : composed.trim.retired.filter((id) => o.newIds.has(id)).length;
     rec.unlisted = o.refresh ? 0 : trimmedNew + cs.untrackedRun;
