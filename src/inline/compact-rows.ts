@@ -84,7 +84,7 @@ const EVIDENCE_MAX = 160
 const REASON_MAX = 120
 const NAME_MAX = 40
 
-const oneLine = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+export const oneLine = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 const cut = (t: string, max: number): string => (t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t)
 
 export const cleanName = (n: string): string => cut(oneLine(n).replace(/[*|`[\]()<>_·]/g, ''), NAME_MAX).trim() || 'a developer'
@@ -230,6 +230,17 @@ export function parseCompactRow(line: string, detail?: string): Finding | null {
 }
 
 export const parseCompactHistory = (body: string): string[] => body.replace(/\r\n/g, '\n').split('\n').filter(l => COMPACT_HISTORY_RE.test(l))
+
+export const COMPLETED_PREFIX = '- Reviews completed before this notice: '
+const COMPLETED_RE = /^- Reviews completed before this notice: ([0-9]{1,6})$/
+
+export function parseCompletedLine(body: string): number | undefined {
+  for (const l of body.replace(/\r\n/g, '\n').split('\n')) {
+    const m = COMPLETED_RE.exec(l)
+    if (m) return Number(m[1])
+  }
+  return undefined
+}
 
 export interface LedgerState { ids: number; seen: number; dropped: number }
 

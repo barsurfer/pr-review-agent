@@ -153,6 +153,8 @@ describe('codeSince', () => {
     expect(await codeSince(mk(chunk('src/a.ts', 40)), anchor, A, C)).toBe('file')
     expect(await codeSince(mk(chunk('src/other.ts', 18)), anchor, A, C)).toBe('none')
     expect(await codeSince(mk('diff --git a/src/a.ts b/src/a.ts\ndeleted file mode 100644\n--- a/src/a.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n'), anchor, A, C)).toBe('deleted')
+    // Azure DevOps sends no deleted file mode: today that is a plain file change, not a deletion.
+    expect(await codeSince(mk('diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n'), anchor, A, C)).not.toBe('deleted')
   })
 
   it('none for a touched file with no hunks, and file for a path only seen as a rename target', async () => {

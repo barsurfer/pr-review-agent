@@ -11,7 +11,7 @@ import { DeadlineAbortError, ContentFilterError, isSystemMessageRejection, sumAt
 import { loadPrompt, type LoadedPrompt } from '../prompt/loader.js'
 import { describeHttpError } from '../vcs/http-retry.js'
 import { fetchContext } from '../context/fetcher.js'
-import { runReview, runCommentResponse, runJudge, runBreadth, runLens, runSharedPass, findingsOutputSchema, sharedOutputSchema, sanitizeFirstPassSites, PRIOR_STATUS_ADDON, type SiteDropReason, type SharedPrefix, type JudgeResult, type ConfirmInput } from './client.js'
+import { runReview, runCommentResponse, runJudge, runBreadth, runLens, runSharedPass, findingsOutputSchema, sharedOutputSchema, sanitizeFirstPassSites, priorStatusAddon, type SiteDropReason, type SharedPrefix, type JudgeResult, type ConfirmInput } from './client.js'
 import { buildShownSource } from './shown-anchors.js'
 import { candidateId, isNumericLines, type JudgeOptions } from './judge-decisions.js'
 import { SHOWN_LINE_CLAUSE, fileCoverage, prioritizeUntouched, breadthSystemPrompt, breadthBriefing, breadthOverlay, flaggedFiles, findingsInFiles, secondLookSystemPrompt, secondLookBriefing, secondLookOverlay, secondLookFilesBriefing, type LensStatus } from './breadth.js'
@@ -1039,7 +1039,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         content += `\n\n## SPLIT CHECK\nIf this PR spans multiple independent themes that could each be a separate, independently-reviewable PR, populate the \`can_be_split\` array — one entry per theme. If the PR is cohesive, leave it empty.`
       }
       const claimIds = ctx.inline?.claimIdsFor?.() ?? []
-      if (claimIds.length > 0) content += PRIOR_STATUS_ADDON
+      const crossFile = config.review.compactCrossFileFixes
+      if (claimIds.length > 0) content += priorStatusAddon(crossFile)
       const reviewPrompt = { ...ctx.prompt!, content }
       const recommend = config.lenses.recommend && ctx.reviewNumber === 1
       const recommendTail: [boolean?] = recommend ? [true] : []
@@ -1048,8 +1049,8 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       const cache = ctx.promptCache?.reviewer_marked
         ? { schema: sharedOutputSchema({ lensRecommendation: recommend, alsoAffects: hiBench(ctx), scenario: !!config.review.highImpact, firstPassSites: fpSites(ctx) }), ...(ctx.promptCache.session_id ? { sessionId: ctx.promptCache.session_id } : {}) }
         : undefined
-      const reviewTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?] =
-        ctx.inline?.prior ? (claimIds.length > 0 ? [recommend, cache, ctx.inline.prior, claimIds] : [recommend, cache, ctx.inline.prior]) : cache ? [recommend, cache] : recommendTail
+      const reviewTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?, boolean?] =
+        ctx.inline?.prior ? (claimIds.length > 0 ? (crossFile ? [recommend, cache, ctx.inline.prior, claimIds, true] : [recommend, cache, ctx.inline.prior, claimIds]) : [recommend, cache, ctx.inline.prior]) : cache ? [recommend, cache] : recommendTail
 
       const call = () => runReview(
         config.llmApiKey,

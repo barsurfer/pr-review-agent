@@ -71,7 +71,7 @@ const plain = { input_tokens: 100, output_tokens: 50 }
 const object = (findings: F[]): ReviewObject => ({ summary: 'A change.', findings, behavioral_diff: [], production_risk: [], unresolved_questions: [], delta_stats: { resolved: 0, still_open: 1, new_findings: findings.length } })
 
 let found: F[] = []
-let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }> = []
 let decisions: Array<{ id: string; action: 'ignore' | 'reopen'; quote: string; by?: string }> = []
 let onReply: (() => void) | undefined
 let replyText = 'Understood.'
@@ -157,7 +157,7 @@ beforeEach(() => {
   replyText = 'Understood.'
   last = undefined
   delete cfg.reply.mode
-  Object.assign(cfg.review, { inlineReviews: true, inlineAgentAccountId: '', inlineView: 'compact', targetMergeCheck: false })
+  Object.assign(cfg.review, { inlineReviews: true, inlineAgentAccountId: '', inlineView: 'compact', targetMergeCheck: false, compactCrossFileFixes: false })
   Object.assign(cfg.reply, { maxComments: 5, maxFindingReplies: 5 })
   vi.mocked(loadPrompt).mockResolvedValue({ content: 'System prompt here', source: 'repo' } as never)
   vi.mocked(fetchContext).mockResolvedValue([])
@@ -194,6 +194,34 @@ describe('compact on Azure DevOps', () => {
     expect(rowOf('F2').status).toBe('open')
     expect(verifyAny(body(), BOT_ID)?.state).toEqual({ n: 2, commits: [HEAD12, F2_12] })
     expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok' }])
+  })
+
+  it('2b: a file deleted in the push cannot be cross-file evidence, though Azure marks it only with +++ /dev/null', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    const GONE = sha(6)
+    const { 'src/three.ts': _removed, ...withoutThree } = BASE
+    fake.add(GONE, [F1], withoutThree)
+    push(GONE)
+    claims = [{ id: 'F1', status: 'fixed', evidence: 'three 14', evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2', evidence_file: 'src/three.ts' }])
+  })
+
+  it('2c: a fix in another file closes F1 with COMPACT_CROSS_FILE_FIXES', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    const GUARD = 'if (!isStaffApiUrl(req.url)) {'
+    const X = sha(5)
+    fake.add(X, [F1], { ...BASE, 'src/three.ts': lines('three', [14, GUARD]) })
+    push(X)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: GUARD, evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', evidence: `three.ts: ${GUARD}` })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', evidence_file: 'src/three.ts' }])
+    expect(record().inline.compact.cross_file_fixes).toBe(true)
   })
 
   it('3: an upper-case GUID mention is answered, recorded with its comment id and refreshed; a rerun writes nothing', async () => {
