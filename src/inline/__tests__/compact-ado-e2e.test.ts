@@ -168,10 +168,11 @@ beforeEach(() => {
 afterEach(() => { delete cfg.reply.mode })
 
 describe('compact on Azure DevOps', () => {
-  it('1: the first review makes one active thread with the signed summary and posts no roots', async () => {
+  it('1: the first review makes one non-blocking thread with the signed summary and posts no roots', async () => {
     await firstReview()
     expect(fake.threads).toHaveLength(1)
-    expect(fake.threads[0].status).toBe('active')
+    expect(fake.threads[0].status).toBeUndefined()
+    expect(fake.writes[0].data).not.toHaveProperty('status')
     expect(fake.writes.map(w => w.method)).toEqual(['POST', 'PATCH'])
     expect(fake.writes[0].data.comments[0]).toMatchObject({ parentCommentId: 0, commentType: 1 })
     expect(body().startsWith(`${COMPACT_HEADER}\n\n*Reply here and @mention this bot`)).toBe(true)
@@ -676,6 +677,110 @@ describe('compact on Azure DevOps', () => {
     expect(rowOf('F2').status).toBe('ignored')
   })
 
+  describe('an Active summary from an older version', () => {
+    const makeActive = (): void => { summaryThread().status = 'active' }
+    const statusPatches = (): number => fake.writes.filter(w => w.method === 'PATCH' && /threads\/\d+$/.test(w.url)).length
+
+    it('a reply-only run patches it once, without editing the summary', async () => {
+      await firstReview()
+      makeActive()
+      const before = body()
+      mention('Which finding matters most?')
+      await run()
+      expect(summaryThread().status).toBeUndefined()
+      expect(statusPatches()).toBe(1)
+      expect(body()).toBe(before)
+    })
+
+    it('a no-call dedup run patches it', async () => {
+      await firstReview()
+      makeActive()
+      await run()
+      expect(completeStructured).not.toHaveBeenCalled()
+      expect(summaryThread().status).toBeUndefined()
+      expect(statusPatches()).toBe(1)
+    })
+
+    it('a dry run leaves it Active', async () => {
+      await firstReview()
+      makeActive()
+      await run('off', true)
+      expect(summaryThread().status).toBe('active')
+      expect(statusPatches()).toBe(0)
+    })
+
+    it('a run with a content edit still patches the status once', async () => {
+      await firstReview()
+      makeActive()
+      push(F2)
+      await run()
+      expect(summaryThread().status).toBeUndefined()
+      expect(statusPatches()).toBe(1)
+    })
+
+    it('a summary by a previous id is never patched, and its inheritor starts non-blocking', async () => {
+      const OLD_ID = '66666666-6666-4666-8666-666666666666'
+      const NEW_ID = '77777777-7777-4777-8777-777777777777'
+      fake.bot = { id: OLD_ID, displayName: 'Old Bot' }
+      await firstReview()
+      const old = summaryThread()
+      old.status = 'active'
+      fake.bot = { id: NEW_ID, displayName: 'Review Bot' }
+      Object.assign(cfg.review, { inlineReviews: false, inlineAgentAccountId: `${NEW_ID},${OLD_ID}` })
+      push(F2)
+      found = [POOL]
+      await run()
+      expect(old.status).toBe('active')
+      expect(statusPatches()).toBe(0)
+      expect(fake.threads.filter(t => t !== old && t.comments[0].content.startsWith(COMPACT_HEADER))[0].status).toBeUndefined()
+    })
+
+    it('a summary-shaped thread by someone else is never patched', async () => {
+      await firstReview()
+      const copy = fake.addThread(body(), { author: { id: HUMAN_ID, displayName: 'Jane Doe' } })
+      await run()
+      expect(copy.status).toBe('active')
+      expect(statusPatches()).toBe(0)
+    })
+
+    it('a recreated summary is non-blocking', async () => {
+      await firstReview()
+      makeActive()
+      const old = summaryThread()
+      push(F2)
+      fake.failWrite = (_n, method, url) => {
+        if (method !== 'PATCH' || !url.endsWith('/comments/1') || old.comments[0].isDeleted) return undefined
+        fake.deleteRoot(old)
+        return httpError(404)
+      }
+      await run()
+      fake.failWrite = undefined
+      expect(summaryThread()).not.toBe(old)
+      expect(summaryThread().status).toBeUndefined()
+    })
+
+    it('a failed status patch still lets the run write and warns', async () => {
+      await firstReview()
+      makeActive()
+      push(F2)
+      fake.failWrite = (_n, method, url) => (method === 'PATCH' && /threads\/\d+$/.test(url) ? httpError(403) : undefined)
+      await run()
+      fake.failWrite = undefined
+      expect(record().inline.outcome).toBe('written')
+      expect(summaryThread().status).toBe('active')
+      expect(verifyAny(body(), BOT_ID)?.state.n).toBe(2)
+      expect(warned(/could not be made non-blocking/)).toBe(1)
+    })
+
+    it('leaves a human-closed summary closed', async () => {
+      await firstReview()
+      summaryThread().status = 'closed'
+      await run()
+      expect(summaryThread().status).toBe('closed')
+      expect(statusPatches()).toBe(0)
+    })
+  })
+
   it('24: the REST calls use the thread-scoped Azure shapes', async () => {
     await firstReview()
     mention('F3 is by design.')
@@ -684,7 +789,7 @@ describe('compact on Azure DevOps', () => {
     expect(fake.rest.filter(r => r.startsWith('GET /_apis/connectionData'))).toHaveLength(2)
     expect(fake.writes.map(w => `${w.method} ${w.url.replace(/^.*pullRequests\/7/, '')}`)).toEqual(['POST /threads', 'PATCH /threads/1/comments/1', 'POST /threads/1/comments', 'PATCH /threads/1/comments/1'])
     expect(fake.writes[2].data).toMatchObject({ parentCommentId: 1, commentType: 1 })
-    expect(fake.threads[0].status).toBe('active')
+    expect(fake.threads[0].status).toBeUndefined()
   })
 })
 

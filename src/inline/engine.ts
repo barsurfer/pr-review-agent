@@ -339,6 +339,7 @@ class Engine implements InlineEngine {
       const view = compactView ? 'compact' : 'threads'
       console.log(`Continuing the ${view} view from the agent's summary (${this.continued === 'flag_off' ? 'ENABLE_INLINE_REVIEWS is off' : 'INLINE_VIEW is not compact'}): REPLY_MODE=${replyModeFor(view, config.reply.mode)}, LOW threads ${config.review.inlineLowThreads ? 'on' : 'off'}, INLINE_HIDE=${config.review.inlineHide.join(',') || 'none'}`)
     }
+    if (compactView && sel.kind === 'found' && !sel.inherited && isTrusted(identity.ids, sel.comment.authorIds)) await this.adapter.unblockSummary?.(ctx.prId, sel.comment.id, ctx.dryRun)
     if (compactView) return this.loadCompact(ctx, deps, { identity, reg, threads, sel, head, head12 })
     const valid = sel.kind === 'found' && sel.check === 'valid' && sel.state ? sel : undefined
     const state: SummaryState = valid?.state ?? { n: 0, commits: [] }

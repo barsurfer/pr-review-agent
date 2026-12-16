@@ -540,7 +540,8 @@ describe('postComment / postReply request shapes', () => {
 
     const [url, body] = clientMock.post.mock.calls[0]
     expect(url).toContain('/pullRequests/42/threads')
-    expect(body).toEqual({ comments: [{ parentCommentId: 0, content: 'hello world', commentType: 1 }], status: 1 })
+    expect(body).toEqual({ comments: [{ parentCommentId: 0, content: 'hello world', commentType: 1 }] })
+    expect(body).not.toHaveProperty('status')
   })
 
   it('postReply splits the composite id into thread + parent comment', async () => {

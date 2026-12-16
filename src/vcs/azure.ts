@@ -72,6 +72,8 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private prHead = ''
   private readonly resolved = new Map<string, string>()
   private readonly agentAuthors = new Map<string, string>()
+  private readonly blockingRoots = new Map<string, string>()
+  private readonly unblocked = new Set<string>()
   private readonly configuredAgentId: string
 
   // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
@@ -203,10 +205,9 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
 
   async postComment(prId: string, body: string): Promise<void> {
     const repo = this.getRepoSlug()
-    // A top-level review is a new thread; commentType 1 = text, status 1 = active.
+    // No thread status: only active/pending threads block the comment-resolution policy, and the review must never gate a merge.
     await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
       comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
-      status: 1,
     })
   }
 
@@ -299,6 +300,9 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       const root = live.find(c => c.parentCommentId === 0)
       if (!root || !isMarked(root.content ?? '')) continue
       const rootId = `${t.id}:${root.id}`
+      // Only the general summary thread is unblocked; a file-anchored root is a threads-view finding.
+      if (blocksCompletion(t.status) && typeof t.threadContext?.filePath !== 'string') this.blockingRoots.set(rootId, String(t.id))
+      else this.blockingRoots.delete(rootId)
       const liveIds = new Set(live.map(c => c.id))
       const mark = (c: any, id: string, seq: number, parentId?: string): MarkedComment => ({
         id, seq, ...(parentId ? { parentId } : {}), body: c.content ?? '', author: c.author?.displayName ?? 'Unknown', authorIds: lowerId(c.author?.id), createdOn: c.publishedDate ?? '',
@@ -324,7 +328,6 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     const repo = this.getRepoSlug()
     const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
       comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
-      status: 1,
     })
     const c = data?.comments?.[0]
     if (data?.id === undefined || c?.id === undefined) throw new Error('Azure created thread response had no comment')
@@ -343,6 +346,19 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     const [threadId, id] = commentId.split(':')
     if (!id) throw new Error(`Azure comment id ${commentId} has no thread (expected "thread:comment")`)
     await this.client.patch(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments/${id}`, { content: body })
+  }
+
+  // A summary created Active by an older version would block "Check for comment resolution"; status 0 reads back as no status.
+  async unblockSummary(prId: string, rootId: string, dryRun = false): Promise<void> {
+    const threadId = this.blockingRoots.get(rootId)
+    if (threadId === undefined || this.unblocked.has(rootId)) return
+    if (dryRun) { console.log(`  [dry-run] would make summary thread ${threadId} non-blocking`); return }
+    this.unblocked.add(rootId)
+    try {
+      await this.client.patch(`/repositories/${encodeURIComponent(this.getRepoSlug())}/pullRequests/${prId}/threads/${threadId}`, { status: 0 })
+    } catch (err: unknown) {
+      console.warn(`  Summary thread ${threadId} could not be made non-blocking (${(err as Error)?.message})`)
+    }
   }
 
   mentionedIds(body: string): string[] {
@@ -571,6 +587,11 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
+
+// Only active and pending threads hold back a PR under the comment-resolution policy; the API returns the name, older shapes the number.
+function blocksCompletion(status: unknown): boolean {
+  return status === 'active' || status === 'pending' || status === 1 || status === 6
+}
 
 function stripRefsHeads(ref: string | undefined): string {
   return (ref ?? '').replace(/^refs\/heads\//, '')

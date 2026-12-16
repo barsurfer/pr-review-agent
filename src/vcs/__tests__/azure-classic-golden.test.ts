@@ -209,7 +209,14 @@ describe('classic Azure DevOps golden at 66059fe', () => {
         const { pairs, handedBack } = withoutHandBackReads(actual)
         expect(pairs, 'one identity + threads read per handed-back run').toBe(handedBack)
       }
-      expect(actual).toEqual(JSON.parse(readFileSync(file, 'utf-8')))
+      const expected = JSON.parse(readFileSync(file, 'utf-8'))
+      // The one intended change since 66059fe: classic review threads are created without status so they never block comment resolution.
+      const created = new Set<string>()
+      for (const w of expected.writes) {
+        if (w.method === 'POST' && /\/pullRequests\/\d+\/threads$/.test(w.url)) { delete w.data.status; created.add(w.data.comments?.[0]?.content) }
+      }
+      for (const t of expected.threads) if (created.has(t.comments?.[0]?.content)) delete t.status
+      expect(actual).toEqual(expected)
     })
   }
 })
