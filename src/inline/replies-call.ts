@@ -6,7 +6,7 @@ import { flatPath } from './reviewer-list.js'
 
 const REPLY_MAX_TOKENS = 8000
 
-export interface ValidAnswer { target: string; rootId: string; through: string; text: string }
+export interface ValidAnswer { target: string; rootId: string; through: string; text: string; fallbackText?: string; provisional?: string[] }
 export interface CallArgs { apiKey: string; model: string; maxRetries: number; diff: string; head12: string }
 
 const OVERLAY = `
