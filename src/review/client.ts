@@ -31,9 +31,9 @@ export interface ModelResult {
   priorStatus?: PriorStatusItem[]
 }
 
-export interface PriorStatusItem { id: string; status: 'fixed' | 'still_open'; evidence: string }
+export interface PriorStatusItem { id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }
 export interface FixConfirmation { id: string; verdict: 'confirmed' | 'not_fixed' | 'unsure'; evidence: string }
-export interface ConfirmInput { block: string; ids: readonly string[] }
+export interface ConfirmInput { block: string; ids: readonly string[]; crossFile?: boolean }
 
 // The prefix every cached call repeats byte for byte: the reviewer's system prompt, its schema and its user message.
 export interface SharedPrefix {
@@ -173,10 +173,21 @@ The message lists open findings from earlier reviews (ids F1, F2, ...). Give eac
 - Otherwise "still_open" with empty evidence. A moved or reformatted line, a change elsewhere in the file, or a comment saying it is fixed is not a fix.
 Do not report a finding you mark fixed again in findings.`
 
+export const PRIOR_STATUS_ADDON_CROSS_FILE = `
+
+## PRIOR FINDING STATUS
+The message lists open findings from earlier reviews (ids F1, F2, ...). Give each one an entry in prior_status.
+- "fixed" when Changes Since Your Last Review changes the finding's own lines, or lines within 3 lines of them, so the problem described can no longer happen. In evidence, copy exactly one added or removed line from Changes Since Your Last Review that shows the fix, and leave evidence_file empty.
+- Also "fixed" when the fix is in another file: Changes Since Your Last Review changes code in another file that every path described in the finding runs through (for example a caller, a shared helper, an interceptor or a guard), so the problem can no longer happen on any of those paths. In evidence, copy exactly one added or removed line of that file that shows the fix, and set evidence_file to that file's path exactly as shown in Changes Since Your Last Review.
+- Otherwise "still_open" with empty evidence and empty evidence_file. These are not a fix: a moved or reformatted line; a change elsewhere in the finding's own file that its path does not run through; a change in another file that leaves any path described in the finding open; a new helper that the finding's code does not call yet; a comment saying it is fixed.
+Do not report a finding you mark fixed again in findings.`
+
+export const priorStatusAddon = (crossFile: boolean): string => (crossFile ? PRIOR_STATUS_ADDON_CROSS_FILE : PRIOR_STATUS_ADDON)
+
 let lensRecommendationSchema: Record<string, unknown> | undefined
 
 // Cloned per call: the finding id enum differs between calls, and REVIEW_OUTPUT_SCHEMA's findings subtree is shared with the breadth schema.
-function withPriorStatus(base: Record<string, unknown>, priorIds: readonly string[]): Record<string, unknown> {
+function withPriorStatus(base: Record<string, unknown>, priorIds: readonly string[], crossFile = false): Record<string, unknown> {
   const schema = structuredClone(base) as { properties: Record<string, unknown>; required: string[] }
   schema.properties.prior_status = {
     type: 'array',
@@ -187,8 +198,9 @@ function withPriorStatus(base: Record<string, unknown>, priorIds: readonly strin
         id: { type: 'string', enum: [...priorIds] },
         status: { type: 'string', enum: ['fixed', 'still_open'] },
         evidence: { type: 'string', description: 'For fixed: one added or removed line copied exactly from Changes Since Your Last Review. Empty for still_open.' },
+        ...(crossFile ? { evidence_file: { type: 'string', description: "For fixed with the fix in another file: the path of the file the evidence line comes from, exactly as shown in Changes Since Your Last Review. Empty when the evidence is in the finding's own file, and for still_open." } } : {}),
       },
-      required: ['id', 'status', 'evidence'],
+      required: crossFile ? ['id', 'status', 'evidence', 'evidence_file'] : ['id', 'status', 'evidence'],
       additionalProperties: false,
     },
   }
@@ -197,8 +209,8 @@ function withPriorStatus(base: Record<string, unknown>, priorIds: readonly strin
 }
 
 // Log-only, so lens gating can be checked offline against golden hits before any lens is skipped on the reviewer's word.
-export function reviewOutputSchema(lensRecommendation: boolean, priorIds?: readonly string[]): Record<string, unknown> {
-  if (priorIds && priorIds.length > 0) return withPriorStatus(reviewOutputSchema(lensRecommendation), priorIds)
+export function reviewOutputSchema(lensRecommendation: boolean, priorIds?: readonly string[], crossFile = false): Record<string, unknown> {
+  if (priorIds && priorIds.length > 0) return withPriorStatus(reviewOutputSchema(lensRecommendation), priorIds, crossFile)
   if (!lensRecommendation) return REVIEW_OUTPUT_SCHEMA
   if (lensRecommendationSchema) return lensRecommendationSchema
   const schema = structuredClone(REVIEW_OUTPUT_SCHEMA) as unknown as { properties: Record<string, unknown>; required: string[] }
@@ -240,6 +252,7 @@ export async function runReview(
   prior?: { block: string },
   // Compact inline only: the open finding ids the reviewer must give a status.
   priorIds?: readonly string[],
+  priorCrossFile = false,
 ): Promise<ModelResult> {
   const userMessage = buildUserMessage(prInfo, diff, fileContexts, previousReviews, developerReplies, changesSinceLastReview, lineNumbers, prior?.block)
 
@@ -257,7 +270,7 @@ export async function runReview(
         prompt.content, [{ text: userMessage, cache: true }], cache.schema, cache.sessionId ? { ...cacheOpts, sessionId: cache.sessionId } : cacheOpts,
       )
     : await createProvider(apiKey).completeStructured<ReviewObject & { lens_recommendations?: unknown; first_pass_sites?: unknown; prior_status?: unknown }>(
-        prompt.content, userMessage, reviewOutputSchema(lensRecommendation, priorIds), opts,
+        prompt.content, userMessage, reviewOutputSchema(lensRecommendation, priorIds, priorCrossFile), opts,
       )
   // missingRequired passes a null key and strict:false (OpenRouter) can send one; null findings is no verdict, so fail as a missing key does, keeping the paid usage.
   if (!Array.isArray(raw.findings)) throw Object.assign(new Error('Structured output missing required field(s): findings'), { usage })
@@ -271,15 +284,18 @@ export async function runReview(
   const base: ModelResult = lensRecommendation
     ? { text, usage, review: object, lensRecommendations: sanitizeLensRecommendations(recommended) }
     : { text, usage, review: object }
-  const result: ModelResult = claims ? { ...base, priorStatus: sanitizePriorStatus(claimed, priorIds) } : base
+  const result: ModelResult = claims ? { ...base, priorStatus: sanitizePriorStatus(claimed, priorIds, priorCrossFile) } : base
   return cache ? { ...result, cacheBlock: userMessage } : result
 }
 
 // Strict:false providers can send anything, so only well-formed entries for ids this call listed survive.
-function sanitizePriorStatus(raw: unknown, ids: readonly string[]): PriorStatusItem[] {
+export function sanitizePriorStatus(raw: unknown, ids: readonly string[], crossFile = false): PriorStatusItem[] {
   if (!Array.isArray(raw)) return []
   const items = raw.filter((r): r is PriorStatusItem => !!r && typeof r === 'object' && typeof r.id === 'string' && ids.includes(r.id) && (r.status === 'fixed' || r.status === 'still_open'))
-    .map(r => ({ id: r.id, status: r.status, evidence: typeof r.evidence === 'string' ? r.evidence : '' }))
+    .map(r => {
+      const file = crossFile && typeof r.evidence_file === 'string' ? r.evidence_file.trim() : ''
+      return { id: r.id, status: r.status, evidence: typeof r.evidence === 'string' ? r.evidence : '', ...(file ? { evidence_file: file } : {}) }
+    })
   // Contradictory entries for one id cannot support a claim, so that id stays open.
   return [...new Set(items.map(i => i.id))].map(id => {
     const own = items.filter(i => i.id === id)
@@ -585,6 +601,10 @@ The message ends with "Fixed Claims to Confirm". They are not candidates: never 
 - "unsure" when the shown code is not enough to tell.
 A changed line near the finding is not enough on its own.`
 
+export const JUDGE_CROSS_FILE_CLAIMS = `## CROSS-FILE FIXED CLAIMS
+
+Some claims cite a fix in another file than the finding's. For such a claim, "confirmed" only when the change shown in that file stops the finding's problem on every path the finding describes, and the shown code makes clear that the finding's code runs through the changed code (for example its request goes through the changed interceptor, or its caller now checks first). "not_fixed" when any path the finding describes can still reach the problem. "unsure" when the shown code does not prove that the finding's code runs through the changed code. A related change elsewhere, a new helper that the finding's code does not call, or a comment is not a fix.`
+
 // Compact findings get a block of their own, so the TERSE limit is replaced for that review.
 export const JUDGE_COMPACT_TEXT = `## COMPACT FINDING TEXT
 
@@ -679,7 +699,9 @@ export async function runJudge(
   const codeProposals = proposals && !!options?.codeProposals
   const composedPrompt = quality || shownAnchors || proposals ? composeJudgePrompt(getJudgePrompt(), { quality, shownAnchors, proposals, codeProposals }) : getJudgePrompt()
   const withOpen = open ? `${composedPrompt.trimEnd()}\n\n${JUDGE_OPEN_FINDINGS}\n` : composedPrompt
-  const withClaims = confirm ? `${withOpen.trimEnd()}\n\n${JUDGE_FIXED_CLAIMS}\n` : withOpen
+  const fixedClaims = confirm ? `${withOpen.trimEnd()}\n\n${JUDGE_FIXED_CLAIMS}\n` : withOpen
+  // Only a call with a cross-file claim gets the rule, so other claim requests keep their prompt hash.
+  const withClaims = confirm?.crossFile ? `${fixedClaims.trimEnd()}\n\n${JUDGE_CROSS_FILE_CLAIMS}\n` : fixedClaims
   const compactText = !!options?.compactText
   const judgePrompt = compactText ? `${withClaims.trimEnd()}\n\n${JUDGE_COMPACT_TEXT}\n` : withClaims
   const baseSchema = judgeOutputSchema(quality, shownAnchors, proposals, codeProposals)
@@ -747,7 +769,7 @@ export async function runJudge(
 
 // Claims whose judge call did not run or failed get one call of their own; a missing answer closes nothing.
 export async function runFixConfirm(apiKey: string, model: string, maxRetries: number, maxTokens: number, effort: string, diff: string, confirm: ConfirmInput, lineNumbers = false): Promise<{ confirmations: FixConfirmation[]; usage: LLMUsage }> {
-  const system = `You validate claims that earlier code review findings were fixed by a later change.\n\nSCOPE LOCK: use only the diff and the claims in the message; do not review anything else.\n\n${JUDGE_FIXED_CLAIMS}`
+  const system = `You validate claims that earlier code review findings were fixed by a later change.\n\nSCOPE LOCK: use only the diff and the claims in the message; do not review anything else.\n\n${JUDGE_FIXED_CLAIMS}${confirm.crossFile ? `\n\n${JUDGE_CROSS_FILE_CLAIMS}` : ''}`
   const user = [renderDiff(diff, lineNumbers), confirm.block].join('\n\n')
   const schema = confirmationsSchema({ type: 'object', properties: {}, required: [], additionalProperties: false }, confirm.ids)
   const { object, usage } = await createProvider(apiKey).completeStructured<{ fixed_confirmations?: unknown }>(system, user, schema, { model, maxTokens, maxRetries, effort: effort || undefined, tolerateMissing: ['fixed_confirmations'] })

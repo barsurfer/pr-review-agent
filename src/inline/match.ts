@@ -23,7 +23,7 @@ export function titleSimilarity(a: string, b: string): number {
 }
 
 interface DeltaHunk { firstOld: number; lastOld: number; delta: number; lineMap: Map<number, number>; removed: Set<number>; insertAfter: number[] }
-interface DeltaFile { newPath: string; deleted: boolean; hunks: DeltaHunk[] }
+interface DeltaFile { newPath: string; deleted: boolean; devNull: boolean; hunks: DeltaHunk[] }
 export type DeltaMap = Map<string, DeltaFile>
 
 export interface Mapped { file: string; line?: number; end?: number; g: number; changed: boolean }
@@ -39,6 +39,8 @@ export function parseDeltaMap(diff: string): DeltaMap {
     const renameFrom = meta.match(/^rename from (.+)$/m)?.[1]
     const renameTo = meta.match(/^rename to (.+)$/m)?.[1]
     const deleted = /^deleted file mode /m.test(meta)
+    // Azure DevOps marks a deletion only by +++ /dev/null; kept apart so only the cross-file gate acts on it.
+    const devNull = /^\+\+\+ \/dev\/null/m.test(meta)
     const oldPath = (renameFrom ?? header[1]).replace(/\t.*$/, '')
     const newPath = (renameTo ?? header[2]).replace(/\t.*$/, '')
     const hunks: DeltaHunk[] = []
@@ -67,7 +69,7 @@ export function parseDeltaMap(diff: string): DeltaMap {
       else if (raw.startsWith('+')) { cur.insertAfter.push(o - 1); n++ }
       else if (raw.startsWith(' ')) { cur.lineMap.set(o, n); o++; n++ }
     }
-    out.set(oldPath, { newPath, deleted, hunks })
+    out.set(oldPath, { newPath, deleted, devNull, hunks })
   }
   return out
 }

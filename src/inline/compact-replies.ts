@@ -31,6 +31,12 @@ COMPACT REVIEW REPLIES: the thread root is the review's single findings comment:
 - Assessment: you may say what you think of the current code, e.g. "The change in client.ts looks like it fixes F2." Then say how the finding closes: a later review closes it as fixed only when the change touches the finding's own lines, or lines within 3 of them, and a second check confirms it, so a fix in another file does not close it; or a developer records a decision in one plain sentence, e.g. "F3 is handled by ..." or "F3 is intended because ...".
 - Several people: when the pending comments come from more than one person or ask different things, answer each in one short paragraph per person that starts with their name, each within the three-sentence limit. This replaces the rule to answer only the latest reply.`
 
+// With cross-file fixes on, a review can close a finding from a change in another file, so the reply must not deny it.
+export const COMPACT_OVERLAY_CROSS_FILE = COMPACT_OVERLAY.replace(
+  "only when the change touches the finding's own lines, or lines within 3 of them, and a second check confirms it, so a fix in another file does not close it;",
+  "when the change touches the finding's own lines, or lines within 3 of them, or when the review shows a change in another file fixes it, and a second check confirms it;",
+)
+
 export interface RawDecision { id?: unknown; action?: unknown; comment_id?: unknown; quote?: unknown; matched_by?: unknown }
 export interface DecisionLog { id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string; quote_sentences?: 2 | 3 }
 export interface AppliedDecision { id: string; action: 'ignored' | 'reopened'; by: string; commentId: string; quote: string }
@@ -56,7 +62,7 @@ export function compactSummaryRepliesRequest(args: CallArgs & { view: ThreadView
   }
   const schema = { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
   const user = [`## Diff:\n\`\`\`diff\n${args.diff}\n\`\`\``, threadBlock(args.view, args.head12)].join('\n\n')
-  return { system: getReplyPrompt() + COMPACT_OVERLAY, user, schema }
+  return { system: getReplyPrompt() + (config.review.compactCrossFileFixes ? COMPACT_OVERLAY_CROSS_FILE : COMPACT_OVERLAY), user, schema }
 }
 
 // An Azure picker mention is an HTML anchor whose label (@Review Bot) would otherwise lead the sentence and break the quote match.

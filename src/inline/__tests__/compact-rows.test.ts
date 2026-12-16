@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 // compact-replies.ts imports config, which requires ANTHROPIC_API_KEY at load.
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
-import { COMPACT_OVERLAY } from '../compact-replies.js'
+import { COMPACT_OVERLAY, COMPACT_OVERLAY_CROSS_FILE, compactSummaryRepliesRequest } from '../compact-replies.js'
+import { config } from '../../config.js'
+import type { ThreadView } from '../replies.js'
 import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, sentenceCut, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
 import { compactRow, ledgerEntry, ledgerLine } from './compact-v1.js'
 import { stripGeneratedFooters, buildAnswerMarker } from '../markers.js'
@@ -168,5 +170,26 @@ describe('compact reply overlay', () => {
     expect(COMPACT_OVERLAY).toContain('- Assessment:')
     expect(COMPACT_OVERLAY).toContain('- Several people:')
     expect(COMPACT_OVERLAY).not.toContain('Never say that a status changed')
+  })
+
+  it('lets the cross-file overlay say a change in another file can close a finding', () => {
+    expect(COMPACT_OVERLAY).toContain('so a fix in another file does not close it')
+    expect(COMPACT_OVERLAY_CROSS_FILE).not.toContain('does not close it')
+    expect(COMPACT_OVERLAY_CROSS_FILE).toContain('or when the review shows a change in another file fixes it, and a second check confirms it;')
+    expect(COMPACT_OVERLAY_CROSS_FILE.length).toBeGreaterThan(COMPACT_OVERLAY.length - 120)
+  })
+
+  it('sends the cross-file overlay only with COMPACT_CROSS_FILE_FIXES', () => {
+    const view = { target: 'summary', rootId: '1', rootBody: 'Review findings\nfooter', comments: [], questions: [], pending: [{ id: '2' }], used: 0, noted: false } as unknown as ThreadView
+    const request = () => compactSummaryRepliesRequest({ apiKey: 'k', model: 'm', maxRetries: 0, diff: '', head12: 'abcdef123456', view, findings: [] }).system
+    const before = config.review.compactCrossFileFixes
+    try {
+      config.review.compactCrossFileFixes = false
+      expect(request().endsWith(COMPACT_OVERLAY)).toBe(true)
+      config.review.compactCrossFileFixes = true
+      expect(request().endsWith(COMPACT_OVERLAY_CROSS_FILE)).toBe(true)
+    } finally {
+      config.review.compactCrossFileFixes = before
+    }
   })
 })

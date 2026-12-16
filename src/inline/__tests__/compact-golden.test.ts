@@ -68,7 +68,7 @@ const plain = { input_tokens: 1000, output_tokens: 500 }
 const object = (findings: F[]): ReviewObject => ({ summary: 'A change.', findings, behavioral_diff: [], production_risk: [], unresolved_questions: [], delta_stats: { resolved: 0, still_open: 1, new_findings: findings.length } })
 
 let found: F[] = []
-let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }> = []
 let failReview: Error | undefined
 let decisions: Array<{ id: string; action: 'ignore' | 'reopen'; quote: string }> = []
 let answerText = 'Understood.'
@@ -149,6 +149,15 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     fake.hooks.commitDiff = () => delta('src/one.ts', 5, FIX_LINE)
     found = [RACE]
     claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }, { id: 'F2', status: 'still_open', evidence: '' }]
+    await run()
+  },
+  'fixed-push-cross-file': async () => {
+    cfg.review.compactCrossFileFixes = true
+    await first()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/three.ts', 15, FIX_LINE)
+    found = [RACE]
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE, evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
     await run()
   },
   'merge-only-push': async () => {
@@ -270,7 +279,7 @@ beforeEach(() => {
   fake.hooks.files = FILES
   fake.hooks.commitDiff = () => delta('src/one.ts', 5, FIX_LINE)
   delete cfg.reply.mode
-  Object.assign(cfg.review, { inlineReviews: true, inlineLowThreads: false, inlineAgentAccountId: '', inlineHide: [], inlineView: 'compact', promptCache: false, secondLook: false, bundledReview: false, effort: '', todoScan: false })
+  Object.assign(cfg.review, { inlineReviews: true, inlineLowThreads: false, inlineAgentAccountId: '', inlineHide: [], inlineView: 'compact', promptCache: false, secondLook: false, bundledReview: false, effort: '', todoScan: false, compactCrossFileFixes: false })
   Object.assign(cfg.reply, { maxComments: 5, maxFindingReplies: 5 })
   Object.assign(cfg.judge, { model: 'claude-haiku-5-5', suggestedFixes: false })
   Object.assign(cfg.lenses, { enabled: false, list: 'rel', sections: '', everyReview: true })

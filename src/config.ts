@@ -256,6 +256,7 @@ export const config = {
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
     inlineView: parseInlineView(optional('INLINE_VIEW', '')),
     compactSummary: falseUnlessTrue('COMPACT_SUMMARY'),
+    compactCrossFileFixes: falseUnlessTrue('COMPACT_CROSS_FILE_FIXES'),
     compactHistory: parseHistoryMode(optional('COMPACT_HISTORY', '')),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',

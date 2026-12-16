@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn() }))
 vi.mock('../../review/client.js', () => ({ getReplyPrompt: () => 'reply prompt' }))
-import { confirmBlock, foldRecorded, gateClaims, priorBlock } from '../compact.js'
+import { confirmBlock, foldRecorded, gateClaims, headContext, priorBlock } from '../compact.js'
 import { answerText, composeAnswer, gateDecisions, runCompactSummaryReplies, sentences, type DecisionLog, type RawDecision } from '../compact-replies.js'
 import { createProvider } from '../../llm/provider.js'
 import { recordedLine, type Finding } from '../compact-rows.js'
@@ -488,6 +488,245 @@ describe('decisions on findings that are not in the needed state', () => {
     const out = go([decide({ id: 'F5', quote: 'F5 is intended.' }), decide({ id: 'F2', quote: 'F2 is intended.' })], 'F5 is intended. F2 is intended.')
     const text = answerText('', out.applied, set, out.noop)
     expect(text.split('\n\n').slice(0, 2)).toEqual(['Marked F5 as ignored.', 'F2 is already marked fixed (review 2), so there is nothing to ignore.'])
+  })
+})
+
+describe('G2 and G3 across files', () => {
+  const FIX = 'if (!isStaffApiUrl(req.url)) {'
+  const interceptor = section('src/http/interceptor.ts', `@@ -10,1 +10,1 @@\n-  if (!req.url.startsWith(base)) {\n+  ${FIX}`)
+  const cross = (delta: string, evidence: string, evidenceFile: string, over: Partial<Finding> = {}, candidates: Array<{ title: string; file?: string; lines?: string }> = []) =>
+    gateClaims({ claims: [{ id: 'F1', evidence, evidence_file: evidenceFile }], rows: new Map([['F1', { ...ROW, ...over }]]), deltaDiff: delta, deltaBase: BASE, candidates })[0]
+
+  it('an added line in another delta file closes without the row file in the delta', () => {
+    const r = cross(interceptor, FIX, 'src/http/interceptor.ts')
+    expect(r).toMatchObject({ reason: 'ok', evidenceFile: 'src/http/interceptor.ts', file: 'src/config.ts', section: '' })
+    expect(r.evidenceSection).toBe(interceptor)
+  })
+
+  it('a removed line in another file closes, and a row whose own file also changed carries both sections', () => {
+    expect(cross(interceptor, 'if (!req.url.startsWith(base)) {', 'src/http/interceptor.ts').reason).toBe('ok')
+    const own = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+    const both = cross(own + interceptor, FIX, 'src/http/interceptor.ts')
+    expect(both).toMatchObject({ reason: 'ok', file: 'src/config.ts', section: own, evidenceSection: interceptor })
+  })
+
+  it('has no ±3 window in the other file', () => {
+    const far = section('src/http/interceptor.ts', `@@ -900,1 +900,1 @@\n-old\n+${FIX}`)
+    expect(cross(far, FIX, 'src/http/interceptor.ts').reason).toBe('ok')
+  })
+
+  it('an evidence file outside the delta, or deleted, gives g2 and still logs the file', () => {
+    expect(cross(interceptor, FIX, 'src/http/other.ts')).toMatchObject({ reason: 'g2', evidenceFile: 'src/http/other.ts' })
+    const gone = `diff --git a/src/http/interceptor.ts b/src/http/interceptor.ts\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/src/http/interceptor.ts\n+++ /dev/null\n@@ -10,1 +0,0 @@\n-${FIX}\n`
+    expect(cross(gone, FIX, 'src/http/interceptor.ts').reason).toBe('g2')
+    expect(cross(interceptor, FIX, 'x'.repeat(300)).evidenceFile).toHaveLength(200)
+  })
+
+  it('resolves path forms: a/ b/ ./ / prefixes, backslashes, backticks and a unique tail', () => {
+    for (const form of ['a/src/http/interceptor.ts', 'b/src/http/interceptor.ts', './src/http/interceptor.ts', '/src/http/interceptor.ts', 'src\\http\\interceptor.ts', '`src/http/interceptor.ts`', 'http/interceptor.ts', 'interceptor.ts']) {
+      expect(cross(interceptor, FIX, form), form).toMatchObject({ reason: 'ok', evidenceFile: 'src/http/interceptor.ts' })
+    }
+    expect(cross(interceptor, FIX, 'ptor.ts').reason).toBe('g2')
+  })
+
+  it('a tail shared by two delta files gives g2', () => {
+    const two = interceptor + section('src/other/interceptor.ts', `@@ -3,1 +3,1 @@\n-old\n+${FIX}`)
+    expect(cross(two, FIX, 'interceptor.ts').reason).toBe('g2')
+    expect(cross(two, FIX, 'http/interceptor.ts').reason).toBe('ok')
+  })
+
+  it('a rename old path resolves to the new path', () => {
+    const renamed = `diff --git a/src/http/old.ts b/src/http/new.ts\nsimilarity index 90%\nrename from src/http/old.ts\nrename to src/http/new.ts\n--- a/src/http/old.ts\n+++ b/src/http/new.ts\n@@ -10,1 +10,1 @@\n-old\n+${FIX}\n`
+    expect(cross(renamed, FIX, 'src/http/old.ts')).toMatchObject({ reason: 'ok', evidenceFile: 'src/http/new.ts' })
+  })
+
+  it('an evidence_file equal to the row file keeps the same-file rule, five lines away is g3', () => {
+    const near = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+    const far = section('src/config.ts', '@@ -48,1 +48,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+    expect(cross(near, 'if (!cfg) return DEFAULTS', 'src/config.ts')).toMatchObject({ reason: 'ok', file: 'src/config.ts', evidenceFile: 'src/config.ts' })
+    expect(cross(near, 'if (!cfg) return DEFAULTS', 'src/config.ts').evidenceSection).toBeUndefined()
+    expect(cross(far, 'if (!cfg) return DEFAULTS', 'src/config.ts').reason).toBe('g3')
+  })
+
+  it('an empty evidence_file is today\'s result, field for field', () => {
+    const fix = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
+    expect(gate(fix, 'if (!cfg) return DEFAULTS')).toEqual({ id: 'F1', reason: 'ok', evidence: 'if (!cfg) return DEFAULTS', file: 'src/config.ts', section: fix })
+    expect(gate(fix, 'something else entirely')).toEqual({ id: 'F1', reason: 'g3', evidence: 'something else entirely' })
+  })
+
+  it('comment evidence gives g3 with detail comment', () => {
+    const lineComments = ['// fixed F8 by the interceptor', '# fixed via isStaffApiUrl', '<!-- fixed by isStaffApiUrl in the interceptor -->', '-- fixed by the new guard', "' fixed by the new guard", '* Fixed: the interceptor now uses isStaffApiUrl', '*/ isStaffApiUrl now guards this']
+    for (const text of lineComments) {
+      const d = section('src/http/interceptor.ts', `@@ -10,1 +10,1 @@\n-old\n+${text}`)
+      // The evidence is copied with its diff sign, which gutterless strips once, so a leading -- survives.
+      expect(cross(d, `+${text}`, 'src/http/interceptor.ts'), text).toMatchObject({ reason: 'g3', detail: 'comment' })
+    }
+  })
+
+  it('a plain line inside a block comment gives g3 comment, for /* */, <!-- --> and triple quotes', () => {
+    const text = 'the interceptor now filters same-origin URLs'
+    for (const [open, close] of [['/*', '*/'], ['<!--', '-->'], ['"""', '"""']]) {
+      const d = section('src/http/interceptor.ts', `@@ -10,0 +10,3 @@\n+${open}\n+${text}\n+${close}`)
+      expect(cross(d, text, 'src/http/interceptor.ts'), open).toMatchObject({ reason: 'g3', detail: 'comment' })
+    }
+    const ctxOpen = section('src/http/interceptor.ts', `@@ -10,3 +10,3 @@\n /*\n-old\n+${text}\n */`)
+    expect(cross(ctxOpen, text, 'src/http/interceptor.ts')).toMatchObject({ reason: 'g3', detail: 'comment' })
+  })
+
+  it('controls: preprocessor and region lines, and code with a trailing comment, are not comments', () => {
+    for (const text of ['#include <guard.h>', '#region staff url guard', 'if (!isStaffApiUrl(url)) { // note', 'const guard = a /* inline */ + b']) {
+      const d = section('src/http/interceptor.ts', `@@ -10,1 +10,1 @@\n-old\n+${text}`)
+      expect(cross(d, text, 'src/http/interceptor.ts'), text).toMatchObject({ reason: 'ok' })
+    }
+  })
+
+  it('the same comment line in a same-file claim keeps today\'s result', () => {
+    const d = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+// fixed by guarding cfg first')
+    expect(gate(d, '// fixed by guarding cfg first').reason).toBe('ok')
+  })
+
+  it('moved code gives g3 with detail moved, in either direction; a line with no twin is ok', () => {
+    const removedElsewhere = interceptor + section('src/http/legacy.ts', `@@ -4,1 +4,0 @@\n-  ${FIX}`)
+    expect(cross(removedElsewhere, FIX, 'src/http/interceptor.ts')).toMatchObject({ reason: 'g3', detail: 'moved' })
+    const addedBack = section('src/http/interceptor.ts', '@@ -10,1 +10,0 @@\n-  const guard = isStaffApiUrl(url)') + section('src/http/legacy.ts', '@@ -4,0 +4,1 @@\n+  const guard = isStaffApiUrl(url)')
+    expect(cross(addedBack, 'const guard = isStaffApiUrl(url)', 'src/http/interceptor.ts')).toMatchObject({ reason: 'g3', detail: 'moved' })
+    expect(cross(interceptor, FIX, 'src/http/interceptor.ts').reason).toBe('ok')
+  })
+
+  it('reformat, short evidence, a stale base and a missing quote give g3; a re-reported row gives g4', () => {
+    const reformat = section('src/http/interceptor.ts', `@@ -10,1 +10,1 @@\n-${FIX}\n+  ${FIX}`)
+    expect(cross(reformat, FIX, 'src/http/interceptor.ts').reason).toBe('g3')
+    expect(cross(interceptor, 'x = 1', 'src/http/interceptor.ts').reason).toBe('g3')
+    expect(cross(interceptor, FIX, 'src/http/interceptor.ts', { base: 'ffffffffffff' }).reason).toBe('g3')
+    expect(cross(interceptor, 'return something else entirely', 'src/http/interceptor.ts').reason).toBe('g3')
+    expect(cross(interceptor, FIX, 'src/http/interceptor.ts', {}, [{ title: 'Null dereference', file: 'src/config.ts', lines: '42' }]).reason).toBe('g4')
+  })
+
+  it('a claim whose evidence file is outside its bundle gives g2', () => {
+    const claim = (bundle: string[]) => gateClaims({ claims: [{ id: 'F1', evidence: FIX, evidence_file: 'src/http/interceptor.ts', bundle }], rows: new Map([['F1', ROW]]), deltaDiff: interceptor, deltaBase: BASE, candidates: [] })[0]
+    expect(claim(['src/http/interceptor.ts']).reason).toBe('ok')
+    expect(claim(['src/other.ts']).reason).toBe('g2')
+  })
+
+  it('a cross-file claim without the finding lines in the PR diff gives g2 without a model call', () => {
+    const pr = (diff: string) => gateClaims({ claims: [{ id: 'F1', evidence: FIX, evidence_file: 'src/http/interceptor.ts' }], rows: new Map([['F1', ROW]]), deltaDiff: interceptor, deltaBase: BASE, candidates: [], prDiff: diff })[0]
+    const ok = pr(section('src/config.ts', '@@ -40,1 +40,1 @@\n-a\n+b'))
+    expect(ok).toMatchObject({ reason: 'ok', rowContext: '40 b' })
+    expect(pr(section('src/config.ts', '@@ -1,1 +1,1 @@\n-a\n+b')).reason).toBe('g2')
+    expect(pr(section('src/elsewhere.ts', '@@ -40,1 +40,1 @@\n-a\n+b')).reason).toBe('g2')
+    expect(pr('').reason).toBe('g2')
+  })
+
+  it('a bundle claim on a row file outside the bundle gives g2, same-file or cross-file', () => {
+    const fix = section('src/config.ts', `@@ -40,1 +40,1 @@\n-${FIX.replace('isStaff', 'old')}\n+${FIX}`)
+    const same = (bundle: string[]) => gateClaims({ claims: [{ id: 'F1', evidence: FIX, evidence_file: '', bundle }], rows: new Map([['F1', ROW]]), deltaDiff: fix, deltaBase: BASE, candidates: [] })[0]
+    expect(same(['src/config.ts']).reason).toBe('ok')
+    expect(same(['src/http/interceptor.ts']).reason).toBe('g2')
+  })
+
+  it('an Azure-style deleted section (+++ /dev/null, no deleted file mode) is a deleted evidence file', () => {
+    const gone = `diff --git a/src/http/interceptor.ts b/src/http/interceptor.ts\n--- a/src/http/interceptor.ts\n+++ /dev/null\n@@ -10,1 +0,0 @@\n-${FIX}\n`
+    expect(cross(gone, FIX, 'src/http/interceptor.ts').reason).toBe('g2')
+    expect(parseDeltaMap(gone).get('src/http/interceptor.ts')).toMatchObject({ deleted: false, devNull: true })
+    expect(parseDeltaMap(interceptor).get('src/http/interceptor.ts')?.devNull).toBe(false)
+  })
+
+  it('a row that is not open, or has no lines, gives g2', () => {
+    expect(cross(interceptor, FIX, 'src/http/interceptor.ts', { lines: undefined }).reason).toBe('g2')
+    expect(cross(interceptor, FIX, 'src/http/interceptor.ts', { status: 'fixed', closed: 2 }).reason).toBe('g2')
+  })
+})
+
+describe('confirmBlock across files', () => {
+  const sameFile = confirmBlock([{ row: ROW, evidence: 'X', section: 'SECTION\n', base: BASE }])
+
+  it('a same-file entry is today\'s block, byte for byte', () => {
+    expect(sameFile).toBe(['## Fixed Claims to Confirm', 'Open findings from earlier reviews that the reviewer says the latest changes fixed. They are not candidates.', `### F1 · HIGH · src/config.ts:40-44 (as of ${BASE})`, 'Null dereference: cfg can be undefined.', "Reviewer's evidence (a changed line): `X`", 'Changes since that commit in src/config.ts:', '```diff\nSECTION\n```'].join('\n'))
+  })
+
+  it('a cross-file entry shows the evidence file and both sections', () => {
+    const block = confirmBlock([{ row: ROW, evidence: 'if (!isStaffApiUrl(req.url)) {', section: 'ROWSECTION\n', base: BASE, evidenceFile: 'src/http/interceptor.ts', evidenceSection: 'EVSECTION\n' }])
+    expect(block).toBe(['## Fixed Claims to Confirm', 'Open findings from earlier reviews that the reviewer says the latest changes fixed. They are not candidates.', `### F1 · HIGH · src/config.ts:40-44 (as of ${BASE})`, 'Null dereference: cfg can be undefined.', "Reviewer's evidence (a changed line in src/http/interceptor.ts): `if (!isStaffApiUrl(req.url)) {`", 'Changes since that commit in src/config.ts:', '```diff\nROWSECTION\n```', 'Changes since that commit in src/http/interceptor.ts (where the reviewer says the fix is):', '```diff\nEVSECTION\n```'].join('\n'))
+  })
+
+  it('eight claims on one evidence file carry its section once and the rest point back to it', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ row: { ...ROW, id: `F${i + 1}` }, evidence: 'E', section: '', base: BASE, evidenceFile: 'src/http/interceptor.ts', evidenceSection: 'EVSECTION\n' }))
+    const block = confirmBlock(rows)
+    expect(block.split('EVSECTION').length - 1).toBe(1)
+    expect(block.split('the same section as under F1 above').length - 1).toBe(7)
+  })
+
+  it('a row file with no delta section reads "No changes since that commit"', () => {
+    const block = confirmBlock([{ row: ROW, evidence: 'E', section: '', base: BASE, evidenceFile: 'src/http/interceptor.ts', evidenceSection: 'EVSECTION\n' }])
+    expect(block).toContain('No changes since that commit in src/config.ts.')
+    expect(block).not.toContain('Changes since that commit in src/config.ts:')
+    expect(block).toContain('(where the reviewer says the fix is):')
+  })
+})
+
+describe('headContext and the row context in a cross-file block', () => {
+  const body = Array.from({ length: 60 }, (_, i) => ` line${i + 30}`)
+  const section = ['diff --git a/src/config.ts b/src/config.ts', '--- a/src/config.ts', '+++ b/src/config.ts', '@@ -30,60 +30,60 @@', ...body, ''].join('\n')
+
+  it('keeps about eight lines either side of the anchor, numbered', () => {
+    const ctx = headContext(section, '40-44')!.split('\n')
+    expect(ctx[0]).toBe('32 line32')
+    expect(ctx.at(-1)).toBe('52 line52')
+  })
+
+  it('caps the lines and the characters', () => {
+    expect(headContext(section, '30-80')!.split('\n')).toHaveLength(40)
+    const wide = ['@@ -1,3 +1,3 @@', ` ${'x'.repeat(3000)}`, ` ${'y'.repeat(3000)}`, ''].join('\n')
+    expect(headContext(wide, '1-3')!.length).toBeLessThanOrEqual(4000)
+  })
+
+  it('is undefined without a usable range or any line in range', () => {
+    expect(headContext(section, undefined)).toBeUndefined()
+    expect(headContext(section, '500')).toBeUndefined()
+  })
+
+  it('shows for a cross-file entry only, marked unchanged when the row file has no section', () => {
+    const args = { row: ROW, evidence: 'E', base: BASE, evidenceFile: 'src/http/interceptor.ts', evidenceSection: 'EVSECTION\n' }
+    const block = confirmBlock([{ ...args, section: '', rowContext: '40 const a = 1' }])
+    expect(block).toContain('No changes since that commit in src/config.ts.\nCurrent code at the finding (unchanged since that commit), line number then code:\n```diff\n40 const a = 1\n```')
+    expect(confirmBlock([{ ...args, section: '' }])).not.toContain('Current code at the finding')
+    expect(confirmBlock([{ ...args, section: 'ROWSECTION\n', rowContext: '40 x' }])).toContain('ROWSECTION\n```\nCurrent code at the finding, line number then code:\n```diff\n40 x\n```')
+    expect(confirmBlock([{ row: ROW, evidence: 'X', section: 'SECTION\n', base: BASE, rowContext: '40 x' }])).toBe(sameFileBlock)
+  })
+
+  const sameFileBlock = confirmBlock([{ row: ROW, evidence: 'X', section: 'SECTION\n', base: BASE }])
+})
+
+describe('priorBlock allOpen (bundles)', () => {
+  const rows: Finding[] = [
+    { ...ROW, id: 'F1', k: 1, file: 'src/one.ts' },
+    { ...ROW, id: 'F2', k: 2, file: 'src/two.ts' },
+    { ...ROW, id: 'F3', k: 3, file: 'src/two.ts', status: 'ignored', closed: 1 },
+  ]
+
+  it('without the option a bundle sees only its own rows', () => {
+    expect(priorBlock(rows, 2, BASE, ['src/one.ts'])!.ids).toEqual(['F1'])
+  })
+
+  it('with allOpen every open row is listed and ignored rows stay filtered by bundle', () => {
+    const p = priorBlock(rows, 2, BASE, ['src/one.ts'], { allOpen: true })!
+    expect(p.ids.sort()).toEqual(['F1', 'F2'])
+    expect(p.block).not.toContain('[F3]')
+    expect(priorBlock(rows, 2, BASE, ['src/two.ts'], { allOpen: true })!.block).toContain('[F3]')
+  })
+
+  it('without files, allOpen changes nothing', () => {
+    expect(priorBlock(rows, 2, BASE, undefined, { allOpen: true })).toEqual(priorBlock(rows, 2, BASE))
+  })
+
+  it('cost: 20 open rows at maximum field lengths stay under 320 characters a line with paths of up to 40 characters and 6,600 in all', () => {
+    const long = 'w'.repeat(400)
+    const many: Finding[] = Array.from({ length: 20 }, (_, i) => ({ ...ROW, id: `F${i + 1}`, k: i + 1, file: `src/app/core/other${i}.ts`, lines: '1000-2000', title: long, body: long }))
+    const p = priorBlock(many, 2, BASE, ['src/mine.ts'], { allOpen: true })!
+    const lines = p.block.split('\n').filter(l => l.startsWith('[F'))
+    expect(lines).toHaveLength(20)
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(320)
+    expect(p.block.length).toBeLessThanOrEqual(6600)
   })
 })
 
