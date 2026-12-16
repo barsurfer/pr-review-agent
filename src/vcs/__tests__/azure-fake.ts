@@ -9,7 +9,7 @@ export const sha = (n: number): string => createHash('sha1').update('commit' + n
 const blobId = (content: string): string => createHash('sha1').update('blob ' + content).digest('hex')
 
 export interface FakeComment { id: number; parentCommentId: number; content: string; author: { id: string; displayName: string }; commentType: 'text' | 'system'; isDeleted?: boolean; publishedDate: string }
-export interface FakeThread { id: number; status: string; isDeleted?: boolean; threadContext?: unknown; comments: FakeComment[] }
+export interface FakeThread { id: number; status?: string; isDeleted?: boolean; threadContext?: unknown; comments: FakeComment[] }
 
 export const httpError = (status?: number): Error => Object.assign(new Error(status ? `HTTP ${status}` : 'socket hang up'), { isAxiosError: true, ...(status ? { response: { status } } : { code: 'ECONNRESET' }) })
 
@@ -93,7 +93,8 @@ export class FakeAzure {
     const apply = (): any => {
       if (m[1]) return JSON.parse(JSON.stringify(this.addComment(Number(m[1]), data.content, { parent: data.parentCommentId, author: this.bot })))
       const t = this.addThread(data.comments[0].content, { author: this.bot })
-      t.status = data.status === 1 ? 'active' : String(data.status)
+      if (data.status === undefined) delete t.status
+      else t.status = data.status === 1 ? 'active' : String(data.status)
       return JSON.parse(JSON.stringify(t))
     }
     if (err) {
@@ -107,6 +108,14 @@ export class FakeAzure {
 
   patch = async (url: string, data: any): Promise<{ data: any }> => {
     const err = this.record('PATCH', url, data)
+    const ts = /\/pullRequests\/\d+\/threads\/(\d+)$/.exec(url)
+    if (ts) {
+      if (err) return Promise.reject(err)
+      const t = this.threadAt(Number(ts[1]))
+      if (data.status === 0) delete t.status
+      else t.status = String(data.status)
+      return { data: JSON.parse(JSON.stringify(t)) }
+    }
     const m = /\/pullRequests\/\d+\/threads\/(\d+)\/comments\/(\d+)$/.exec(url)
     if (!m) return Promise.reject(new Error('unexpected url ' + url))
     if (err) return Promise.reject(err)

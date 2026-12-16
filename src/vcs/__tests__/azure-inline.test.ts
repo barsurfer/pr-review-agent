@@ -130,10 +130,11 @@ describe('listMarkedThreads mapping', () => {
 })
 
 describe('writes', () => {
-  it('postTopLevelComment posts an active text thread and returns the composite id with a lowercased author', async () => {
+  it('postTopLevelComment posts a text thread with no status and returns the composite id with a lowercased author', async () => {
     fake.bot = BOT
     const posted = await adapter.postTopLevelComment('7', 'hello')
-    expect(fake.writes[0]).toMatchObject({ method: 'POST', url: '/repositories/repo/pullRequests/7/threads', data: { comments: [{ parentCommentId: 0, content: 'hello', commentType: 1 }], status: 1 } })
+    expect(fake.writes[0]).toMatchObject({ method: 'POST', url: '/repositories/repo/pullRequests/7/threads', data: { comments: [{ parentCommentId: 0, content: 'hello', commentType: 1 }] } })
+    expect(fake.writes[0].data).not.toHaveProperty('status')
     expect(posted).toMatchObject({ id: '1:1', authorIds: [BOT_ID] })
   })
 
@@ -162,6 +163,77 @@ describe('writes', () => {
     await expect(adapter.editComment('7', '9:1', 'x')).rejects.toMatchObject({ response: { status: 404 } })
     fake.failWrite = () => httpError(403)
     await expect(adapter.postTopLevelComment('7', 'x')).rejects.toMatchObject({ response: { status: 403 } })
+  })
+})
+
+describe('unblockSummary', () => {
+  const patches = (): string[] => fake.writes.filter(w => w.method === 'PATCH').map(w => w.url.replace(/^.*pullRequests\/7/, ''))
+  const listed = async (status?: string): Promise<{ t: ReturnType<FakeAzure['addThread']>; id: string }> => {
+    const t = fake.addThread('MARK summary', { author: BOT })
+    if (status === undefined) delete t.status
+    else t.status = status
+    await adapter.listMarkedThreads('7', any)
+    return { t, id: `${t.id}:1` }
+  }
+
+  it('patches an Active summary to no status once, with no content edit', async () => {
+    const { t, id } = await listed('active')
+    await adapter.unblockSummary('7', id)
+    await adapter.unblockSummary('7', id)
+    expect(patches()).toEqual([`/threads/${t.id}`])
+    expect(fake.writes[0].data).toEqual({ status: 0 })
+    expect(t.status).toBeUndefined()
+  })
+
+  it('patches a pending summary too', async () => {
+    const { id } = await listed('pending')
+    await adapter.unblockSummary('7', id)
+    expect(patches()).toHaveLength(1)
+  })
+
+  it.each(['closed', 'byDesign', 'fixed', 'wontFix', undefined])('leaves a %s summary alone', async status => {
+    const { t, id } = await listed(status)
+    await adapter.unblockSummary('7', id)
+    expect(patches()).toEqual([])
+    expect(t.status).toBe(status)
+  })
+
+  it.each([1, 6])('treats the numeric status %i as blocking', async n => {
+    const { t, id } = await listed()
+    ;(t as any).status = n
+    await adapter.listMarkedThreads('7', any)
+    await adapter.unblockSummary('7', id)
+    expect(patches()).toEqual([`/threads/${t.id}`])
+  })
+
+  it('never patches a file-anchored root', async () => {
+    const t = fake.addThread('MARK finding', { author: BOT, context: { filePath: '/src/a.ts', rightFileStart: { line: 1, offset: 1 } } })
+    await adapter.listMarkedThreads('7', any)
+    await adapter.unblockSummary('7', `${t.id}:1`)
+    expect(patches()).toEqual([])
+  })
+
+  it('does not patch a root that was never listed as marked', async () => {
+    const t = fake.addThread('plain', { author: BOT })
+    await adapter.unblockSummary('7', `${t.id}:1`)
+    expect(patches()).toEqual([])
+  })
+
+  it('a dry run logs and does not patch', async () => {
+    const { t, id } = await listed('active')
+    await adapter.unblockSummary('7', id, true)
+    expect(patches()).toEqual([])
+    expect(t.status).toBe('active')
+  })
+
+  it('warns and resolves when the status patch fails, and does not retry in the run', async () => {
+    const { t, id } = await listed('active')
+    fake.failWrite = () => httpError(403)
+    await expect(adapter.unblockSummary('7', id)).resolves.toBeUndefined()
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('could not be made non-blocking'))
+    await adapter.unblockSummary('7', id)
+    expect(patches()).toHaveLength(1)
+    expect(t.status).toBe('active')
   })
 })
 

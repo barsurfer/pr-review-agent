@@ -90,6 +90,7 @@ export interface VCSAdapter {
   postThreadComment?: CompactCapableAdapter["postThreadComment"]
   editComment?: CompactCapableAdapter["editComment"]
   getAgentIdentity?: CompactCapableAdapter["getAgentIdentity"]
+  unblockSummary?: CompactCapableAdapter["unblockSummary"]
   summaryFooter?: SummaryFooter
 }
 
@@ -124,6 +125,7 @@ export interface CompactCapableAdapter {
   postThreadComment(prId: string, rootId: string, body: string): Promise<PostedComment>
   editComment(prId: string, commentId: string, body: string): Promise<void>
   getAgentIdentity(): Promise<AgentIdentity>
+  unblockSummary?(prId: string, rootId: string, dryRun?: boolean): Promise<void>
   summaryFooter?: SummaryFooter
 }
 
