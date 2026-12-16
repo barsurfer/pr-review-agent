@@ -34,6 +34,8 @@ const SINGULAR = /(?:^|\s)(?:it|this|that|this (?:finding|one|issue)|that (?:fin
 const SUBJ_BEFORE = new RegExp(String.raw`\b(?:${IDLIST}|${PRON})\s*$`, 'i')
 const C6 = /(?:\s(?:is|are|was|were)|^)\s*(?<state>no longer (?:open|tracked|listed|counted|active|pending))\b/gi
 const C1 = /\b(?:withdr(?:aw|aws|awing|awn|ew|awal)|retract(?:s|ed|ing)?)\b/gi
+const FIRST_PERSON = /\b(?:I|we|my|our|me|us)\b/i
+const FINDING_PRON = /\b(?:it|this|that|they|these|those|both|the finding)\b/i
 // Only the app records a decision, so any first-person state action by the bot is false whatever the status.
 const C3 = new RegExp(String.raw`${FP}${CHAIN}${NEGW}${CHAIN}\s+(?<verb>clos(?:e|ed|ing)|ignor(?:e|ed|ing)|dismiss(?:ed|ing)?|resolv(?:e|ed|ing)|reopen(?:ed|ing)?)\s+${SUBJ}\b`, 'gi')
 const C4A = new RegExp(String.raw`${FP}${CHAIN}${NEGW}${CHAIN}\s+(?:recorded|record|marked|mark|logged|log|flagged|flag|set|considered|consider|treated|treat|counted|count)\s+${SUBJ}(?:\s+as)?\s+${STATE}\b`, 'gi')
@@ -111,7 +113,9 @@ function claimsIn(plain: string, prevIds: readonly string[]): Claim[] {
     return before.length ? before : all.length ? all : [...prevIds]
   }
   const out: Claim[] = []
-  for (const m of s.matchAll(C1)) if (!NEG_BEFORE.test(s.slice(0, m.index))) out.push({ kind: 'withdrawn', ids: all.length ? all : [...prevIds], action: true })
+  // "The withdraw handler never releases the lock" is about code; a withdrawal claim names a finding, the bot, or a finding pronoun.
+  const aboutFinding = all.length > 0 || FIRST_PERSON.test(s) || (prevIds.length > 0 && FINDING_PRON.test(s))
+  for (const m of s.matchAll(C1)) if (aboutFinding && !NEG_BEFORE.test(s.slice(0, m.index))) out.push({ kind: 'withdrawn', ids: all.length ? all : [...prevIds], action: true })
   for (const re of [C3, C4A]) {
     for (const m of s.matchAll(re)) {
       if (!m.groups!.neg) out.push({ kind: kindOf(m.groups!.state ?? m.groups!.verb), ids: attach(m.groups!.subj, m.index!), action: true })

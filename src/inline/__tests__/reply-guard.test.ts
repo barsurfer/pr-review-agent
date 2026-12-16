@@ -136,6 +136,9 @@ CASES.push(
   ['strip', 'F1 is fixed and closed but marked as open.'],
   ['keep', 'F8 is open and not fixed but needs a decision.'],
   ['keep', 'F8 is open; F1 is fixed and it is closed.'],
+  ['keep', 'The withdraw handler never releases the lock.'],
+  ['keep', 'retractDraft is called after the request completes.'],
+  ['strip', 'We withdrew the earlier answer.'],
   ['strip', 'F1 is fixed; F8 is open and it is closed.'],
 )
 
