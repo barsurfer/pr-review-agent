@@ -79,7 +79,7 @@ export const isOpen = (f: Finding): boolean => f.status === 'open' || f.status =
 export const isClosed = (f: Finding): boolean => f.status === 'fixed' || f.status === 'removed'
 
 const FID = 'F[1-9][0-9]{0,5}'
-const BODY_MAX = 500
+const BODY_MAX = 800
 const EVIDENCE_MAX = 160
 const REASON_MAX = 120
 const NAME_MAX = 40
@@ -91,7 +91,7 @@ export const cleanName = (n: string): string => cut(oneLine(n).replace(/[*|`[\](
 export const cleanReason = (t: string): string => cut(oneLine(t).replace(/[`*_[\]<>|"]/g, ''), REASON_MAX).trim()
 const cleanEvidence = (t: string): string => cut(oneLine(t).replace(/`/g, ''), EVIDENCE_MAX)
 // A run of three or more fence characters could open a block in the viewer or hide a later row from the parser.
-const cleanBody = (t: string): string => cut(oneLine(t).replace(/`{3,}|~{3,}/g, '`'), BODY_MAX)
+const cleanBody = (t: string): string => sentenceCut(oneLine(t).replace(/`{3,}|~{3,}/g, '`'), BODY_MAX)
 const cleanFile = (f: string): string => oneLine(f).replace(/`/g, "'").replace(/\s·\s/g, ' ')
 const rowTitle = (t: string | undefined): string => sanitizeTitle(t ?? TITLELESS).replace(/\s·\s/g, ' ')
 
@@ -148,6 +148,14 @@ export function wordCut(s: string, max: number): string {
   const head = s.slice(0, max - 1)
   const space = head.lastIndexOf(' ')
   return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + '…'
+}
+
+// The ladder already shortens explanations, so this only stops a runaway body; it ends on a whole sentence and the ellipsis still says text was dropped.
+export function sentenceCut(s: string, max: number): string {
+  if (s.length <= max) return s
+  // The whitespace must be inside the slice, so a dot inside a token at the cut ("config.ts") is not a sentence end.
+  const end = [...s.slice(0, max - 1).matchAll(/[.!?](?=\s)/g)].map(m => m.index! + 1).pop()
+  return end !== undefined && end > max / 2 ? `${s.slice(0, end)} …` : wordCut(s, max)
 }
 
 export const firstSentence = (t: string, max: number): string => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max)

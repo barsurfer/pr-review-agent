@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 // compact-replies.ts imports config, which requires ANTHROPIC_API_KEY at load.
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 import { COMPACT_OVERLAY } from '../compact-replies.js'
-import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
+import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, sentenceCut, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
 import { compactRow, ledgerEntry, ledgerLine } from './compact-v1.js'
 import { stripGeneratedFooters, buildAnswerMarker } from '../markers.js'
 import { answerBody } from '../replies.js'
@@ -111,6 +111,30 @@ describe('state line stays the threads one', () => {
     const body = withState(`${compactRow(open)}\n\n${ledgerLine([], { ids: 1, seen: 0, dropped: 0 })}`, { n: 1, commits: ['a1b2c3d4e5f6'] }, 'acc-1')
     expect(body.trimEnd().split('\n').pop()).toMatch(/^\*inline-state v1 \| n=1 \| commits=a1b2c3d4e5f6 \| sig=[0-9a-f]{16}\*$/)
     expect(parseCompactBody(body).n).toBe(1)
+  })
+})
+
+describe('explanation cut', () => {
+  const body = (f: Partial<Finding> = {}): string => openBlock({ ...open, ...f }, PLAIN_STYLE).split('\n\n  ')[1]
+  it('ends an overlong body at the last whole sentence and marks the cut', () => {
+    const text = 'The loader returns undefined when the file is missing and callers dereference it. '.repeat(12).trim()
+    const out = body({ body: text })
+    expect(out.length).toBeLessThanOrEqual(800)
+    expect(out.endsWith('. …')).toBe(true)
+    expect(text.startsWith(out.slice(0, -2))).toBe(true)
+  })
+  it('does not take a dot inside a token at the cut as a sentence end', () => {
+    expect(sentenceCut('Aaaaaaaaaaaaaaaa. Bb config.ts and more text', 28)).toBe('Aaaaaaaaaaaaaaaa. …')
+  })
+  it('falls back to a word cut when no sentence ends in the second half', () => {
+    const out = body({ body: 'Short one. ' + 'word '.repeat(300) })
+    expect(out.endsWith('…')).toBe(true)
+    expect(out.length).toBeLessThanOrEqual(800)
+    expect(out).not.toMatch(/wor…$/)
+  })
+  it('leaves a short body unchanged and still collapses fences', () => {
+    expect(body({ body: 'Plain text.' })).toBe('Plain text.')
+    expect(body({ body: 'See ```ts code``` and ~~~~ here.' })).toBe('See `ts code` and ` here.')
   })
 })
 

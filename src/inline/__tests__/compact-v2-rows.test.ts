@@ -67,10 +67,10 @@ describe('v2 rows', () => {
     expect(parseCompactBody(v2Body([`${openBlock(row(), PLAIN_STYLE)}\n\n${fenced}`])).findings.map(f => f.id)).toEqual(['F1'])
   })
 
-  it('collapses fence runs and cuts an explanation at 500 characters', () => {
-    const text = openBlock(row({ body: `see \`\`\`code\`\`\` ${'w'.repeat(600)}` }), PLAIN_STYLE).split('\n').pop()!
+  it('collapses fence runs and cuts an explanation at 800 characters', () => {
+    const text = openBlock(row({ body: `see \`\`\`code\`\`\` ${'w'.repeat(900)}` }), PLAIN_STYLE).split('\n').pop()!
     expect(text).not.toContain('```')
-    expect(text.length).toBeLessThanOrEqual(502)
+    expect(text.length).toBeLessThanOrEqual(802)
     expect(text.endsWith('…')).toBe(true)
   })
 

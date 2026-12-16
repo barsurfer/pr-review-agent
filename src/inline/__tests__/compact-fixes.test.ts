@@ -93,11 +93,11 @@ describe('rendering', () => {
     expect(out.fixes).toEqual({ rendered: 2, fresh: 1, carried: 1, trimmed: 0 })
   })
 
-  it('caps the richer explanation at 500 characters, fix-free text included', () => {
-    const out = run([row(1, 'HIGH', { body: 'a'.repeat(900), fix: { code: 'return a()', free: 'f'.repeat(700) } }), row(2, 'HIGH', { body: 'g'.repeat(900), fix: undefined })])
+  it('caps the richer explanation at 800 characters, fix-free text included', () => {
+    const out = run([row(1, 'HIGH', { body: 'a'.repeat(1200), fix: { code: 'return a()', free: 'f'.repeat(1000) } }), row(2, 'HIGH', { body: 'g'.repeat(1200), fix: undefined })])
     const text = (id: string): string => out.body.split('\n').find((l, i, all) => all[i - 3]?.startsWith(`#### ${id}`))!.slice(2)
-    expect(text('F1')).toBe('f'.repeat(499) + '…')
-    expect(text('F2')).toBe('g'.repeat(499) + '…')
+    expect(text('F1')).toBe('f'.repeat(799) + '…')
+    expect(text('F2')).toBe('g'.repeat(799) + '…')
     check(out)
   })
 
