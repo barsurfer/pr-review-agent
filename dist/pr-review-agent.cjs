@@ -49215,7 +49215,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs5.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.72";
+    if (true) return "0.0.73";
     return "unknown";
   }
 }
@@ -49227,7 +49227,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "780265f";
+    if (true) return "2bb0807";
     return "unknown";
   }
 }
@@ -50826,7 +50826,7 @@ var byRank = (a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || a.k - b.k;
 var isOpen = (f) => f.status === "open" || f.status === "reopened";
 var isClosed = (f) => f.status === "fixed" || f.status === "removed";
 var FID2 = "F[1-9][0-9]{0,5}";
-var BODY_MAX = 500;
+var BODY_MAX = 800;
 var EVIDENCE_MAX = 160;
 var REASON_MAX = 120;
 var NAME_MAX = 40;
@@ -50835,7 +50835,7 @@ var cut = (t, max) => t.length > max ? t.slice(0, max - 1).trimEnd() + "\u2026" 
 var cleanName = (n) => cut(oneLine(n).replace(/[*|`[\]()<>_·]/g, ""), NAME_MAX).trim() || "a developer";
 var cleanReason = (t) => cut(oneLine(t).replace(/[`*_[\]<>|"]/g, ""), REASON_MAX).trim();
 var cleanEvidence = (t) => cut(oneLine(t).replace(/`/g, ""), EVIDENCE_MAX);
-var cleanBody = (t) => cut(oneLine(t).replace(/`{3,}|~{3,}/g, "`"), BODY_MAX);
+var cleanBody = (t) => sentenceCut(oneLine(t).replace(/`{3,}|~{3,}/g, "`"), BODY_MAX);
 var cleanFile2 = (f) => oneLine(f).replace(/`/g, "'").replace(/\s·\s/g, " ");
 var rowTitle = (t) => sanitizeTitle(t ?? TITLELESS).replace(/\s·\s/g, " ");
 var locText = (f) => f.file ? `${cleanFile2(f.file)}${f.lines ? `:${f.lines}` : ""}` : "";
@@ -50882,6 +50882,11 @@ function wordCut(s, max) {
   const head = s.slice(0, max - 1);
   const space = head.lastIndexOf(" ");
   return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + "\u2026";
+}
+function sentenceCut(s, max) {
+  if (s.length <= max) return s;
+  const end = [...s.slice(0, max - 1).matchAll(/[.!?](?=\s)/g)].map((m) => m.index + 1).pop();
+  return end !== void 0 && end > max / 2 ? `${s.slice(0, end)} \u2026` : wordCut(s, max);
 }
 var firstSentence2 = (t, max) => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max);
 var SUMMARY_LEAD = "**Summary:** ";
