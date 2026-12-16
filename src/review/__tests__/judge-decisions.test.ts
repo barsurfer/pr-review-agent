@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  REASON_CATEGORIES, REWRITE_CAP, PROPOSAL_CAP, DEFAULT_JUDGE_POLICY, applyJudgeDecisions, isTestGap, policyAction, renderCandidatesForJudge, renderJudgedReview, locateInDiff,
+  REASON_CATEGORIES, REWRITE_CAP, PROPOSAL_CAP, DEFAULT_JUDGE_POLICY, applyJudgeDecisions, isTestGap, policyAction, renderCandidatesForJudge, renderJudgedReview, summarizeDecisions, locateInDiff,
   type JudgeDecision, type JudgeOutput, type ReasonCategory,
 } from '../judge-decisions.js'
 import { isAnchored, parseLineRange } from '../findings-output.js'
@@ -697,5 +697,123 @@ describe('renderJudgedReview suffixes and renderWith', () => {
     expect(r.kept.map(k => k.title)).toEqual(['Race on conns', 'B', 'C', 'E'])
     expect(r.proposalsDropped).toBe(2)
     expect('proposalsDropped' in applyJudgeDecisions(cands, out, DEFAULT_JUDGE_POLICY, [], '', Infinity, { proposals: true })).toBe(false)
+  })
+})
+
+describe('consistency veto: a validated keep scored 2 or lower is dropped', () => {
+  const DIFF = [
+    'diff --git a/src/pool.ts b/src/pool.ts',
+    '--- a/src/pool.ts',
+    '+++ b/src/pool.ts',
+    '@@ -0,0 +1,6 @@',
+    ...Array.from({ length: 6 }, (_, i) => `+  const line${i + 1} = ${i + 1}`),
+  ].join('\n')
+  const CONS = { keepMinor: false, keepUnverified: false, consistency: true }
+  const apply = (cands: ReviewFinding[], decisions: JudgeDecision[], policy: typeof DEFAULT_JUDGE_POLICY = CONS, options?: Parameters<typeof applyJudgeDecisions>[6]) =>
+    applyJudgeDecisions(cands, output(decisions), policy, [], DIFF, Infinity, options)
+  const shaky = (over: Partial<JudgeDecision> = {}) => decision({ score: 2, note: 'The reviewer claim is incorrect: the input is already filtered.', ...over })
+
+  it('the gh-lilcaddie-56 c0 (validated, score 2, note refuting the claim) is dropped on and kept off', () => {
+    const cands = [finding({ title: 'Unescaped path interpolated into shell git command', lines: '2-3' })]
+    const on = apply(cands, [shaky()])
+    expect(on.kept).toEqual([])
+    expect(on.scores).toEqual([])
+    expect(on.decisions[0]).toStrictEqual({
+      candidate_id: 'c0', reason_category: 'validated', reclassified_from: null, action: 'drop', original_severity: 'MEDIUM', final_severity: null, score: 2,
+      evidence: 'src/pool.ts:2', note: 'The reviewer claim is incorrect: the input is already filtered.', rewritten: false, anchor_source: 'reviewer', anchor_file: 'src/pool.ts', anchor_lines: '2-3', consistency_veto: true,
+    })
+    expect(on.anomalies).toStrictEqual({ unknown_ids: 0, undecided: 0, duplicate_ids: 0, drop_without_evidence: 0, consistency_veto: 1 })
+    expect(on.markdown).toContain('No actionable findings.')
+    const off = apply(cands, [shaky()], DEFAULT_JUDGE_POLICY)
+    expect(off.kept).toHaveLength(1)
+    expect(off.decisions[0]).toMatchObject({ action: 'keep', final_severity: 'MEDIUM' })
+  })
+
+  it('vetoes score 2 and keeps score 3, counting one veto', () => {
+    const r = apply([finding(), finding({ title: 'Other', lines: '3' })], [decision({ score: 2 }), decision({ candidate_id: 'c1', score: 3 })])
+    expect(r.kept.map(k => k.title)).toEqual(['Other'])
+    expect(r.decisions[0]).toMatchObject({ action: 'drop', consistency_veto: true })
+    expect(r.decisions[1]).not.toHaveProperty('consistency_veto')
+    expect(r.anomalies.consistency_veto).toBe(1)
+  })
+
+  it('flag off: a validated score-1 keep is untouched and the decision and anomalies carry no new key', () => {
+    for (const policy of [DEFAULT_JUDGE_POLICY, { ...DEFAULT_JUDGE_POLICY, consistency: false }]) {
+      const r = apply([finding()], [decision({ score: 1 })], policy)
+      expect(r.kept).toHaveLength(1)
+      expect(r.decisions[0]).toStrictEqual({
+        candidate_id: 'c0', reason_category: 'validated', reclassified_from: null, action: 'keep', original_severity: 'MEDIUM', final_severity: 'MEDIUM', score: 1,
+        evidence: 'src/pool.ts:2', note: 'n', rewritten: false, anchor_source: 'reviewer', anchor_file: 'src/pool.ts', anchor_lines: '2-3',
+      })
+      expect(r.anomalies).toStrictEqual({ unknown_ids: 0, undecided: 0, duplicate_ids: 0, drop_without_evidence: 0 })
+    }
+  })
+
+  it('keep policies do not rescue a vetoed finding and low scores of other categories are unaffected', () => {
+    const policy = { keepMinor: true, keepUnverified: true, keepTestGaps: true, consistency: true }
+    const gap = finding({ severity: 'LOW', title: 'Null branch has no test', lines: '4', body: 'Add a test for the null branch.' })
+    const r = apply(
+      [finding(), finding({ title: 'Unproven', lines: '3' }), finding({ title: 'Small', lines: '5' }), gap],
+      [shaky(), decision({ candidate_id: 'c1', reason_category: 'unverifiable', evidence: '', score: 1 }), decision({ candidate_id: 'c2', reason_category: 'minor', evidence: '', score: 2 }), decision({ candidate_id: 'c3', reason_category: 'low_value', evidence: '', score: 2 })],
+      policy, { quality: true },
+    )
+    expect(r.decisions[0]).toMatchObject({ action: 'drop', consistency_veto: true })
+    expect(r.decisions.slice(1).map(d => [d.action, 'consistency_veto' in d])).toEqual([['keep', false], ['downgrade', false], ['keep', false]])
+    expect(r.kept.map(k => k.title)).toEqual(['Unproven', 'Small', 'Null branch has no test'])
+    expect(r.anomalies.consistency_veto).toBe(1)
+  })
+
+  it('J_QUALITY: a duplicate naming a vetoed twin stays a dropped duplicate, not a rescued unverifiable', () => {
+    const r = apply(
+      [finding(), finding({ title: 'Same race', lines: '2-3' })],
+      [shaky(), decision({ candidate_id: 'c1', reason_category: 'duplicate', duplicate_of: 'c0', score: 7 })],
+      { keepMinor: false, keepUnverified: true, consistency: true }, { quality: true },
+    )
+    expect(r.kept).toEqual([])
+    expect(r.decisions[1]).toMatchObject({ reason_category: 'duplicate', action: 'drop' })
+    expect(r.decisions[1]).not.toHaveProperty('quality_action')
+    expect(r.anomalies.invalid_duplicate).toBeUndefined()
+  })
+
+  it('a vetoed candidate with a proposal and a rewrite carries neither on the decision and adds no expansions', () => {
+    const r = apply(
+      [finding()],
+      [shaky({ rewritten_body: 'Better text.', proposal: 'Do this.', additional_locations: [{ file: 'src/pool.ts', lines: '5', anchor_quote: 'const line5 = 5', candidate_excerpt: 'x', body: 'Same.' }] })],
+      CONS, { quality: true, proposals: true },
+    )
+    expect(r.kept).toEqual([])
+    expect(r.decisions[0]).toMatchObject({ rewritten: false, consistency_veto: true })
+    expect(r.decisions[0]).not.toHaveProperty('proposal')
+    expect(r.decisions[0]).not.toHaveProperty('body_without_fix')
+    expect(r.decisions[0]).not.toHaveProperty('expansions')
+  })
+
+  it('two decisions for one id: any-drop-wins is unchanged and a vetoed validated is not counted twice', () => {
+    const dropWins = apply([finding()], [decision(), decision({ reason_category: 'incorrect', evidence: 'src/pool.ts:2' })])
+    expect(dropWins.decisions[0]).toMatchObject({ reason_category: 'incorrect', action: 'drop' })
+    expect(dropWins.decisions[0]).not.toHaveProperty('consistency_veto')
+    expect(dropWins.anomalies).toMatchObject({ duplicate_ids: 1, consistency_veto: 0 })
+    for (const order of [[decision(), shaky()], [shaky(), decision()]]) {
+      const both = apply([finding()], order)
+      expect(both.decisions[0]).toMatchObject({ action: 'drop', score: 2, consistency_veto: true })
+      expect(both.anomalies.consistency_veto).toBe(1)
+    }
+    const off = apply([finding()], [decision(), shaky()], DEFAULT_JUDGE_POLICY)
+    expect(off.decisions[0]).toMatchObject({ action: 'keep', score: 8 })
+  })
+
+  it('a validated decision with a null, empty or non-numeric raw score is not vetoed', () => {
+    for (const score of [null, '', '1/10', NaN]) {
+      const r = apply([finding()], [decision({ score: score as unknown as number })])
+      expect(r.kept).toHaveLength(1)
+      expect(r.decisions[0]).not.toHaveProperty('consistency_veto')
+      expect(r.anomalies.consistency_veto).toBe(0)
+    }
+  })
+
+  it('summarizeDecisions marks only vetoed rows', () => {
+    const on = summarizeDecisions(apply([finding()], [shaky()]).decisions)
+    expect(on).toMatch(/\(consistency veto\)$/)
+    expect(summarizeDecisions(apply([finding()], [shaky()], DEFAULT_JUDGE_POLICY).decisions)).not.toContain('consistency')
   })
 })

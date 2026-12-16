@@ -562,7 +562,7 @@ export function buildUsageRecord(
     judge_anomalies: ctx.judgeAnomalies ?? null,
     ...(ctx.judgeSanity ? { judge_sanity: ctx.judgeSanity } : {}),
     judge_policy: judgeModel && judgeTokens
-      ? { keep_minor: config.judge.policy.keepMinor, keep_unverified: config.judge.policy.keepUnverified, file_context: config.judge.fileContext, ...(config.judge.policy.keepTestGaps ? { keep_test_gaps: true } : {}) }
+      ? { keep_minor: config.judge.policy.keepMinor, keep_unverified: config.judge.policy.keepUnverified, file_context: config.judge.fileContext, ...(config.judge.policy.keepTestGaps ? { keep_test_gaps: true } : {}), ...(config.judge.policy.consistency ? { consistency: true } : {}) }
       : null,
     breadth_status: breadthStatus,
     breadth_model: ctx.breadthModel ?? null,

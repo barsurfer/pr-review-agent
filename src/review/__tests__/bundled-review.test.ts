@@ -172,6 +172,32 @@ describe('bundled review', () => {
     }
   })
 
+  it('forwards the judge policy to each bundle judge so a consistency veto drops a low-score validated finding', async () => {
+    mockRunReview.mockImplementation(async (...args) => {
+      const o = obj((args[6] as string).includes('a/one.ts') ? 'Alpha problem' : 'Beta problem', (args[6] as string).includes('a/one.ts') ? 'a/one.ts' : 'b/one.ts')
+      return { text: renderReview(o), usage, review: o }
+    })
+    mockRunJudge.mockImplementation(async (_k, _m, _r, _t, _e, diff, review, _ctx, policy) => {
+      const alpha = review.findings[0].file === 'a/one.ts'
+      const judged = applyJudgeDecisions(review.findings, {
+        decisions: [{ candidate_id: 'c0', reason_category: 'validated', evidence: 'x', note: 'claim is wrong', score: alpha ? 2 : 8 }],
+        summary: 's', behavioral_diff: [], production_risk: [], unresolved_questions: [], merge_confidence: 80,
+      }, policy, [], diff, Infinity)
+      return { text: judged.markdown, usage, scores: judged.scores }
+    })
+    cfg.judge.policy.consistency = true
+    try {
+      const a = adapter(BIG_DIFF, ['a/one.ts', 'a/two.ts', 'b/one.ts', 'b/two.ts'])
+      const record = await review(a, '1', false)
+
+      const posted = vi.mocked(a.postComment).mock.calls[0][1] as string
+      expect(posted).toContain('Beta problem')
+      expect(posted).not.toContain('Alpha problem')
+    } finally {
+      delete cfg.judge.policy.consistency
+    }
+  })
+
   it('over budget + enabled: one reviewer+judge per bundle, one combined review', async () => {
     mockRunReview.mockImplementation(async (...args) => {
       const diff = args[6] as string

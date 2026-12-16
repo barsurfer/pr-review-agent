@@ -349,6 +349,13 @@ describe('buildUsageRecord judge decision fields', () => {
     expect(buildUsageRecord(judged(), 1, null).judge_policy).toStrictEqual({ keep_minor: false, keep_unverified: false, file_context: false })
   })
 
+  it('adds consistency: true to the policy only when ENABLE_JUDGE_CONSISTENCY is on', () => {
+    Object.assign(cfg.judge.policy, { consistency: true })
+    expect(buildUsageRecord(judged(), 1, null).judge_policy).toStrictEqual({ keep_minor: false, keep_unverified: false, file_context: false, consistency: true })
+    Object.assign(cfg.judge.policy, { consistency: false })
+    expect(buildUsageRecord(judged(), 1, null).judge_policy).toStrictEqual({ keep_minor: false, keep_unverified: false, file_context: false })
+  })
+
   it('logs no policy when the judge is configured off', () => {
     cfg.judge.model = ''
     expect(buildUsageRecord(judged(), 1, null).judge_policy).toBeNull()
