@@ -145,7 +145,7 @@ describe('writes', () => {
     fake.bot = BOT
     const posted = await adapter.postThreadComment('7', `${t.id}:1`, 'answer')
     expect(fake.writes[0]).toMatchObject({ url: `/repositories/repo/pullRequests/7/threads/${t.id}/comments`, data: { content: 'answer', parentCommentId: 1, commentType: 1 } })
-    expect(posted).toMatchObject({ id: '3', authorIds: [BOT_ID] })
+    expect(posted).toMatchObject({ id: '3', editId: `${t.id}:3`, authorIds: [BOT_ID] })
   })
 
   it('editComment patches the content of the split composite id', async () => {

@@ -109,7 +109,7 @@ export class ReviewEventLookupError extends Error {}
 
 export interface AgentIdentity { ids: string[]; names: string[] }
 
-export interface PostedComment { id: string; url: string; createdOn: string; authorIds: string[] }
+export interface PostedComment { id: string; url: string; createdOn: string; authorIds: string[]; editId?: string }
 
 export interface MarkedComment {
   id: string

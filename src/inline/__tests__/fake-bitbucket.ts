@@ -6,7 +6,7 @@ export const ME = 'acc-1'
 export const HEAD = 'a1b2c3d4e5f6' + '0'.repeat(28)
 export const HEAD12 = HEAD.slice(0, 12)
 
-export interface FakeComment { id: number; parentId?: number; body: string; authorIds: string[]; inline?: { path: string; line: number }; resolved?: boolean }
+export interface FakeComment { id: number; parentId?: number; body: string; authorIds: string[]; name?: string; inline?: { path: string; line: number }; resolved?: boolean }
 
 export interface Hooks {
   head: string
@@ -35,7 +35,7 @@ export function makeFake() {
   let nextId = 1
 
   const asThread = (r: FakeComment): MarkedThread => {
-    const mk = (c: FakeComment): MarkedComment => ({ id: String(c.id), seq: c.id, body: c.body, author: c.authorIds[0] === ME ? 'review-bot' : 'dev', authorIds: c.authorIds, createdOn: `2026-01-01T00:00:${String(c.id).padStart(2, '0')}Z`, ...(c.parentId ? { parentId: String(c.parentId) } : {}) })
+    const mk = (c: FakeComment): MarkedComment => ({ id: String(c.id), seq: c.id, body: c.body, author: c.name ?? (c.authorIds[0] === ME ? 'review-bot' : 'dev'), authorIds: c.authorIds, createdOn: `2026-01-01T00:00:${String(c.id).padStart(2, '0')}Z`, ...(c.parentId ? { parentId: String(c.parentId) } : {}) })
     const under = (id: number): FakeComment[] => comments.filter(c => c.parentId === id).flatMap(c => [c, ...under(c.id)])
     return { root: { ...mk(r), url: `https://x/c/${r.id}`, ...(r.inline ? { inline: r.inline } : {}) }, resolved: !!r.resolved, comments: under(r.id).map(mk).sort((a, b) => a.seq - b.seq) }
   }

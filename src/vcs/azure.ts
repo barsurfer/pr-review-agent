@@ -354,7 +354,8 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     const repo = this.getRepoSlug()
     const [threadId, commentId] = rootId.split(':')
     const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`, { content: body, parentCommentId: Number(commentId), commentType: 1 })
-    return { id: String(data.id), authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? '' }
+    // A reply id is thread-local, but an edit needs the thread too.
+    return { id: String(data.id), editId: `${threadId}:${data.id}`, authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? '' }
   }
 
   async editComment(prId: string, commentId: string, body: string): Promise<void> {

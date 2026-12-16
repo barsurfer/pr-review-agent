@@ -15,7 +15,7 @@ type Selection = Registry['summary']
 export type WriterAdapter = Pick<CompactCapableAdapter, 'listMarkedThreads' | 'postTopLevelComment' | 'postThreadComment' | 'editComment'> & Partial<Pick<InlineCapableAdapter, 'postInlineComment'>>
   & Pick<VCSAdapter, 'getPullRequestInfo'>
 
-export interface PlannedAnswer { target: string; rootId: string; through: string; text: string }
+export interface PlannedAnswer { target: string; rootId: string; through: string; text: string; fallbackText?: string; provisional?: string[] }
 export interface PlannedNote { target: string; rootId: string; max: number }
 export interface PostedRoot { root: PlannedRoot; commentId: string; url: string }
 export interface RootFailure { root: PlannedRoot; reason: 'post_failed' | 'post_uncertain' }
@@ -52,6 +52,7 @@ export interface WriteResult extends RootsResult {
   summary: 'created' | 'edited' | 'not_written'
   headRecorded: boolean
   summaryRoot?: { id: string; url: string; body: string }
+  answerCorrected?: 'edited' | 'failed'
   newState?: SummaryState
   headMovedAt?: string
   reconciled: number
@@ -87,6 +88,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
   let invalidated = false
   let headInSummary = false
   let expectedBody = input.summary.kind === 'found' ? input.summary.comment.body : ''
+  const provisional: Array<{ answer: PlannedAnswer; commentId: string }> = []
 
   const stop = (outcome: InlineOutcome): WriteResult => { res.outcome = outcome; return res }
   let headCheckFailed = false
@@ -204,11 +206,13 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     }
     const uncertainTargets = new Set<string>()
     let postedId = ''
+    let postedEditId = ''
     const post = async (t: MarkedThread, body: string, target: string): Promise<'ok' | 'refused' | 'uncertain' | 'identity_mismatch'> => {
       try {
         const posted = await adapter.postThreadComment(prId, t.root.id, body)
         touched = true
         postedId = posted.id
+        postedEditId = posted.editId ?? posted.id
         return trusted(posted.authorIds) ? 'ok' : 'identity_mismatch'
       } catch (err: unknown) {
         console.warn(`  Reply on ${target} ${refused(err) ? 'refused' : 'outcome unknown, not resent'} (${msg(err)})`)
@@ -244,6 +248,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       if (r === 'ok') {
         res.answers.posted++
         if (a.target === 'summary') { res.answers.summaryPosted++; (res.postedAnswers ??= []).push({ through: a.through, commentId: postedId }) }
+        if (a.fallbackText) provisional.push({ answer: a, commentId: postedEditId })
       }
       else if (r === 'refused') res.answers.failed++
     }
@@ -257,12 +262,28 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     res.answers.uncertain = uncertainTargets.size
   }
 
+  // The answer was posted against a summary that did not land, so it must not stand as the record.
+  async function correctAnswers(): Promise<void> {
+    for (const { answer, commentId } of provisional) {
+      try {
+        await adapter.editComment(prId, commentId, answerBody(answer.target, answer.through, answer.fallbackText!, input.answerMeta))
+        res.answerCorrected = res.answerCorrected === 'failed' ? 'failed' : 'edited'
+        console.log(`  Answer ${commentId} corrected: the summary did not land, so ${(answer.provisional ?? []).join(', ')} are marked as not recorded yet`)
+      } catch (err: unknown) {
+        res.answerCorrected = 'failed'
+        console.warn(`  Answer correction failed (${msg(err)})`)
+      }
+    }
+    provisional.length = 0
+  }
+  const stopCorrected = async (outcome: InlineOutcome): Promise<WriteResult> => { await correctAnswers(); return stop(outcome) }
+
   // A refresh only applies decisions carried by answers, so with none posted the summary stays as it is.
   if (input.mode === 'review' && input.buildSummary && !(input.keepState && res.answers.posted === 0 && !input.writeAlways)) {
-    if (await headMoved()) return stop(moved())
-    const listed = await relist()
-    if (!listed.ok) return stop(listed.outcome)
-    if (await headMoved()) return stop(moved())
+    if (await headMoved()) return stopCorrected(moved())
+    const listed = await relist().catch(async (err: unknown) => { await correctedThrow(err); throw err })
+    if (!listed.ok) return stopCorrected(listed.outcome)
+    if (await headMoved()) return stopCorrected(moved())
     const present = new Set(listed.reg.entries.map(e => e.id))
     const settled = res.failed.filter(f => f.reason === 'post_uncertain' && present.has(f.root.id))
     res.failed = res.failed.filter(f => !settled.includes(f))
@@ -273,10 +294,10 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     const stateFor = (withHead: boolean): SummaryState => (input.keepState ? { n: input.nextN, commits: loaded.commits } : { n: input.nextN, commits: withHead ? addCommit({ n: input.nextN, commits: base }, head12).commits : base })
     const bodyFor = (withHead: boolean, created = false): string => input.buildSummary!(res, stateFor(withHead), created)
     headInSummary = recordHead
-    const written = await writeSummary(bodyFor, listed.reg.summary, recordHead)
-    if (written === 'identity_mismatch') return stop('identity_mismatch')
-    if (written === 'concurrent_run') return stop('concurrent_run')
-    if (written === 'head_moved') return stop(moved())
+    const written = await writeSummary(bodyFor, listed.reg.summary, recordHead).catch(async (err: unknown) => { await correctedThrow(err); throw err })
+    if (written === 'identity_mismatch') return stopCorrected('identity_mismatch')
+    if (written === 'concurrent_run') return stopCorrected('concurrent_run')
+    if (written === 'head_moved') return stopCorrected(moved())
     res.newState = stateFor(headInSummary)
     if (written === 'uncertain') uncertain = true
     else if (headInSummary) { res.headRecorded = true; input.markHeadChecked() }
@@ -284,6 +305,12 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
 
   res.outcome = uncertain ? 'write_uncertain' : input.mode === 'review' ? 'written' : 'replies_only'
   return res
+
+  async function correctedThrow(err: unknown): Promise<void> {
+    if (!(err instanceof InlineWriteError)) return
+    await correctAnswers()
+    if (res.answerCorrected) err.result.answerCorrected = res.answerCorrected
+  }
 
   async function writeSummary(bodyFor: (withHead: boolean, created?: boolean) => string, current: Selection, withHead: boolean): Promise<'ok' | 'uncertain' | 'identity_mismatch' | 'concurrent_run' | 'head_moved'> {
     const fail = (why: string): never => { throw new InlineWriteError(why, { ...res, outcome: uncertain ? 'write_uncertain' : 'write_failed' }) }

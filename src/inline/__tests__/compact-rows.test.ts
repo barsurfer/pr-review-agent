@@ -161,4 +161,12 @@ describe('compact reply overlay', () => {
     expect(COMPACT_OVERLAY).not.toContain('You may disagree')
     expect(COMPACT_OVERLAY).toContain('For the human reviewer:')
   })
+
+  it('revokes the base withdraw wording, records reasoned rebuttals and answers each person', () => {
+    expect(COMPACT_OVERLAY).toContain('This replaces "that you withdraw the finding"')
+    expect(COMPACT_OVERLAY).toContain('- Rebuttal:')
+    expect(COMPACT_OVERLAY).toContain('- Assessment:')
+    expect(COMPACT_OVERLAY).toContain('- Several people:')
+    expect(COMPACT_OVERLAY).not.toContain('Never say that a status changed')
+  })
 })
