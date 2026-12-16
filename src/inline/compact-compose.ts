@@ -1,7 +1,7 @@
 import { CONTENT_FILTER_MARKER, CONTENT_FILTER_NOTICE_TEXT, PARTIAL_FILTER_LINE } from '../review/content-filter.js'
 import { COMMENT_BUDGET, MAX_FENCE, blocksStandAlone, fenceFor, hasUnclosedFence, renderFixBlock } from '../review/suggested-fix.js'
 import type { SummaryFooter } from '../vcs/adapter.js'
-import { COMPACT_HEADER, DISCLAIMER, NOTES_HEADING, OPEN_CAP, PARKED_HEADING, untrackedLine, byRank, closedRow, defangHtml, firstSentence, helpLine, summaryLine, cleanSummary, hiddenLine, historyWithCounts, isClosed, isOpen, noteLine, openBlock, parkedRow, type Finding, type HelpMode, type LedgerState, type RowStyle } from './compact-rows.js'
+import { COMPACT_HEADER, COMPLETED_PREFIX, DISCLAIMER, NOTES_HEADING, OPEN_CAP, PARKED_HEADING, untrackedLine, byRank, closedRow, defangHtml, firstSentence, helpLine, summaryLine, cleanSummary, hiddenLine, historyWithCounts, isClosed, isOpen, noteLine, openBlock, parkedRow, type Finding, type HelpMode, type LedgerState, type RowStyle } from './compact-rows.js'
 import { lastNonEmptyLine } from './markers.js'
 import { MAX_HISTORY, capHistory, historyLine } from './rows.js'
 import { canonical, withStateV2, type StateFields } from './state.js'
@@ -42,6 +42,8 @@ export interface CompactInput {
   footer?: FooterForm
   fixes?: boolean
   summary?: string
+  events?: true
+  completed?: number
 }
 
 export interface FixStats { rendered: number; fresh: number; carried: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
@@ -54,6 +56,7 @@ export interface CompactComposed {
   trim: { steps: number[]; retired: string[] }
   fixes?: FixStats
   summary?: true
+  event?: { n: number; c7: string; parts: string }
 }
 
 interface Layout {
@@ -88,6 +91,12 @@ const severityCounts = (open: readonly Finding[]): string => {
 const byK = (a: Finding, b: Finding): number => a.k - b.k
 const withFix = (rows: readonly Finding[], severity: Severity): Finding[] => rows.filter(f => f.fix && f.severity === severity)
 const byId = (a: string, b: string): number => Number(a.slice(1)) - Number(b.slice(1))
+
+const covers = (printed: readonly string[], n: number): boolean => {
+  const seen = new Set(printed.map(l => /^- Review ([0-9]+) · /.exec(l)?.[1]).filter(Boolean).map(Number))
+  for (let k = 1; k < n; k++) if (!seen.has(k)) return false
+  return true
+}
 
 // A row whose text was never recorded cannot be drawn as a closed row, so it only keeps its number.
 const drawable = (f: Finding): boolean => isOpen(f) || (f.title !== undefined && !f.short)
@@ -188,15 +197,21 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
       ...(retired.fixed > 0 ? [`- ${retired.fixed} older fixed findings not listed`] : []),
       ...(retired.ignored > 0 ? [`- ${retired.ignored} older ignored findings not listed`] : []),
     ]
-    const newLine = historyLine(input.state.n, input.head12.slice(0, 7), historyWithCounts(input.historyText, shown.length, parked.length, untracked))
-    const history = capHistory(input.refresh ? input.history : [...input.history, newLine])
+    const parts = historyWithCounts(input.historyText, shown.length, parked.length, untracked)
+    const newLine = historyLine(input.state.n, input.head12.slice(0, 7), parts)
+    const history = input.events ? [] : capHistory(input.refresh ? input.history : [...input.history, newLine])
+    const printed = l.history > 0 ? history.slice(-l.history) : []
+    // A notice reviewed nothing, so the count of completed reviews has to survive without history lines.
+    const completedLine = input.notice && !input.refresh && input.completed !== undefined && !covers(printed, input.state.n) ? `${COMPLETED_PREFIX}${input.completed}` : ''
     const area = [
-      (l.history > 0 ? history.slice(-l.history) : []).join('\n'),
+      printed.join('\n'),
       parked.length ? `${PARKED_HEADING}\n\n${parked.map(f => parkedRow(f, style)).join('\n')}` : '',
       noted.length ? `${NOTES_HEADING}\n\n${noted.map(f => noteLine(f, style)).join('\n')}` : '',
       retiredLines.join('\n'),
+      completedLine,
     ].filter(Boolean).join('\n\n')
-    const wrapped = footer.history === 'details' ? `<details><summary>Review history</summary>\n\n${area}\n\n</details>` : `---\n\n**Review history**\n\n${area}`
+    const label = input.events ? 'Review details' : 'Review history'
+    const wrapped = input.events && !area ? (footer.history === 'details' ? '' : '---') : footer.history === 'details' ? `<details><summary>${label}</summary>\n\n${area}\n\n</details>` : `---\n\n**${label}**\n\n${area}`
 
     const anyRows = openAll.length - droppedParked.length + keptClosed.length + keptIgnored.length > 0 || hidden > 0
     const summaryText = l.summary === 0 ? summary : l.summary === 1 ? firstSentence(summary, SHORT_EXPLANATION) : ''
@@ -223,7 +238,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
     // The signature covers every line above the state line, fix blocks included, so it is made over the final text.
     const body = withStateV2(above, state, input.agentId, footer.state)
     return {
-      ...(summaryText ? { summary: true as const } : {}), body, above, plain, drawn, fenceTooLong, collapsed: gone.size, retired, stateLen: lastNonEmptyLine(body).length,
+      ...(summaryText ? { summary: true as const } : {}), ...(input.refresh ? {} : { event: { n: input.state.n, c7: input.head12.slice(0, 7), parts } }), body, above, plain, drawn, fenceTooLong, collapsed: gone.size, retired, stateLen: lastNonEmptyLine(body).length,
       cap: { limit: OPEN_CAP, shown: shown.length, parked: parked.map(f => f.id), untracked },
       trim: { steps: [], retired: [...goneRows, ...droppedParked].map(f => f.id).sort(byId) },
     }
@@ -273,7 +288,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
     const lowShown = openAll.slice(0, OPEN_CAP).filter(f => f.severity === 'LOW').length
     const mediumShown = openAll.slice(0, OPEN_CAP).filter(f => f.severity === 'MEDIUM').length
     const fixCount = (sev: Severity): number => (fixesOn ? withFix(openAll.slice(0, OPEN_CAP), sev).length : 0)
-    const historyLines = input.refresh ? input.history.length : input.history.length + 1
+    const historyLines = input.events ? 0 : input.refresh ? input.history.length : input.history.length + 1
     const maxPark = Math.min(OPEN_CAP, openAll.length)
     // Parking moves a block's text into a note, so it saves almost nothing alone; T2 is what makes each park pay.
     const park = (): boolean => {
@@ -311,7 +326,7 @@ function composeOnce(input: CompactInput, fixesOn: boolean): { out: CompactCompo
   const candidates = input.fixes ? openAll.slice(0, out.cap.shown).filter(f => f.fix).length : 0
   const stats: FixStats = { rendered: out.drawn.length, fresh: out.drawn.filter(f => !f.fix!.carried).length, carried: out.drawn.filter(f => f.fix!.carried).length, trimmed: candidates - out.drawn.length }
   const flagged = input.fixes ? { fixes: stats } : {}
-  const result: CompactComposed = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...(out.summary ? { summary: true as const } : {}) }
+  const result: CompactComposed = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...(out.summary ? { summary: true as const } : {}), ...(out.event ? { event: out.event } : {}) }
   if (out.drawn.length === 0) return { out: result }
   if (out.fenceTooLong) return { out: result, fallback: 'fence' }
   // The state line is signed and posted in canonical form, so the blocks are compared in that form too.

@@ -579,3 +579,51 @@ describe('writeInline: forced checkpoint budget', () => {
     expect(fake.counts.edit).toBe(0)
   })
 })
+
+describe('writeInline: summaryRoot', () => {
+  const body = (fake: Fake): string => summaryOf(fake)!.body
+
+  it('a create with its checkpoint edit reports the edit body, byte for byte', async () => {
+    const fake = makeFake()
+    const res = await writeInline(inputFor(fake))
+    expect(res.summaryRoot).toEqual({ id: String(summaryOf(fake)!.id), url: `u${summaryOf(fake)!.id}`, body: body(fake) })
+    expect(res.summaryRoot!.body).toContain(HEAD.slice(0, 12))
+  })
+
+  it.each([['refused', httpErr(403)], ['timed out', httpErr()]])('a %s checkpoint edit keeps the create body', async (_n, err) => {
+    const fake = makeFake()
+    fake.hooks.failEdit = () => err
+    const res = await writeInline(inputFor(fake))
+    expect(res.summary).toBe('created')
+    expect(res.summaryRoot!.body).toBe(body(fake))
+    expect(res.summaryRoot!.body).not.toContain(HEAD.slice(0, 12))
+  })
+
+  it('an edited existing summary reports the edit body and its own url', async () => {
+    const fake = makeFake()
+    const id = fake.add({ body: summaryBody({ n: 1, commits: [A] }), authorIds: [ME] })
+    const res = await writeInline(inputFor(fake))
+    expect(res.summaryRoot).toEqual({ id: String(id), url: `u${id}`, body: body(fake) })
+  })
+
+  it('a 404 recreate reports the new root', async () => {
+    const fake = makeFake()
+    const id = fake.add({ body: summaryBody({ n: 1, commits: [A] }), authorIds: [ME] })
+    const input = inputFor(fake)
+    const build = input.buildSummary!
+    input.buildSummary = (r, s, c) => { const at = fake.comments.findIndex(x => x.id === id); if (at >= 0) fake.comments.splice(at, 1); return build(r, s, c) }
+    fake.hooks.failEdit = n => (n === 1 ? httpErr(404) : undefined)
+    const res = await writeInline(input)
+    expect(res.summaryRoot!.id).toBe(String(summaryOf(fake)!.id))
+    expect(res.summaryRoot!.id).not.toBe(String(id))
+  })
+
+  it('an uncertain edit of an existing summary and a dry run leave it unset', async () => {
+    const fake = makeFake()
+    fake.add({ body: summaryBody({ n: 1, commits: [A] }), authorIds: [ME] })
+    fake.hooks.failEdit = () => httpErr(502)
+    expect((await writeInline(inputFor(fake))).summaryRoot).toBeUndefined()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect((await writeInline(inputFor(makeFake(), { dryRun: true }))).summaryRoot).toBeUndefined()
+  })
+})

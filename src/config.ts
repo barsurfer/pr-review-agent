@@ -57,6 +57,13 @@ function parseInlineView(value: string): 'threads' | 'compact' {
   return 'threads'
 }
 
+function parseHistoryMode(value: string): 'footer' | 'events' {
+  const v = value.trim().toLowerCase()
+  if (v === 'events') return 'events'
+  if (v !== '' && v !== 'footer') console.warn(`COMPACT_HISTORY=${value.trim()} is not footer or events - using footer`)
+  return 'footer'
+}
+
 function parseInlineHide(value: string): InlineHide[] {
   const wanted = [...new Set(value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean))]
   const unknown = wanted.filter(v => !(INLINE_HIDE_VALUES as readonly string[]).includes(v))
@@ -249,6 +256,7 @@ export const config = {
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
     inlineView: parseInlineView(optional('INLINE_VIEW', '')),
     compactSummary: falseUnlessTrue('COMPACT_SUMMARY'),
+    compactHistory: parseHistoryMode(optional('COMPACT_HISTORY', '')),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',
     todoScan: optional('ENABLE_TODO_SCAN', 'true') !== 'false',

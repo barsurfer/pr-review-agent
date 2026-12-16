@@ -38,6 +38,8 @@ export interface CompactRecord {
   salvaged?: true
   refreshed?: true
   summary?: true
+  summary_url?: string
+  history_event?: { mode: 'events' | 'footer'; status: 'posted' | 'exists' | 'failed' | 'uncertain' | 'not_written' | 'dry_run' | 'unsupported'; target?: 'summary_reply' | 'timeline'; n?: number; id?: string; reason?: 'lookup' | 'refused' | 'error' }
   migrated?: 'v1'
   state_invalid?: string
   cap?: { limit: number; shown: number; parked: string[]; untracked: number }

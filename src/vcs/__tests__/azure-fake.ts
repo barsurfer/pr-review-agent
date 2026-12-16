@@ -9,7 +9,7 @@ export const sha = (n: number): string => createHash('sha1').update('commit' + n
 const blobId = (content: string): string => createHash('sha1').update('blob ' + content).digest('hex')
 
 export interface FakeComment { id: number; parentCommentId: number; content: string; author: { id: string; displayName: string }; commentType: 'text' | 'system'; isDeleted?: boolean; publishedDate: string }
-export interface FakeThread { id: number; status?: string; isDeleted?: boolean; threadContext?: unknown; comments: FakeComment[] }
+export interface FakeThread { id: number; status?: string; isDeleted?: boolean; threadContext?: unknown; properties?: Record<string, unknown>; comments: FakeComment[] }
 
 export const httpError = (status?: number): Error => Object.assign(new Error(status ? `HTTP ${status}` : 'socket hang up'), { isAxiosError: true, ...(status ? { response: { status } } : { code: 'ECONNRESET' }) })
 
@@ -67,10 +67,10 @@ export class FakeAzure {
     return c
   }
 
-  addThread(content: string, o: { author?: { id: string; displayName: string }; context?: unknown; deleted?: boolean } = {}): FakeThread {
-    const t: FakeThread = { id: this.nextThread++, status: 'active', comments: [], ...(o.context ? { threadContext: o.context } : {}), ...(o.deleted ? { isDeleted: true } : {}) }
+  addThread(content: string, o: { author?: { id: string; displayName: string }; context?: unknown; deleted?: boolean; properties?: Record<string, unknown>; type?: 'text' | 'system' } = {}): FakeThread {
+    const t: FakeThread = { id: this.nextThread++, status: 'active', comments: [], ...(o.context ? { threadContext: o.context } : {}), ...(o.deleted ? { isDeleted: true } : {}), ...(o.properties ? { properties: o.properties } : {}) }
     this.threads.push(t)
-    this.addComment(t.id, content, { parent: 0, author: o.author })
+    this.addComment(t.id, content, { parent: 0, author: o.author, type: o.type })
     return t
   }
 
@@ -92,7 +92,7 @@ export class FakeAzure {
     if (!m) return Promise.reject(new Error('unexpected url ' + url))
     const apply = (): any => {
       if (m[1]) return JSON.parse(JSON.stringify(this.addComment(Number(m[1]), data.content, { parent: data.parentCommentId, author: this.bot })))
-      const t = this.addThread(data.comments[0].content, { author: this.bot })
+      const t = this.addThread(data.comments[0].content, { author: this.bot, properties: data.properties, type: data.comments[0].commentType === 3 ? 'system' : 'text' })
       if (data.status === undefined) delete t.status
       else t.status = data.status === 1 ? 'active' : String(data.status)
       return JSON.parse(JSON.stringify(t))
