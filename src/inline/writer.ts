@@ -51,6 +51,7 @@ export interface WriteResult extends RootsResult {
   notesPosted: number
   summary: 'created' | 'edited' | 'not_written'
   headRecorded: boolean
+  summaryRoot?: { id: string; url: string; body: string }
   newState?: SummaryState
   headMovedAt?: string
   reconciled: number
@@ -288,9 +289,10 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     const fail = (why: string): never => { throw new InlineWriteError(why, { ...res, outcome: uncertain ? 'write_uncertain' : 'write_failed' }) }
     const create = async (): Promise<'ok' | 'uncertain' | 'identity_mismatch'> => {
       let posted: Awaited<ReturnType<WriterAdapter['postTopLevelComment']>>
+      const createBody = bodyFor(false, true)
       try {
         // A create whose response is lost may still have landed, so it never carries the head; the head goes in by edit once the create is acknowledged.
-        posted = await adapter.postTopLevelComment(prId, bodyFor(false, true))
+        posted = await adapter.postTopLevelComment(prId, createBody)
       } catch (err: unknown) {
         if (refused(err)) return fail(`Summary create refused (${msg(err)})`)
         touched = true
@@ -301,9 +303,12 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       touched = true
       if (!trusted(posted.authorIds)) return 'identity_mismatch'
       res.summary = 'created'
+      res.summaryRoot = { id: posted.id, url: posted.url, body: createBody }
       if (!withHead) return 'ok'
       try {
-        await adapter.editComment(prId, posted.id, bodyFor(true, true))
+        const editBody = bodyFor(true, true)
+        await adapter.editComment(prId, posted.id, editBody)
+        res.summaryRoot.body = editBody
         return 'ok'
       } catch (err: unknown) {
         headInSummary = false
@@ -315,9 +320,11 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     if (current.kind === 'none' || current.inherited) return create()
     if (!trusted(current.comment.authorIds)) return 'identity_mismatch'
     try {
-      await adapter.editComment(prId, current.comment.id, bodyFor(withHead))
+      const body = bodyFor(withHead)
+      await adapter.editComment(prId, current.comment.id, body)
       touched = true
       res.summary = 'edited'
+      res.summaryRoot = { id: current.comment.id, url: current.comment.url, body }
       return 'ok'
     } catch (err: unknown) {
       const status = statusOf(err)

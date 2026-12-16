@@ -91,11 +91,21 @@ export interface VCSAdapter {
   editComment?: CompactCapableAdapter["editComment"]
   getAgentIdentity?: CompactCapableAdapter["getAgentIdentity"]
   unblockSummary?: CompactCapableAdapter["unblockSummary"]
+  postReviewEvent?: CompactCapableAdapter["postReviewEvent"]
   summaryFooter?: SummaryFooter
 }
 
 // How the compact summary hides its history and state; absent means a visible history and state line.
 export interface SummaryFooter { history: 'details' | 'plain'; state: 'hidden' | 'visible' }
+
+export interface ReviewEvent {
+  n: number
+  head: string
+  parts: string
+  summary: { rootId: string; url: string }
+}
+export interface ReviewEventResult { status: 'posted' | 'exists' | 'dry_run'; id?: string; text: string }
+export class ReviewEventLookupError extends Error {}
 
 export interface AgentIdentity { ids: string[]; names: string[] }
 
@@ -126,6 +136,7 @@ export interface CompactCapableAdapter {
   editComment(prId: string, commentId: string, body: string): Promise<void>
   getAgentIdentity(): Promise<AgentIdentity>
   unblockSummary?(prId: string, rootId: string, dryRun?: boolean): Promise<void>
+  postReviewEvent?(prId: string, event: ReviewEvent, opts: { isAgent: (authorIds: readonly string[]) => boolean; dryRun: boolean }): Promise<ReviewEventResult>
   summaryFooter?: SummaryFooter
 }
 

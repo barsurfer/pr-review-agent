@@ -28,8 +28,10 @@ import { parseHistory, parseRows, resolvedBaseline, sanitizeTitle } from './rows
 import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutcome, InlineRecord, Listed, PriorStatus, SummaryState, ThreadEntry } from './types.js'
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
+import { dropEvents, historyMode } from './history.js'
+import { ReviewEventLookupError } from '../vcs/adapter.js'
 import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
-import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
+import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, parseCompletedLine, oneLine, wordCut, type Finding, type LedgerState } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
 import { sanitizeBodyWithoutFix } from '../review/judge-decisions.js'
@@ -209,6 +211,8 @@ class Engine implements InlineEngine {
   private build?: string
   compact?: boolean
   private cs?: CompactSession
+  private history: ReturnType<typeof historyMode> = { mode: 'footer' }
+  private renders = new Map<string, { n: number; c7: string; parts: string }>()
   private claims = new Map<string, ClaimState>()
   private claimLog = new Map<string, { accepted: boolean; reason: string }>()
 
@@ -663,10 +667,12 @@ class Engine implements InlineEngine {
     // The compact view never names the model; old markers that carry one still parse.
     const s = this.s!
     try {
-      return await writeInline({
+      const res = await writeInline({
         adapter: this.adapter, prId: ctx.prId, head: s.head, identity: s.identity, dryRun: ctx.dryRun, forced: forced(ctx),
         summary: s.reg.summary, entries: s.reg.entries, markHeadChecked: () => deps.markHeadChecked(ctx), answerMeta: { model: this.compact || hidden('model') ? undefined : config.reply.model || config.anthropic.model, build: this.buildId() }, ...parts,
       })
+      if (res.summaryRoot && this.rec.compact) this.rec.compact.summary_url = res.summaryRoot.url
+      return res
     } catch (err: unknown) {
       if (err instanceof InlineWriteError) {
         this.noteWrite(err.result, parts.mode === 'replies')
@@ -757,11 +763,14 @@ class Engine implements InlineEngine {
   }
 
   private async loadCompact(ctx: ReviewContext, deps: InlineDeps, a: { identity: OkIdentity; reg: Registry; threads: MarkedThread[]; sel: Registry['summary']; head: string; head12: string }): Promise<State> {
-    const { identity, reg, threads, sel, head, head12 } = a
+    const { identity, reg, sel, head, head12 } = a
     this.compact = true
+    this.history = historyMode(this.adapter)
     this.rec.view = 'compact'
     const rec = (this.rec.compact = emptyCompact())
     const found = sel.kind === 'found' ? sel : undefined
+    const threads = found ? a.threads.map(t => (t.root.id === found.comment.id ? dropEvents(t, ids => isTrusted(identity.ids, ids)) : t)) : a.threads
+    if (found) rec.summary_url = found.comment.url
     const valid = !!found && found.check === 'valid' && !!found.state
     const salvaged = !!found && !valid
     if (salvaged) {
@@ -775,7 +784,7 @@ class Engine implements InlineEngine {
     const lastHead = state.commits[state.commits.length - 1] ?? head12
     for (const f of parsed.findings) if (f.file && !f.base && !f.baseUnknown) f.base = lastHead
     const afterNotice = !!found && isNoticeSummary(body)
-    const completed = afterNotice ? parseCompactHistory(body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
+    const completed = afterNotice ? parseCompletedLine(body) ?? parseCompactHistory(body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
     const summaryRootId = found?.comment.id
     const fold = foldRecorded(parsed.findings, summaryAnswers(threads, summaryRootId, identity.ids), parsed.ledger.seen, completed)
     parsed.ledger.seen = fold.seen
@@ -790,6 +799,7 @@ class Engine implements InlineEngine {
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
     console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`)
     this.warnCompact(identity)
+    if (this.history.mode === 'events' && this.s.history.length > 0) console.log(`  Review history: ${this.s.history.length} footer line(s) dropped (COMPACT_HISTORY=events)`)
     if (ctx.dryRun && replyModeFor('compact', config.reply.mode) === 'mention') {
       const ids = new Set(identity.ids)
       const names = new Set(identity.names)
@@ -1057,11 +1067,63 @@ class Engine implements InlineEngine {
 
     if (config.judge.suggestedFixes && lostFix.length > 0) await this.regenFixes(ctx, lostFix)
 
+    this.renders.clear()
     const res = await this.write(ctx, deps, {
       mode: 'review', nextN: s.state.n + 1, roots: [], rootText: () => '', answers: replies.answers, notes: replies.notes,
       buildSummary: (roots, state, created) => this.renderCompact(ctx, roots, state, { newIds, src, created }),
     })
+    // The event follows the summary write so it never announces a review that did not land.
+    await this.publishHistory(ctx, res)
     return this.settle(ctx, res)
+  }
+
+  private async publishHistory(ctx: ReviewContext, res: WriteResult): Promise<void> {
+    const rec = this.rec.compact!
+    if (this.history.mode !== 'events') {
+      if (this.history.unsupported) rec.history_event = { mode: 'footer', status: 'unsupported' }
+      return
+    }
+    const s = this.s!
+    const target: 'timeline' | 'summary_reply' = config.vcsProvider === 'azure' ? 'timeline' : 'summary_reply'
+    const base = { mode: 'events' as const, target }
+    try {
+      if (!ctx.dryRun && (!res.summaryRoot || res.summary === 'not_written' || !['written', 'write_uncertain'].includes(res.outcome))) {
+        rec.history_event = { ...base, status: 'not_written' }
+        return
+      }
+      const sel = s.reg.summary
+      const summary = ctx.dryRun ? (sel.kind === 'found' ? { rootId: sel.comment.id, url: sel.comment.url } : { rootId: '', url: '(new summary)' }) : { rootId: res.summaryRoot!.id, url: res.summaryRoot!.url }
+      const meta = ctx.dryRun ? [...this.renders.values()].pop() : this.renders.get(res.summaryRoot!.body)
+      if (!meta) {
+        console.warn('  History event not posted: no render matches the written summary')
+        rec.history_event = { ...base, status: 'failed', reason: 'error' }
+        return
+      }
+      const event = { n: meta.n, head: s.head, parts: wordCut(oneLine(meta.parts), 200), summary }
+      try {
+        // A failed lookup posts nothing: a missing event is better than a duplicate.
+        const r = await this.adapter.postReviewEvent!(ctx.prId, event, { isAgent: ids => isTrusted(s.identity.ids, ids), dryRun: ctx.dryRun })
+        const where = target === 'timeline' ? 'timeline thread' : 'reply'
+        if (r.status !== 'dry_run') console.log(`  History event: review ${event.n} ${r.status === 'posted' ? 'posted as' : 'already posted as'} ${where} ${r.id}`)
+        rec.history_event = { ...base, status: r.status, n: event.n, ...(r.id ? { id: r.id } : {}) }
+      } catch (err: unknown) {
+        const status = (err as { response?: { status?: number } } | null)?.response?.status
+        const transport = !!(err as { isAxiosError?: boolean; code?: unknown } | null)?.isAxiosError || (err as { code?: unknown } | null)?.code !== undefined
+        if (err instanceof ReviewEventLookupError) {
+          console.warn(`  History event for review ${event.n} not posted: lookup failed (${err.message})`)
+          rec.history_event = { ...base, status: 'failed', n: event.n, reason: 'lookup' }
+        } else if (status !== undefined && status >= 400 && status < 500) {
+          console.warn(`  History event for review ${event.n} not posted: refused (${status})`)
+          rec.history_event = { ...base, status: 'failed', n: event.n, reason: 'refused' }
+        } else if (status !== undefined || transport) {
+          console.warn(`  History event for review ${event.n} outcome unknown, not resent`)
+          rec.history_event = { ...base, status: 'uncertain', n: event.n }
+        } else throw err
+      }
+    } catch (err: unknown) {
+      console.warn(`  History event failed (${(err as Error)?.message})`)
+      rec.history_event = { ...base, status: 'failed', reason: 'error' }
+    }
   }
 
   private renderCompact(ctx: ReviewContext, roots: RootsResult, state: SummaryState, o: { newIds: ReadonlySet<string>; src?: RunSource; refresh?: boolean; created?: boolean }): string {
@@ -1101,7 +1163,10 @@ class Engine implements InlineEngine {
       help: helpMode === 'off' ? false : helpMode,
       ...(config.judge.suggestedFixes ? { fixes: true } : {}),
       ...(summary ? { summary } : {}),
+      ...(this.history.mode === 'events' ? { events: true as const } : {}), completed: s.completed,
     })
+    // The event describes the body that landed; a later render can trim differently.
+    if (composed.event && !o.refresh) this.renders.set(composed.body, composed.event)
     if (composed.summary) rec.summary = true
     else delete rec.summary
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected }

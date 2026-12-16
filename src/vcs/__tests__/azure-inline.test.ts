@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AzureDevOpsAdapter } from '../azure.js'
+import { ReviewEventLookupError } from '../adapter.js'
 import { FakeAzure, sha, httpError, BOT_ID, HUMAN_ID } from './azure-fake.js'
 import { buildReplyFooter, buildReviewFooter } from '../../review/formatter.js'
 
@@ -310,5 +311,103 @@ describe('replyAgentIdentity', () => {
     review()
     await adapter.getRepliesToReviewComments('7', ['1:1'])
     expect(adapter.replyAgentIdentity()).toEqual({ ids: [OTHER], names: [] })
+  })
+})
+
+describe('postReviewEvent', () => {
+  const HEAD = '2ac9ee1' + 'b'.repeat(33)
+  const URL = 'https://dev.azure.com/my%20org/proj/_git/repo/pullrequest/7?discussionId=1'
+  const event = { n: 4, head: HEAD, parts: '1 new · 6 open', summary: { rootId: '1:1', url: URL } }
+  const text = `AI review 4 · 2ac9ee1 · 1 new · 6 open · details: ${URL}`
+  const isAgent = (ids: readonly string[]) => ids.includes(BOT_ID)
+  const S = (v: string) => ({ $type: 'System.String', $value: v })
+  const keys = (summary: string, n: string, c: string, wrap = true) => ({
+    CodeReviewThreadType: wrap ? S('AutoCompleteUpdate') : 'AutoCompleteUpdate',
+    AiReviewSummary: wrap ? S(summary) : summary, AiReviewNumber: wrap ? S(n) : n, AiReviewCommit: wrap ? S(c) : c,
+  })
+  const post = () => adapter.postReviewEvent('7', event, { isAgent, dryRun: false })
+  const posts = () => fake.writes.filter(w => w.method === 'POST')
+
+  beforeEach(() => { fake.addThread('summary', { author: BOT }) })
+
+  it('posts one typed system thread with string key properties, no status and no identity keys', async () => {
+    const r = await post()
+    expect(r).toMatchObject({ status: 'posted', text })
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0].data).toEqual({
+      comments: [{ parentCommentId: 0, content: text, commentType: 3 }],
+      properties: keys('1', '4', '2ac9ee1'),
+    })
+    expect(fake.threads[1].status).toBeUndefined()
+    expect(fake.threads[1].comments[0].commentType).toBe('system')
+  })
+
+  it.each([[true], [false]])('finds the bot thread by its key properties (wrapped=%s)', async wrap => {
+    fake.addThread('anything', { author: BOT, type: 'system', properties: keys('1', '4', '2ac9ee1', wrap) })
+    expect(await post()).toMatchObject({ status: 'exists', id: '2' })
+    expect(posts()).toHaveLength(0)
+  })
+
+  it('posts when the summary, the number or the author differs', async () => {
+    fake.addThread('x', { author: BOT, type: 'system', properties: keys('3', '4', '2ac9ee1') })
+    fake.addThread('x', { author: BOT, type: 'system', properties: keys('1', '5', '2ac9ee1') })
+    fake.addThread('x', { author: HUMAN, type: 'system', properties: keys('1', '4', '2ac9ee1') })
+    expect((await post()).status).toBe('posted')
+  })
+
+  it('falls back to the text prefix on a typed bot thread without key properties, with or without details', async () => {
+    fake.addThread('AI review 4 · 2ac9ee1 · whatever', { author: BOT, type: 'system', properties: { CodeReviewThreadType: S('AutoCompleteUpdate') } })
+    expect((await post()).status).toBe('exists')
+  })
+
+  it('ignores a VoteUpdate thread and an untyped look-alike', async () => {
+    fake.addThread('AI review 4 · 2ac9ee1 · x', { author: BOT, type: 'system', properties: { CodeReviewThreadType: S('VoteUpdate') } })
+    fake.addThread('AI review 4 · 2ac9ee1 · x', { author: BOT })
+    expect((await post()).status).toBe('posted')
+  })
+
+  it('posts once and then reports exists when the details url was dropped for length', async () => {
+    const long = { ...event, summary: { rootId: '1:1', url: 'https://x/' + 'u'.repeat(1100) } }
+    const first = await adapter.postReviewEvent('7', long, { isAgent, dryRun: false })
+    expect(first.text).toBe('AI review 4 · 2ac9ee1 · 1 new · 6 open')
+    expect((await adapter.postReviewEvent('7', long, { isAgent, dryRun: false })).status).toBe('exists')
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('throws a lookup error and posts nothing when the thread read fails', async () => {
+    clientMock.get.mockRejectedValue(httpError(403))
+    await expect(post()).rejects.toBeInstanceOf(ReviewEventLookupError)
+    expect(posts()).toHaveLength(0)
+  })
+
+  it('reads and logs only in a dry run, and skips the read without a summary', async () => {
+    const r = await adapter.postReviewEvent('7', event, { isAgent, dryRun: true })
+    expect(r).toEqual({ status: 'dry_run', text })
+    expect(fake.writes).toHaveLength(0)
+    clientMock.get.mockClear()
+    await adapter.postReviewEvent('7', { ...event, summary: { rootId: '', url: '(new summary)' } }, { isAgent, dryRun: true })
+    expect(clientMock.get).not.toHaveBeenCalled()
+  })
+})
+
+describe('only our event threads are hidden', () => {
+  const S = (v: string) => ({ $type: 'System.String', $value: v })
+  const footer = buildReviewFooter('review-bot', 'claude-sonnet-5-5', 'default', 1, 'abc123456789', 'build1') + '\n\nreview body'
+  const visible = async (): Promise<number[]> => (await adapter.listMarkedThreads('7', any)).map(t => t.root.seq)
+
+  it('hides an event by its key properties and by the text fallback, in every reader', async () => {
+    const byProp = fake.addThread('anything', { author: BOT, type: 'system', properties: { CodeReviewThreadType: S('AutoCompleteUpdate'), AiReviewSummary: S('1'), AiReviewNumber: S('2'), AiReviewCommit: S('abcdef0') } })
+    const byText = fake.addThread('AI review 3 · abcdef0 · 1 new · 1 open', { author: BOT, type: 'system', properties: { CodeReviewThreadType: S('AutoCompleteUpdate') } })
+    expect(await visible()).toEqual([])
+    expect(await adapter.getPreviousReviewComments('7')).toEqual([])
+    expect((await adapter.getRepliesToReviewComments('7', [`${byProp.id}:1`, `${byText.id}:1`])).replies).toEqual([])
+  })
+
+  it('keeps a text thread with another type, a human AutoCompleteUpdate thread and an untyped one', async () => {
+    const a = fake.addThread(footer, { author: BOT, properties: { CodeReviewThreadType: S('CodeReview') } })
+    const b = fake.addThread(footer, { author: HUMAN, properties: { CodeReviewThreadType: S('AutoCompleteUpdate') } })
+    const c = fake.addThread('AI review 3 · abcdef0 · from a human', { author: HUMAN, properties: { CodeReviewThreadType: S('AutoCompleteUpdate') } })
+    const d = fake.addThread(footer, { author: BOT })
+    expect(await visible()).toEqual([a.id, b.id, c.id, d.id])
   })
 })
