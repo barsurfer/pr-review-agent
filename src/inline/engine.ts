@@ -29,7 +29,7 @@ import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutco
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
 import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
-import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
+import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState, type Status } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
 import { sanitizeBodyWithoutFix } from '../review/judge-decisions.js'
@@ -143,8 +143,11 @@ interface CompactSession {
   // 'all' keeps every carried fix, 'delta' those whose file the delta left alone, 'none' none.
   carry: 'all' | 'delta' | 'none'
   fixRejected: number
+  loadedStatus: ReadonlyMap<string, Status>
   summary?: string
 }
+
+const UNCONFIRMED_CLAIM: ReadonlySet<string> = new Set(['g1', 'g2', 'g3', 'judge_unsure', 'judge_missing'])
 
 interface ClaimState { row: Finding; evidence: string; section: string; path: string; verdict?: FixConfirmation['verdict'] | 'missing' }
 
@@ -629,7 +632,7 @@ class Engine implements InlineEngine {
       threads: s.threads, who: s.who, summaryRootId: s.summaryRootId,
       maxFinding: config.reply.maxFindingReplies, maxSummary, skipDirected: config.reply.skipDirectedElsewhere,
       mentionOnly: mode === 'mention', syntax: this.mentionSyntax(),
-      ...(cs ? { summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
+      ...(cs ? { summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, review: ctx.reviewNumber, changed: new Set(cs.findings.filter(f => cs.loadedStatus.get(f.id) !== f.status).map(f => f.id)), isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
       call,
       status: async v => {
         const status = await codeSince(mapper, v.anchor, v.openedAt, s.head12)
@@ -643,6 +646,8 @@ class Engine implements InlineEngine {
       const answer = plan.answers.find(a => a.target === 'summary')
       cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : undefined
       this.rec.compact!.decisions = plan.decisionLog ?? []
+      const g = plan.guard
+      if (g && (g.stripped.length > 0 || g.outcome.length > 0 || g.state_ids.length > 0 || g.provisional?.length)) this.rec.compact!.reply_guard = g
     }
     this.rec.answers!.threads = plan.threads
     this.rec.answers!.deferred_cap = plan.deferredCap
@@ -689,6 +694,7 @@ class Engine implements InlineEngine {
     r.answers!.limit_notes = res.notesPosted
     if (res.headMovedAt) r.head_moved_at = res.headMovedAt
     if (!keepCompleted) r.completed = res.headRecorded
+    if (res.answerCorrected && r.compact) r.compact.answer_corrected = res.answerCorrected
     const decided = this.cs?.decisions
     if (decided && !res.postedAnswers?.some(p => p.through === decided.through)) {
       r.compact!.decisions = r.compact!.decisions.map(d => (d.accepted ? { ...d, accepted: false, reason: 'not_posted' } : d))
@@ -784,7 +790,7 @@ class Engine implements InlineEngine {
       identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
       ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseCompactHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
     }
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, loadedStatus: new Map(parsed.findings.map(f => [f.id, f.status])), ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
     if (this.cs.carry === 'none') for (const f of parsed.findings) delete f.fix
     this.openAnchors = parsed.findings.filter(f => isOpen(f) && f.file).map(f => ({ file: f.file!, ...(f.lines ? { lines: f.lines } : {}) }))
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
@@ -1044,7 +1050,14 @@ class Engine implements InlineEngine {
     const replies = await this.replyPlan(ctx, mapper)
     // Rows in files the delta touched lost their fix at the carry gate, unless this run gave them a fresh one.
     const touchedByDelta = cs.carry === 'delta' ? parseDeltaMap(cs.deltaDiff) : undefined
-    const lostFix = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter(f => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map(f => f.id) : []
+    const lostAll = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter(f => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map(f => f.id) : []
+    // A row the reviewer calls fixed but nobody confirmed could be handed a fix that is already applied.
+    const unconfirmed = lostAll.filter(id => { const c = this.claimLog.get(id); return !!c && !c.accepted && UNCONFIRMED_CLAIM.has(c.reason) })
+    const lostFix = lostAll.filter(id => !unconfirmed.includes(id))
+    if (unconfirmed.length > 0) {
+      rec.regen_skipped = unconfirmed
+      console.log(`  Fix regeneration skipped for ${unconfirmed.join(', ')}: reported fixed but not confirmed`)
+    }
     for (const f of finds) {
       if (!f.file || !f.base || f.base === s.head12 || f.status === 'removed' || newIds.has(f.id) || reopened.has(f.id)) continue
       const m = await mapper.map(f.file, f.lines, f.base)

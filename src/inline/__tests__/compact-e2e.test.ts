@@ -485,13 +485,15 @@ describe('developer decisions in the summary thread', () => {
     expect(rowOf('F3').status).toBe('ignored')
   })
 
-  it('an invalid-quote decision with empty text: resend, then the rephrase answer, nothing recorded, d3 logged once', async () => {
+  it('an invalid-quote decision with empty text: resend, then the outcome line, nothing recorded, d3 logged once', async () => {
     await firstReview()
     mention(summary().id, 'F3 stays, by design.')
     replyWith('', [decide('F3', 'something the developer never wrote')])
     await run()
     expect(replyCalls()).toBe(2)
-    expect(answerBodies()).toEqual([expect.stringContaining(REPHRASE)])
+    expect(answerBodies()).toEqual([expect.stringContaining('No decision was recorded for F3; it is still open.')])
+    expect(answerBodies()[0]).toContain('when you mention me with one plain sentence such as "F3 is intended because …".')
+    expect(answerBodies()[0]).not.toContain(REPHRASE)
     expect(answerBodies()[0]).not.toContain('Recorded:')
     expect(rowOf('F3').status).toBe('open')
     expect(record().inline.compact.decisions).toEqual([{ id: 'F3', action: 'ignore', comment_id: expect.any(String), matched_by: 'id', accepted: false, reason: 'd3' }])
@@ -678,6 +680,7 @@ describe('developer decisions in the summary thread', () => {
     await run()
     expect(rowOf('F3').status).toBe('open')
     expect(answerBodies()[0]).not.toContain('Recorded:')
+    expect(answerBodies()[0]).toContain('No decision was recorded for F3; it is still open.')
     expect(record().inline.compact.decisions[0]).toMatchObject({ accepted: false, reason: 'd4' })
   })
 
@@ -688,6 +691,7 @@ describe('developer decisions in the summary thread', () => {
     await run()
     expect(rowOf('F3').status).toBe('open')
     expect(record().inline.compact.decisions[0].reason).toBe('d2')
+    expect(answerBodies()[0]).toContain('A decision was not recorded because the comment does not clearly name the finding; name it by its id, e.g. "F1 is intended because …".')
   })
 
   it('a comment without a mention is not answered and records nothing', async () => {
@@ -1700,5 +1704,116 @@ describe('cap, parking and trims', () => {
     expect(rec.trim.steps).toEqual([7])
     expect(rows().some(f => f.body === 'Lead sentence 19.')).toBe(true)
     expect(rows()).toHaveLength(20)
+  })
+})
+
+describe('answers against a summary that may not land', () => {
+  const answerBodies = (): string[] => answers().map(a => a.body)
+  const FIXED_TEXT = 'F1 was fixed in review 2.'
+  const NOTE = 'the status of F1 from review 2 is not recorded yet'
+
+  const confirmedFixWithQuestion = async (): Promise<void> => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    mention(summary().id, 'why is F2 still open?')
+    reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: FIXED_TEXT, decisions: [] })
+  }
+
+  it('a decision whose answer posted but whose summary edit was refused is folded by the next run, with no second answer', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    mention(summary().id, 'F3 is by design.')
+    replyWith('Noted.', [decide('F3', 'F3 is by design.')])
+    const prior = fake.counts.edit
+    fake.hooks.failEdit = n => (n === prior + 1 ? httpErr(400) : undefined)
+    await run().catch(() => undefined)
+    expect(answerBodies()).toHaveLength(1)
+    expect(answerBodies()[0]).toContain('Marked F3 as ignored.')
+    expect(answerBodies()[0]).not.toContain('not recorded yet')
+    expect(rowOf('F3').status).toBe('open')
+    fake.hooks.failEdit = undefined
+    await run()
+    expect(rowOf('F3')).toMatchObject({ status: 'ignored' })
+    expect(answerBodies()).toHaveLength(1)
+  })
+
+  it('a fixed status named in the answer is marked as not recorded when the head moves after the answer posts', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    const prior = fake.counts.edit
+    await run()
+    expect(fake.counts.edit - prior).toBe(1)
+    expect(answerBodies()[0]).toContain(FIXED_TEXT)
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(parseAnswerMarker(answerBodies()[0])).toMatchObject({ target: 'summary' })
+    expect(answerBodies()[0].trimEnd().split('\n').pop()).toMatch(/^\*Answer on summary \| through \d+/)
+    expect(record().inline.compact).toMatchObject({ answer_corrected: 'edited', reply_guard: { provisional: ['F1'] } })
+    expect(rowOf('F1').status).toBe('open')
+  })
+
+  it('a no-op statement about a status this review set is corrected when the summary does not land', async () => {
+    await confirmedFixWithQuestion()
+    mention(summary().id, 'F1 is by design.')
+    replyWith('', [decide('F1', 'F1 is by design.')])
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    await run()
+    expect(answerBodies()[0]).toContain('F1 is already marked fixed (review 2), so there is nothing to ignore.')
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(record().inline.compact.answer_corrected).toBe('edited')
+  })
+
+  it('the outcome-only fallback keeps its correction when the summary does not land', async () => {
+    await confirmedFixWithQuestion()
+    mention(summary().id, 'F1 is by design.')
+    replyWith('', [decide('F1', 'something never written')])
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    await run()
+    expect(answerBodies()[0]).toContain('No decision was recorded for F1')
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(record().inline.compact.answer_corrected).toBe('edited')
+  })
+
+  it('a correction edit that fails is recorded and does not change the outcome', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    const prior = fake.counts.edit
+    fake.hooks.failEdit = n => (n === prior + 1 ? httpErr(400) : undefined)
+    await run()
+    expect(answerBodies()[0]).not.toContain(NOTE)
+    expect(record().inline.outcome).toBe('head_moved_partial')
+    expect(record().inline.compact.answer_corrected).toBe('failed')
+  })
+
+  it('a summary write that lands leaves the answer alone and records no correction', async () => {
+    await confirmedFixWithQuestion()
+    const prior = fake.counts.edit
+    await run()
+    expect(answerBodies()[0]).toContain(FIXED_TEXT)
+    expect(answerBodies()[0]).not.toContain(NOTE)
+    expect(fake.counts.edit - prior).toBe(1)
+    expect(record().inline.compact.answer_corrected).toBeUndefined()
+    expect(rowOf('F1').status).toBe('fixed')
+  })
+
+  it('an unknown outcome of the summary edit leaves the answer alone', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.failEdit = () => httpErr(500)
+    await run().catch(() => undefined)
+    expect(answerBodies()[0]).not.toContain(NOTE)
+  })
+
+  it('a withdraw claim is replaced by the real state in the posted answer, and the reply guard is recorded', async () => {
+    await firstReview()
+    mention(summary().id, 'were findings fixed?')
+    reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: 'F2 is addressed here, so I withdraw it. The null check is still missing.', decisions: [] })
+    await run()
+    const a = answerBodies()[0]
+    expect(a).not.toMatch(/withdr/i)
+    expect(a).toContain('The null check is still missing.')
+    expect(a).toContain('F2 is still open. An open finding closes when a later review confirms a fix, or when you mention me with one plain sentence such as "F2 is intended because …".')
+    expect(record().inline.compact.reply_guard).toMatchObject({ stripped: [{ ids: ['F2'], claim: 'withdrawn', action: true }], state_ids: ['F2'], outcome: [] })
   })
 })

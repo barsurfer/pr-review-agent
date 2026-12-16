@@ -5,7 +5,7 @@ import { parseRootMarker } from './markers.js'
 import { decide, selectBatch, targetOf, threadView, type ThreadView } from './replies.js'
 import type { CodeSince } from './match.js'
 import { runFindingReplies, runSummaryReplies, type CallArgs, type ValidAnswer } from './replies-call.js'
-import type { AppliedDecision, DecisionLog } from './compact-replies.js'
+import type { AppliedDecision, DecisionLog, ReplyGuardLog } from './compact-replies.js'
 import type { PlannedAnswer, PlannedNote } from './writer.js'
 import { REPLY_DECLINED_TEXT } from '../review/content-filter.js'
 
@@ -21,7 +21,7 @@ export interface ReplyPlanInput {
   skipDirected?: boolean
   mentionOnly?: boolean
   syntax?: (body: string) => string[]
-  summaryRun?: (view: ThreadView) => Promise<{ answer: ValidAnswer | null; usage: LLMUsage; decisions?: AppliedDecision[]; log?: DecisionLog[] }>
+  summaryRun?: (view: ThreadView) => Promise<{ answer: ValidAnswer | null; usage: LLMUsage; decisions?: AppliedDecision[]; log?: DecisionLog[]; guard?: ReplyGuardLog }>
   status?: (v: ThreadView) => Promise<CodeSince>
   call: CallArgs
 }
@@ -38,6 +38,7 @@ export interface ReplyPlan {
   declined: ContentFilterError[]
   decisions?: AppliedDecision[]
   decisionLog?: DecisionLog[]
+  guard?: ReplyGuardLog
   threadFull?: true
 }
 
@@ -135,6 +136,7 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
       usages.push(r.usage)
       if (r.answer) { plan.answers.push(r.answer); plan.summaryAnswered = true }
       if (r.decisions || r.log) { plan.decisions = r.decisions ?? []; plan.decisionLog = r.log ?? [] }
+      if (r.guard) plan.guard = r.guard
     } catch (err: unknown) {
       const u = usageOf(err)
       if (u) usages.push(u)
