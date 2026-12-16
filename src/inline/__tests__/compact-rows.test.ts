@@ -114,6 +114,28 @@ describe('state line stays the threads one', () => {
   })
 })
 
+describe('explanation cut', () => {
+  const body = (f: Partial<Finding> = {}): string => openBlock({ ...open, ...f }, PLAIN_STYLE).split('\n\n  ')[1]
+  it('ends an overlong body at the last whole sentence, without an ellipsis', () => {
+    const text = 'The loader returns undefined when the file is missing and callers dereference it. '.repeat(12).trim()
+    const out = body({ body: text })
+    expect(out.length).toBeLessThanOrEqual(800)
+    expect(out.endsWith('.')).toBe(true)
+    expect(out).not.toContain('…')
+    expect(text.startsWith(out)).toBe(true)
+  })
+  it('falls back to a word cut when no sentence ends in the second half', () => {
+    const out = body({ body: 'Short one. ' + 'word '.repeat(300) })
+    expect(out.endsWith('…')).toBe(true)
+    expect(out.length).toBeLessThanOrEqual(800)
+    expect(out).not.toMatch(/wor…$/)
+  })
+  it('leaves a short body unchanged and still collapses fences', () => {
+    expect(body({ body: 'Plain text.' })).toBe('Plain text.')
+    expect(body({ body: 'See ```ts code``` and ~~~~ here.' })).toBe('See `ts code` and ` here.')
+  })
+})
+
 describe('help line', () => {
   it('is stale for a different mode, the v0.0.68 wording, or a line that should be gone', () => {
     const body = `x\n\n${helpLine('mention')}\n\ny`
