@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 // compact-replies.ts imports config, which requires ANTHROPIC_API_KEY at load.
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 import { COMPACT_OVERLAY } from '../compact-replies.js'
-import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
+import { LEGACY_HELP_LINE, NOTES_HEADING, PLAIN_STYLE, closedRow, defangHtml, helpIsStale, helpLine, noteLine, openBlock, parseCompactBody, parseCompactRow, parseEntry, parseRecorded, recordedLine, sentenceCut, stripRecordedLines, validateV2, type Finding } from '../compact-rows.js'
 import { compactRow, ledgerEntry, ledgerLine } from './compact-v1.js'
 import { stripGeneratedFooters, buildAnswerMarker } from '../markers.js'
 import { answerBody } from '../replies.js'
@@ -116,13 +116,15 @@ describe('state line stays the threads one', () => {
 
 describe('explanation cut', () => {
   const body = (f: Partial<Finding> = {}): string => openBlock({ ...open, ...f }, PLAIN_STYLE).split('\n\n  ')[1]
-  it('ends an overlong body at the last whole sentence, without an ellipsis', () => {
+  it('ends an overlong body at the last whole sentence and marks the cut', () => {
     const text = 'The loader returns undefined when the file is missing and callers dereference it. '.repeat(12).trim()
     const out = body({ body: text })
     expect(out.length).toBeLessThanOrEqual(800)
-    expect(out.endsWith('.')).toBe(true)
-    expect(out).not.toContain('…')
-    expect(text.startsWith(out)).toBe(true)
+    expect(out.endsWith('. …')).toBe(true)
+    expect(text.startsWith(out.slice(0, -2))).toBe(true)
+  })
+  it('does not take a dot inside a token at the cut as a sentence end', () => {
+    expect(sentenceCut('Aaaaaaaaaaaaaaaa. Bb config.ts and more text', 28)).toBe('Aaaaaaaaaaaaaaaa. …')
   })
   it('falls back to a word cut when no sentence ends in the second half', () => {
     const out = body({ body: 'Short one. ' + 'word '.repeat(300) })

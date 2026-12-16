@@ -150,11 +150,12 @@ export function wordCut(s: string, max: number): string {
   return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + '…'
 }
 
-// The ladder already shortens explanations, so this only stops a runaway body; ending on a whole sentence keeps it from reading as cut off.
+// The ladder already shortens explanations, so this only stops a runaway body; it ends on a whole sentence and the ellipsis still says text was dropped.
 export function sentenceCut(s: string, max: number): string {
   if (s.length <= max) return s
-  const end = [...s.slice(0, max).matchAll(/[.!?](?=\s|$)/g)].map(m => m.index! + 1).pop()
-  return end !== undefined && end > max / 2 ? s.slice(0, end) : wordCut(s, max)
+  // The whitespace must be inside the slice, so a dot inside a token at the cut ("config.ts") is not a sentence end.
+  const end = [...s.slice(0, max - 1).matchAll(/[.!?](?=\s)/g)].map(m => m.index! + 1).pop()
+  return end !== undefined && end > max / 2 ? `${s.slice(0, end)} …` : wordCut(s, max)
 }
 
 export const firstSentence = (t: string, max: number): string => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max)
