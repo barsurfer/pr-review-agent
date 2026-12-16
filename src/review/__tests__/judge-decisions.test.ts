@@ -803,12 +803,18 @@ describe('consistency veto: a validated keep scored 2 or lower is dropped', () =
   })
 
   it('a validated decision with a null, empty or non-numeric raw score is not vetoed', () => {
-    for (const score of [null, '', '1/10', NaN]) {
+    for (const score of [null, '', ' ', '1/10', NaN, false, true, []]) {
       const r = apply([finding()], [decision({ score: score as unknown as number })])
       expect(r.kept).toHaveLength(1)
       expect(r.decisions[0]).not.toHaveProperty('consistency_veto')
       expect(r.anomalies.consistency_veto).toBe(0)
     }
+  })
+
+  it('a digit-string score of 2 is vetoed like the number', () => {
+    const r = apply([finding()], [decision({ score: '2' as unknown as number })])
+    expect(r.kept).toHaveLength(0)
+    expect(r.decisions[0]).toMatchObject({ action: 'drop', consistency_veto: true })
   })
 
   it('summarizeDecisions marks only vetoed rows', () => {

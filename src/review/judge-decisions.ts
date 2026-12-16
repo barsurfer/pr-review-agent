@@ -166,9 +166,10 @@ export function sanitizeBodyWithoutFix(raw: unknown, body: string): string | und
 const UNVERIFIED_SCORE_CAP = 5
 // A validated keep scored this low contradicts the score's own definition; logged bench decisions at or below it refute their claim.
 const CONSISTENCY_MAX_SCORE = 2
-// Judged on the raw score because resolve() clamps a missing or malformed one to 0, which would read as a confident refutation.
+// resolve() clamps a missing or malformed score to 0, and Number() turns false, [] and blank strings into 0 too, so only a real number or digit string can read as a refutation.
+const numericScore = (s: unknown): boolean => (typeof s === 'number' ? Number.isFinite(s) : typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s.trim()))
 const vetoable = (r: Resolved, d: JudgeDecision): boolean =>
-  r.action === 'keep' && r.reason_category === 'validated' && d.score !== null && (d.score as unknown) !== '' && Number.isFinite(Number(d.score)) && r.score! <= CONSISTENCY_MAX_SCORE
+  r.action === 'keep' && r.reason_category === 'validated' && numericScore(d.score) && r.score! <= CONSISTENCY_MAX_SCORE
 const NEEDS_EVIDENCE: ReadonlySet<ReasonCategory> = new Set(['incorrect', 'already_handled'])
 const SEVERITY_RANK: Record<Severity, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 }
 const DISCLAIMER = '*"This verdict is opinionated and must be validated by a human reviewer."*'
