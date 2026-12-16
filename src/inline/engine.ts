@@ -28,7 +28,7 @@ import { parseHistory, parseRows, resolvedBaseline, sanitizeTitle } from './rows
 import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutcome, InlineRecord, Listed, PriorStatus, SummaryState, ThreadEntry } from './types.js'
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
-import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, summaryAnswers, type GateResult } from './compact.js'
+import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, resolveEvidencePath, summaryAnswers, type GateResult } from './compact.js'
 import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
@@ -146,7 +146,8 @@ interface CompactSession {
   summary?: string
 }
 
-interface ClaimState { row: Finding; evidence: string; section: string; path: string; verdict?: FixConfirmation['verdict'] | 'missing' }
+interface ClaimState { row: Finding; evidence: string; section: string; path: string; evidencePath?: string; evidenceSection?: string; rowContext?: string; evidenceFile?: string; verdict?: FixConfirmation['verdict'] | 'missing' }
+type ClaimLogEntry = { accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }
 
 interface Session {
   identity: OkIdentity
@@ -210,7 +211,9 @@ class Engine implements InlineEngine {
   compact?: boolean
   private cs?: CompactSession
   private claims = new Map<string, ClaimState>()
-  private claimLog = new Map<string, { accepted: boolean; reason: string }>()
+  private claimLog = new Map<string, ClaimLogEntry>()
+  private prDiff?: string
+  private rawCandidates: Array<{ title: string; file?: string; lines?: string }> = []
 
   constructor(private readonly adapter: Capable, private readonly compactOnly = false, private readonly continued?: 'flag_off' | 'view_setting') {
     if (continued) this.rec.continued = continued
@@ -221,23 +224,50 @@ class Engine implements InlineEngine {
   private buildId(): string { return (this.build ??= getBuildCommit()) }
 
   priorFor(files: string[]): { block: string } | undefined {
-    if (this.compact) return this.prior && this.cs ? priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files) : undefined
+    if (this.compact) return this.prior && this.cs ? priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files, this.priorOpts()) : undefined
     return this.priorBase ? buildPrior(this.priorBase, files) : undefined
   }
 
   claimIdsFor(files?: string[]): string[] {
     if (!this.cs?.claimsOk || !this.prior) return []
-    return priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files)?.ids ?? []
+    const ids = priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files, this.priorOpts())?.ids ?? []
+    if (ids.length > 0 && config.review.compactCrossFileFixes) this.rec.compact!.cross_file_fixes = true
+    return ids
   }
 
-  confirmFor(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[] } | undefined {
-    if (!this.cs || !input.priorStatus) return undefined
-    const fresh = input.priorStatus.filter(p => p.status === 'fixed' && !this.claimLog.has(p.id))
+  // Open rows listed for a bundle only because the setting widens its prior block.
+  outsideIdsFor(files: string[]): string[] {
+    if (!config.review.compactCrossFileFixes || !this.cs || !this.prior) return []
+    const own = new Set(priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files)?.ids ?? [])
+    return (priorBlock(this.cs.findings, this.s!.state.n, this.cs.lastHead, files, this.priorOpts())?.ids ?? []).filter(id => !own.has(id))
+  }
+
+  private priorOpts(): { allOpen: true } | undefined {
+    return config.review.compactCrossFileFixes ? { allOpen: true } : undefined
+  }
+
+  // A claim reaching outside its bundle is gated after all bundles, so G4 sees every bundle's re-reports.
+  private reachesOutside(p: PriorStatus, files: readonly string[]): boolean {
+    const cs = this.cs!
+    const row = cs.findings.find(f => f.id === p.id)
+    const dm = parseDeltaMap(cs.deltaDiff)
+    if (row?.file && !files.includes(dm.get(row.file)?.newPath ?? row.file)) return true
+    const evidence = p.evidence_file ? resolveEvidencePath(p.evidence_file, dm, splitDiffByFile(cs.deltaDiff)) : undefined
+    return !!evidence && !files.includes(evidence)
+  }
+
+  confirmFor(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[]; crossFile?: true } | undefined {
+    if (!this.cs) return undefined
+    // The merged findings are judge-filtered, so a re-report one bundle's judge dropped must still reach G4.
+    if (config.review.compactCrossFileFixes) this.rawCandidates.push(...input.candidates)
+    if (!input.priorStatus) return undefined
+    const here = (p: PriorStatus): boolean => !config.review.compactCrossFileFixes || !input.files || !this.reachesOutside(p, input.files)
+    const fresh = input.priorStatus.filter(p => p.status === 'fixed' && !this.claimLog.has(p.id) && here(p))
     if (fresh.length > 0) this.gate(fresh, input.candidates, input.noChange === true)
     if (!config.judge.model) return undefined
     const open = [...this.claims.entries()].filter(([, c]) => c.verdict === undefined && (!input.files || input.files.includes(c.path)))
     if (open.length === 0) return undefined
-    return { block: this.claimsBlock(open), ids: open.map(([id]) => id) }
+    return { block: this.claimsBlock(open), ids: open.map(([id]) => id), ...(open.some(([, c]) => c.evidencePath) ? { crossFile: true as const } : {}) }
   }
 
   noteConfirmations(ids: readonly string[], entries: readonly Confirmation[] | undefined): void {
@@ -252,6 +282,7 @@ class Engine implements InlineEngine {
   }
 
   async step(state: State, ctx: ReviewContext, deps: InlineDeps): Promise<State> {
+    if (ctx.filteredDiff) this.prDiff = ctx.filteredDiff
     if (this.finished) return deps.transition(state, ctx)
     if (!this.s && state !== State.CHECK_PREVIOUS_REVIEWS) return deps.transition(state, ctx)
     switch (state) {
@@ -849,20 +880,21 @@ class Engine implements InlineEngine {
     if (activeSectionLenses().length > 0) console.warn('  Compact view has no Cleanup block: the section lens still runs but its rows are not shown')
   }
 
-  private gate(claims: ReadonlyArray<{ id: string; evidence: string }>, candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>, noChange: boolean): void {
+  private gate(claims: ReadonlyArray<{ id: string; evidence: string; evidence_file?: string; bundle?: readonly string[] }>, candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>, noChange: boolean): void {
     const cs = this.cs!
     const rows = new Map(cs.findings.map(f => [f.id, f]))
     const results: GateResult[] = cs.claimsOk && !noChange
-      ? gateClaims({ claims, rows, deltaDiff: cs.deltaDiff, deltaBase: cs.deltaBase, candidates })
-      : claims.map(c => ({ id: c.id, reason: 'g1' as const, evidence: c.evidence }))
+      ? gateClaims({ claims, rows, deltaDiff: cs.deltaDiff, deltaBase: cs.deltaBase, candidates, prDiff: this.prDiff ?? '' })
+      : claims.map(c => ({ id: c.id, reason: 'g1' as const, evidence: c.evidence, ...(c.evidence_file?.trim() ? { evidenceFile: c.evidence_file.trim().slice(0, 200) } : {}) }))
     for (const r of results) {
-      this.claimLog.set(r.id, { accepted: false, reason: r.reason })
-      if (r.reason === 'ok') this.claims.set(r.id, { row: rows.get(r.id)!, evidence: r.evidence, section: r.section!, path: r.file! })
+      this.claimLog.set(r.id, { accepted: false, reason: r.reason, ...(r.evidenceFile ? { evidence_file: r.evidenceFile } : {}), ...(r.detail ? { detail: r.detail } : {}) })
+      if (r.evidenceFile && r.evidenceFile !== rows.get(r.id)?.file) console.log(`  Fixed claim ${r.id}: evidence in another file (${r.evidenceFile}) - ${r.reason}${r.detail ? ` (${r.detail})` : ''}`)
+      if (r.reason === 'ok') this.claims.set(r.id, { row: rows.get(r.id)!, evidence: r.evidence, section: r.section!, path: r.file!, ...(r.evidenceFile ? { evidenceFile: r.evidenceFile } : {}), ...(r.evidenceSection !== undefined ? { evidencePath: r.evidenceFile, evidenceSection: r.evidenceSection, ...(r.rowContext ? { rowContext: r.rowContext } : {}) } : {}) })
     }
   }
 
   private claimsBlock(entries: ReadonlyArray<[string, ClaimState]>): string {
-    return confirmBlock(entries.map(([, c]) => ({ row: c.row, evidence: c.evidence, section: c.section, base: this.cs!.deltaBase })))
+    return confirmBlock(entries.map(([, c]) => ({ row: c.row, evidence: c.evidence, section: c.section, base: this.cs!.deltaBase, ...(c.evidencePath ? { evidenceFile: c.evidencePath, evidenceSection: c.evidenceSection, ...(c.rowContext ? { rowContext: c.rowContext } : {}) } : {}) })))
   }
 
   // The reviewer proposes, the gates and the judge confirm: a claim nobody judged yet gets one call of its own.
@@ -870,17 +902,18 @@ class Engine implements InlineEngine {
     const cs = this.cs!
     const rec = this.rec.compact!
     if (ctx.priorStatus && cs.claimsOk) {
-      const fresh = ctx.priorStatus.filter(p => p.status === 'fixed' && !this.claimLog.has(p.id))
-      const reported = [...(ctx.reviewObject?.findings ?? []), ...(ctx.breadthFindings ?? []), ...(ctx.secondLookFindings ?? []), ...(ctx.lensRuns ?? []).flatMap(r => r.findings)]
+      const fresh = ctx.priorStatus.filter((p, i, all) => p.status === 'fixed' && !this.claimLog.has(p.id) && all.findIndex(q => q.id === p.id && q.status === 'fixed') === i)
+      const reported = [...this.rawCandidates, ...(ctx.reviewObject?.findings ?? []), ...(ctx.breadthFindings ?? []), ...(ctx.secondLookFindings ?? []), ...(ctx.lensRuns ?? []).flatMap(r => r.findings)]
       if (fresh.length > 0) this.gate(fresh, reported, ctx.reviewObject?.no_change === true)
     }
     const pending = [...this.claims.entries()].filter(([, c]) => c.verdict === undefined)
     if (pending.length > 0 && config.judge.model) {
       const model = config.judge.model
       const sections = splitDiffByFile(ctx.filteredDiff ?? '')
-      const diff = [...new Set(pending.map(([, c]) => c.path))].map(p => sections.get(p) ?? '').join('')
+      const diff = [...new Set(pending.flatMap(([, c]) => (c.evidencePath ? [c.path, c.evidencePath] : [c.path])))].map(p => sections.get(p) ?? '').join('')
+      const crossFile = pending.some(([, c]) => c.evidencePath)
       try {
-        const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: this.claimsBlock(pending), ids: pending.map(([id]) => id) }, config.review.lineNumbers)
+        const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: this.claimsBlock(pending), ids: pending.map(([id]) => id), ...(crossFile ? { crossFile: true } : {}) }, config.review.lineNumbers)
         addUsage(ctx, r.usage)
         ;(ctx.remainderRequests ??= []).push({ usage: r.usage, model })
         for (const [id, c] of pending) c.verdict = r.confirmations.find(e => e.id === id)?.verdict ?? 'missing'
@@ -900,9 +933,12 @@ class Engine implements InlineEngine {
     }
     for (const [id, c] of this.claims) {
       const ok = c.verdict === 'confirmed'
-      this.claimLog.set(id, { accepted: ok, reason: ok ? 'ok' : c.verdict === 'not_fixed' ? 'judge_not_fixed' : c.verdict === 'unsure' ? 'judge_unsure' : 'judge_missing' })
+      this.claimLog.set(id, { accepted: ok, reason: ok ? 'ok' : c.verdict === 'not_fixed' ? 'judge_not_fixed' : c.verdict === 'unsure' ? 'judge_unsure' : 'judge_missing', ...(c.evidenceFile ? { evidence_file: c.evidenceFile } : {}) })
       if (ok && isOpen(c.row)) {
-        Object.assign(c.row, { status: 'fixed', closed: n, evidence: gutterless(c.evidence) })
+        // The row layout has no evidence file field, so the file rides in the evidence text and older parsers still read it.
+        const named = c.evidencePath ? `${c.evidencePath.split('/').pop()}: ` : ''
+        Object.assign(c.row, { status: 'fixed', closed: n, evidence: `${named}${gutterless(c.evidence)}` })
+        if (c.evidencePath) console.log(`  ${id} closed as fixed by a change in ${c.evidencePath.split('/').pop()}`)
       }
     }
     rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v }))

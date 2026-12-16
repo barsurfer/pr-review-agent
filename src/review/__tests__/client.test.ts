@@ -8,7 +8,7 @@ vi.mock('../../llm/provider.js', () => ({
 }))
 
 import { createHash } from 'crypto'
-import { runReview, runJudge, JUDGE_OPEN_FINDINGS, runCommentResponse, runLens, runBreadth, reviewOutputSchema, REVIEW_OUTPUT_SCHEMA, JUDGE_OUTPUT_SCHEMA, BREADTH_OUTPUT_SCHEMA } from '../client.js'
+import { runReview, runJudge, runFixConfirm, JUDGE_OPEN_FINDINGS, JUDGE_FIXED_CLAIMS, JUDGE_CROSS_FILE_CLAIMS, PRIOR_STATUS_ADDON, PRIOR_STATUS_ADDON_CROSS_FILE, priorStatusAddon, sanitizePriorStatus, runCommentResponse, runLens, runBreadth, reviewOutputSchema, REVIEW_OUTPUT_SCHEMA, JUDGE_OUTPUT_SCHEMA, BREADTH_OUTPUT_SCHEMA } from '../client.js'
 import { LENS_REGISTRY } from '../lenses.js'
 import { renderReview, buildReviewFooter, buildReplyFooter, type ReviewObject, type ReviewFinding } from '../formatter.js'
 import { renderFixBlock, SUGGESTED_FIX_MARKER } from '../suggested-fix.js'
@@ -600,5 +600,73 @@ describe('runJudge open findings (inline re-review)', () => {
     const system = completeStructured.mock.calls[1][0] as string
     expect(system).toBe(`${composed.trimEnd()}\n\n${JUDGE_OPEN_FINDINGS}\n`)
     expect(res.promptHash).toBe(sha12(system))
+  })
+})
+
+describe('cross-file fixed claims (client)', () => {
+  beforeEach(() => { complete.mockReset(); completeStructured.mockReset() })
+  type Item = { required: string[]; properties: Record<string, unknown> }
+  const itemsOf = (schema: Record<string, unknown>): Item => ((schema.properties as any).prior_status.items as Item)
+
+  it('the schema is today\'s with the setting off and gains a required evidence_file with it on', () => {
+    const off = itemsOf(reviewOutputSchema(false, ['F1']))
+    expect(off.required).toEqual(['id', 'status', 'evidence'])
+    expect(Object.keys(off.properties)).toEqual(['id', 'status', 'evidence'])
+    expect(itemsOf(reviewOutputSchema(false, ['F1'], false))).toEqual(off)
+    const on = itemsOf(reviewOutputSchema(false, ['F1'], true))
+    expect(on.required).toEqual(['id', 'status', 'evidence', 'evidence_file'])
+    expect(Object.keys(on.properties)).toEqual(['id', 'status', 'evidence', 'evidence_file'])
+    expect(reviewOutputSchema(false)).toBe(REVIEW_OUTPUT_SCHEMA)
+  })
+
+  it('sanitizePriorStatus drops evidence_file when off, trims and keeps it when on, and still resolves conflicts to still_open', () => {
+    const raw = [{ id: 'F1', status: 'fixed', evidence: 'x', evidence_file: ' src/a.ts ' }, { id: 'F2', status: 'fixed', evidence: 'y', evidence_file: '  ' }, { id: 'F3', status: 'fixed', evidence: 'z', evidence_file: 'a.ts' }, { id: 'F3', status: 'still_open', evidence: '', evidence_file: '' }]
+    const ids = ['F1', 'F2', 'F3']
+    expect(sanitizePriorStatus(raw, ids)).toEqual([{ id: 'F1', status: 'fixed', evidence: 'x' }, { id: 'F2', status: 'fixed', evidence: 'y' }, { id: 'F3', status: 'still_open', evidence: '' }])
+    expect(sanitizePriorStatus(raw, ids, true)).toEqual([{ id: 'F1', status: 'fixed', evidence: 'x', evidence_file: 'src/a.ts' }, { id: 'F2', status: 'fixed', evidence: 'y' }, { id: 'F3', status: 'still_open', evidence: '' }])
+  })
+
+  it('runReview strips evidence_file unless the cross-file flag is passed', async () => {
+    const object = { summary: 's', findings: [], behavioral_diff: [], production_risk: [], unresolved_questions: [], prior_status: [{ id: 'F1', status: 'fixed', evidence: 'line', evidence_file: 'src/a.ts' }] }
+    completeStructured.mockResolvedValue({ object, usage })
+    const call = (crossFile?: boolean) => runReview('key', 'model', 3, 16000, '', prInfo, 'diff', [], prompt, [], [], '', false, false, undefined, { block: 'b' }, ['F1'], crossFile)
+    expect((await call()).priorStatus).toEqual([{ id: 'F1', status: 'fixed', evidence: 'line' }])
+    expect((await call(true)).priorStatus).toEqual([{ id: 'F1', status: 'fixed', evidence: 'line', evidence_file: 'src/a.ts' }])
+    expect(completeStructured.mock.calls[0][2]).toEqual(reviewOutputSchema(false, ['F1']))
+    expect(completeStructured.mock.calls[1][2]).toEqual(reviewOutputSchema(false, ['F1'], true))
+  })
+
+  it('pins the add-ons: the old text is unchanged and the cross-file text carries its two cues', () => {
+    expect(priorStatusAddon(false)).toBe(PRIOR_STATUS_ADDON)
+    expect(priorStatusAddon(true)).toBe(PRIOR_STATUS_ADDON_CROSS_FILE)
+    expect(PRIOR_STATUS_ADDON).toContain('- "fixed" only when Changes Since Your Last Review changes the finding\'s own lines')
+    expect(PRIOR_STATUS_ADDON).not.toContain('evidence_file')
+    expect(PRIOR_STATUS_ADDON_CROSS_FILE).toContain('Also "fixed" when the fix is in another file')
+    expect(PRIOR_STATUS_ADDON_CROSS_FILE).toContain('set evidence_file')
+  })
+
+  it('runFixConfirm: the system prompt is today\'s without crossFile and ends with the cross-file rule with it', async () => {
+    completeStructured.mockResolvedValue({ object: { fixed_confirmations: [] }, usage })
+    await runFixConfirm('key', 'model', 3, 16000, '', 'DIFF', { block: 'B', ids: ['F1'] })
+    await runFixConfirm('key', 'model', 3, 16000, '', 'DIFF', { block: 'B', ids: ['F1'], crossFile: true })
+    const [off, on] = completeStructured.mock.calls.map(c => c[0] as string)
+    expect(off.endsWith(JUDGE_FIXED_CLAIMS)).toBe(true)
+    expect(off).not.toContain('CROSS-FILE')
+    expect(on).toBe(`${off}\n\n${JUDGE_CROSS_FILE_CLAIMS}`)
+    // Computed from the system text at 0.0.73, not from the current constants.
+    expect(createHash('sha256').update(off).digest('hex')).toBe('534000cb5163b77be56fc06a06039d0a5803a7fabc69325c1bfa36e2b304ebc6')
+    expect(completeStructured.mock.calls[0][3]).toEqual({ model: 'model', maxTokens: 16000, maxRetries: 3, effort: undefined, tolerateMissing: ['fixed_confirmations'] })
+  })
+
+  it('runJudge: the cross-file rule follows the fixed-claims rule only when crossFile is set', async () => {
+    const review: ReviewObject = { summary: 's', findings: [{ severity: 'MEDIUM', title: 'X', file: 'a.ts', lines: '3', body: 'b' }], behavioral_diff: [], production_risk: [], unresolved_questions: [] }
+    const judged = { decisions: [{ candidate_id: 'c0', reason_category: 'validated', evidence: 'a.ts:3', note: 'n', score: 7 }], summary: 'ok', behavioral_diff: [], production_risk: [], unresolved_questions: [], merge_confidence: 80, fixed_confirmations: [] }
+    completeStructured.mockResolvedValue({ object: judged, usage })
+    const call = (confirm: { block: string; ids: string[]; crossFile?: boolean }) => runJudge('key', 'model', 3, 16000, '', 'DIFF', review, [], undefined, false, undefined, undefined, undefined, 'undecided', confirm)
+    await call({ block: 'B', ids: ['F1'] })
+    await call({ block: 'B', ids: ['F1'], crossFile: true })
+    const [off, on] = completeStructured.mock.calls.map(c => c[0] as string)
+    expect(off.endsWith(`${JUDGE_FIXED_CLAIMS}\n`)).toBe(true)
+    expect(on).toBe(`${off.trimEnd()}\n\n${JUDGE_CROSS_FILE_CLAIMS}\n`)
   })
 })

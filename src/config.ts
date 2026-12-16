@@ -249,6 +249,7 @@ export const config = {
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
     inlineView: parseInlineView(optional('INLINE_VIEW', '')),
     compactSummary: falseUnlessTrue('COMPACT_SUMMARY'),
+    compactCrossFileFixes: falseUnlessTrue('COMPACT_CROSS_FILE_FIXES'),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',
     todoScan: optional('ENABLE_TODO_SCAN', 'true') !== 'false',

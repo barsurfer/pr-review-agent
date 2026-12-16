@@ -17,12 +17,13 @@ export interface InlineEngine {
   openAnchors?: Array<{ file: string; lines?: string }>
   compact?: boolean
   claimIdsFor?(files?: string[]): string[]
-  confirmFor?(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[] } | undefined
+  outsideIdsFor?(files: string[]): string[]
+  confirmFor?(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[]; crossFile?: true } | undefined
   noteConfirmations?(ids: readonly string[], entries: readonly Confirmation[] | undefined): void
   record(): InlineRecord
 }
 
-export interface PriorStatus { id: string; status: 'fixed' | 'still_open'; evidence: string }
+export interface PriorStatus { id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string; bundle?: readonly string[] }
 export interface Confirmation { id: string; verdict: 'confirmed' | 'not_fixed' | 'unsure'; evidence: string }
 
 export interface CompactRecord {
@@ -43,7 +44,8 @@ export interface CompactRecord {
   cap?: { limit: number; shown: number; parked: string[]; untracked: number }
   trim?: { steps: number[]; retired: string[] }
   fixes?: { rendered: number; fresh: number; carried: number; rejected: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
-  fixed_claims: Array<{ id: string; accepted: boolean; reason: string }>
+  fixed_claims: Array<{ id: string; accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }>
+  cross_file_fixes?: true
   fix_regen?: { status: 'succeeded' | 'failed' | 'refused'; model: string; requested: number; accepted: number; tokens: { input: number; output: number } | null; cost_usd: number | null }
   fixed_confirm?: { status: 'succeeded' | 'failed' | 'refused'; model: string; tokens: { input: number; output: number } | null; cost_usd: number | null }
   decisions: Array<{ id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string }>

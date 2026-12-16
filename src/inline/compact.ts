@@ -3,7 +3,7 @@ import { parseLineRange } from '../review/findings-output.js'
 import { splitDiffByFile } from '../review/bundler.js'
 import { isTrusted } from './identity.js'
 import { parseAnswerMarker } from './markers.js'
-import { mapLine, matches, parseDeltaMap } from './match.js'
+import { mapLine, matches, parseDeltaMap, type DeltaMap } from './match.js'
 import { flatPath } from './reviewer-list.js'
 import { sanitizeTitle } from './rows.js'
 import { isClosed, isOpen, parseRecorded, type Finding } from './compact-rows.js'
@@ -23,14 +23,16 @@ const where = (f: Finding): string => (f.file ? `${flatPath(f.file)}${f.lines ? 
 const oneLine = (t: string): string => t.replace(/\s+/g, ' ').trim()
 
 // Rows without a title carry too little to be shown to the model, so only titled findings are listed.
-export function priorBlock(findings: readonly Finding[], n: number, commit: string, files?: readonly string[]): { block: string; ids: string[] } | undefined {
+export function priorBlock(findings: readonly Finding[], n: number, commit: string, files?: readonly string[], opts?: { allOpen?: boolean }): { block: string; ids: string[] } | undefined {
   const keep = (f: Finding): boolean => f.title !== undefined && (!files || (f.file !== undefined && files.includes(f.file)))
+  // A fix in another bundle's file can only be claimed by a reviewer that sees the row.
+  const keepOpen = (f: Finding): boolean => (opts?.allOpen ? f.title !== undefined : keep(f))
   const line = (f: Finding): string => {
     const gist = f.body ? `: ${oneLine(f.body).slice(0, 160)}` : ''
     return `[${f.id}] ${f.severity} · ${where(f)}${sanitizeTitle(f.title ?? '')}${gist}`
   }
   const rank = (a: Finding, b: Finding): number => RANK[b.severity] - RANK[a.severity] || b.k - a.k
-  const open = findings.filter(f => keep(f) && isOpen(f)).sort(rank).slice(0, MAX_PRIOR_ROWS)
+  const open = findings.filter(f => keepOpen(f) && isOpen(f)).sort(rank).slice(0, MAX_PRIOR_ROWS)
   const ignored = findings.filter(f => keep(f) && f.status === 'ignored').sort(rank).slice(0, Math.max(0, MAX_PRIOR_ROWS - open.length))
   if (open.length + ignored.length === 0) return undefined
   const out = [`## Already Reported on This PR (Review #${n}, commit ${commit}):`]
@@ -97,43 +99,180 @@ function deltaLines(section: string): DeltaLine[] {
 }
 
 export type GateReason = 'g1' | 'g2' | 'g3' | 'g4' | 'ok'
-export interface GateResult { id: string; reason: GateReason; evidence: string; file?: string; section?: string }
+export interface GateResult { id: string; reason: GateReason; evidence: string; file?: string; section?: string; evidenceFile?: string; evidenceSection?: string; rowContext?: string; detail?: 'comment' | 'moved' }
 
 export interface GateInput {
-  claims: ReadonlyArray<{ id: string; evidence: string }>
+  claims: ReadonlyArray<{ id: string; evidence: string; evidence_file?: string; bundle?: readonly string[] }>
+  prDiff?: string
   rows: ReadonlyMap<string, Finding>
   deltaDiff: string
   deltaBase: string
   candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>
 }
 
+const COMMENT_START = /^(?:\/\/|\/\*|\*|#(?!(?:include|define|if|ifdef|ifndef|endif|else|elif|region|endregion|pragma)\b)|<!--|-->|--|'|REM\b|"""|''')/i
+const BLOCKS: ReadonlyArray<readonly [string, string]> = [['/*', '*/'], ['<!--', '-->'], ['"""', '"""'], ["'''", "'''"]]
+
+function scanBlocks(text: string, open: string | null): { open: string | null; code: string; startedIn: boolean } {
+  const startedIn = open !== null
+  let code = ''
+  let i = 0
+  while (i < text.length) {
+    if (open) {
+      const j = text.indexOf(open, i)
+      if (j < 0) break
+      i = j + open.length
+      open = null
+      continue
+    }
+    let at = -1
+    let opener: readonly [string, string] = BLOCKS[0]
+    for (const b of BLOCKS) {
+      const j = text.indexOf(b[0], i)
+      if (j >= 0 && (at < 0 || j < at)) { at = j; opener = b }
+    }
+    if (at < 0) { code += text.slice(i); break }
+    code += text.slice(i, at)
+    i = at + opener[0].length
+    open = opener[1]
+  }
+  return { open, code, startedIn }
+}
+
+// Per side, the changed line numbers that open, sit inside or close a block comment; a hunk that starts inside a comment opened above it cannot be seen.
+function blockCommentLines(section: string): Record<'+' | '-', Set<number>> {
+  const hunks: Array<Array<{ kind: ' ' | '+' | '-'; text: string; o: number; n: number }>> = []
+  let cur: (typeof hunks)[number] | undefined
+  let o = 0
+  let n = 0
+  for (const raw of section.split('\n')) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw)
+    if (h) { o = Number(h[1]); n = Number(h[2]); cur = []; hunks.push(cur); continue }
+    if (!cur || raw.startsWith('\\')) continue
+    const kind = raw.startsWith('-') ? '-' : raw.startsWith('+') ? '+' : ' '
+    cur.push({ kind, text: raw.slice(1), o, n })
+    if (kind !== '+') o++
+    if (kind !== '-') n++
+  }
+  const out = { '+': new Set<number>(), '-': new Set<number>() }
+  for (const side of ['+', '-'] as const) {
+    for (const hunk of hunks) {
+      let open: string | null = null
+      for (const l of hunk) {
+        if (l.kind !== ' ' && l.kind !== side) continue
+        const r = scanBlocks(l.text, open)
+        open = r.open
+        if (l.kind === side && (r.startedIn || r.open !== null || r.code.trim() === '')) out[side].add(side === '+' ? l.n : l.o)
+      }
+    }
+  }
+  return out
+}
+
+const stripPath = (p: string): string => p.trim().replace(/`/g, '').replace(/\\/g, '/').replace(/^(?:a\/|b\/|\.\/|\/)/, '')
+
+// The model copies a path from a diff header, so it may carry a prefix, a backslash or only its tail.
+export function resolveEvidencePath(raw: string, dm: DeltaMap, sections: ReadonlyMap<string, string>): string | undefined {
+  const p = stripPath(raw)
+  if (!p) return undefined
+  if (sections.has(p)) return p
+  const renamed = dm.get(p)?.newPath
+  if (renamed && sections.has(renamed)) return renamed
+  const tails = [...sections.keys()].filter(k => k.endsWith('/' + p))
+  return tails.length === 1 ? tails[0] : undefined
+}
+
 export function gateClaims(input: GateInput): GateResult[] {
   const dm = parseDeltaMap(input.deltaDiff)
   const sections = splitDiffByFile(input.deltaDiff)
+  const everyLine = (): DeltaLine[] => [...sections.values()].flatMap(deltaLines)
   return input.claims.map(c => {
     const row = input.rows.get(c.id)
-    const fail = (reason: GateReason): GateResult => ({ id: c.id, reason, evidence: c.evidence })
+    const rawFile = c.evidence_file?.trim() ?? ''
+    const evPath = rawFile ? resolveEvidencePath(rawFile, dm, sections) : undefined
+    const named = rawFile ? { evidenceFile: evPath ?? rawFile.slice(0, 200) } : {}
+    const fail = (reason: GateReason, detail?: 'comment' | 'moved'): GateResult => ({ id: c.id, reason, evidence: c.evidence, ...named, ...(detail ? { detail } : {}) })
     const range = parseLineRange(row?.lines)
     if (!row || !isOpen(row) || !row.file || !range) return fail('g2')
+    if (rawFile && !evPath) return fail('g2')
+    const rowPath = dm.get(row.file)?.newPath ?? row.file
+    const cross = !!evPath && evPath !== rowPath
     const file = dm.get(row.file)
     const section = file ? sections.get(file.newPath) : undefined
-    if (!file || section === undefined) return fail('g2')
+    if (!cross && (!file || section === undefined)) return fail('g2')
+    const evidenceSection = cross ? sections.get(evPath!) : undefined
+    // A bundle reviewer only sees its own delta, so evidence outside it is not something it can have read.
+    if (c.bundle && !c.bundle.includes(cross ? evPath! : rowPath)) return fail('g2')
+    if (cross) {
+      const target = [...dm.values()].find(f => f.newPath === evPath)
+      if (evidenceSection === undefined || !target || target.deleted || target.devNull) return fail('g2')
+    }
     const quote = gutterless(c.evidence)
     if (quote.length < MIN_EVIDENCE || row.base !== input.deltaBase) return fail('g3')
     const mapped = mapLine(dm, row.file, row.lines)
-    const lines = deltaLines(section)
+    const prSection = cross && input.prDiff !== undefined ? splitDiffByFile(input.prDiff).get(rowPath) : undefined
+    const rowContext = prSection !== undefined && mapped?.line !== undefined ? headContext(prSection, `${mapped.line}-${mapped.end ?? mapped.line}`) : undefined
+    // The judge cannot confirm a fix without the finding's code in front of it.
+    if (cross && input.prDiff !== undefined && !rowContext) return fail('g2')
+    const lines = deltaLines(cross ? evidenceSection! : section!)
     // The same text removed and added is a reformat, not a fix.
     if (lines.some(l => l.sign === '-' && l.text === quote) && lines.some(l => l.sign === '+' && l.text === quote)) return fail('g3')
-    const hit = lines.some(l => {
-      if (l.text !== quote) return false
-      const [from, to] = l.sign === '-' ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end]
-      return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX
-    })
-    if (!hit) return fail('g3')
+    if (cross) {
+      const same = lines.filter(l => l.text === quote)
+      if (same.length === 0) return fail('g3')
+      // The same line leaving one place and arriving in another is a move, not a fix.
+      const all = everyLine()
+      const unmoved = same.filter(l => !all.some(x => x.text === quote && x.sign !== l.sign))
+      if (unmoved.length === 0) return fail('g3', 'moved')
+      // A comment in another file describes a fix; it is not one.
+      if (COMMENT_START.test(quote)) return fail('g3', 'comment')
+      const inBlock = blockCommentLines(evidenceSection!)
+      if (unmoved.every(l => inBlock[l.sign].has(l.no))) return fail('g3', 'comment')
+    } else {
+      const hit = lines.some(l => {
+        if (l.text !== quote) return false
+        const [from, to] = l.sign === '-' ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end]
+        return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX
+      })
+      if (!hit) return fail('g3')
+    }
     const loc = mapped ? { file: mapped.file, ...(mapped.line !== undefined ? { line: mapped.line } : {}), g: mapped.g, mapped: true } : { file: row.file, line: range.start, g: 0, mapped: false }
     const reported = input.candidates.some(cand => matches({ entry: entryOf(row), loc }, cand, 'open'))
-    return reported ? fail('g4') : { id: c.id, reason: 'ok', evidence: c.evidence, file: file.newPath, section }
+    if (reported) return fail('g4')
+    if (cross) return { id: c.id, reason: 'ok', evidence: c.evidence, file: rowPath, section: section ?? '', ...named, evidenceSection: evidenceSection!, ...(rowContext ? { rowContext } : {}) }
+    return { id: c.id, reason: 'ok', evidence: c.evidence, file: file!.newPath, section: section!, ...named }
   })
+}
+
+const CONTEXT_PAD = 8
+const CONTEXT_MAX_LINES = 40
+const CONTEXT_MAX_CHARS = 4000
+
+// The PR diff carries only changed lines and their neighbours, so this is what is known of an unchanged row file at head.
+export function headContext(prSection: string, lines: string | undefined): string | undefined {
+  const range = parseLineRange(lines)
+  if (!range) return undefined
+  const out: string[] = []
+  let n = 0
+  let inHunk = false
+  // The section's closing newline is no line of the file.
+  for (const raw of prSection.replace(/\r?\n$/, '').split('\n')) {
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw)
+    if (h) { n = Number(h[1]); inHunk = true; continue }
+    if (!inHunk || raw.startsWith('\\') || raw.startsWith('-')) continue
+    if (raw.startsWith('+') || raw.startsWith(' ') || raw === '') {
+      if (n >= range.start - CONTEXT_PAD && n <= range.end + CONTEXT_PAD) out.push(`${n} ${raw.slice(1)}`)
+      n++
+    }
+  }
+  const kept: string[] = []
+  let chars = 0
+  for (const l of out.slice(0, CONTEXT_MAX_LINES)) {
+    if (chars + l.length + 1 > CONTEXT_MAX_CHARS) break
+    kept.push(l)
+    chars += l.length + 1
+  }
+  return kept.length > 0 ? kept.join('\n') : undefined
 }
 
 const fenceOf = (text: string): string => '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(m => m.length + 1)))
@@ -143,15 +282,31 @@ export function regenBlock(rows: readonly Finding[]): string {
   return ['## Open Findings to Fix', 'Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.', ...parts].join('\n')
 }
 
-export function confirmBlock(accepted: ReadonlyArray<{ row: Finding; evidence: string; section: string; base: string }>): string {
-  const parts = accepted.map(({ row, evidence, section, base }) => {
-    const fence = fenceOf(section)
+const diffFence = (section: string): string => {
+  const fence = fenceOf(section)
+  return `${fence}diff\n${section.trimEnd()}\n${fence}`
+}
+
+// One claim cites a file's section in full; later claims on the same file point back to it, so the block does not grow with the claim count.
+function evidenceLines(shown: Map<string, string>, id: string, file: string, section: string): string[] {
+  const first = shown.get(file)
+  if (first) return [`Changes since that commit in ${file} (where the reviewer says the fix is): the same section as under ${first} above.`]
+  shown.set(file, id)
+  return [`Changes since that commit in ${file} (where the reviewer says the fix is):`, diffFence(section)]
+}
+
+export function confirmBlock(accepted: ReadonlyArray<{ row: Finding; evidence: string; section: string; base: string; evidenceFile?: string; evidenceSection?: string; rowContext?: string }>): string {
+  const shown = new Map<string, string>()
+  const parts = accepted.map(({ row, evidence, section, base, evidenceFile, evidenceSection, rowContext }) => {
+    const rowFile = flatPath(row.file ?? '')
+    const cross = evidenceFile !== undefined && evidenceSection !== undefined
     return [
       `### ${row.id} · ${row.severity} · ${where(row).replace(/ · $/, '')} (as of ${base})`,
       `${sanitizeTitle(row.title ?? '')}: ${oneLine(row.body ?? '')}`,
-      `Reviewer's evidence (a changed line): \`${evidence.replace(/`/g, "'")}\``,
-      `Changes since that commit in ${flatPath(row.file ?? '')}:`,
-      `${fence}diff\n${section.trimEnd()}\n${fence}`,
+      `Reviewer's evidence (a changed line${cross ? ` in ${flatPath(evidenceFile)}` : ''}): \`${evidence.replace(/`/g, "'")}\``,
+      ...(cross && section === '' ? [`No changes since that commit in ${rowFile}.`] : [`Changes since that commit in ${rowFile}:`, diffFence(section)]),
+      ...(cross && rowContext ? [`Current code at the finding${section === '' ? ' (unchanged since that commit)' : ''}, line number then code:`, diffFence(rowContext)] : []),
+      ...(cross ? evidenceLines(shown, row.id, flatPath(evidenceFile), evidenceSection) : []),
     ].join('\n')
   })
   return ['## Fixed Claims to Confirm', 'Open findings from earlier reviews that the reviewer says the latest changes fixed. They are not candidates.', ...parts].join('\n')
