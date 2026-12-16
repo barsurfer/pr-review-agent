@@ -241,6 +241,13 @@ describe('planReplies status lookup', () => {
     expect(status.mock.calls.map(([v]) => v.target)).toEqual(['F1'])
   })
 
+  it('copies the summary run guard log onto the plan', async () => {
+    const guard = { stripped: [], outcome: ['F3'], state_ids: [] }
+    const summaryRun = vi.fn(async (v: ThreadView) => ({ answer: { target: 'summary', rootId: v.rootId, through: '30', text: 'a' }, usage: { input_tokens: 1, output_tokens: 1 }, guard }))
+    const plan = await planReplies({ ...input([summaryThread], async () => 'none'), summaryRootId: '5', summaryRun })
+    expect(plan.guard).toBe(guard)
+  })
+
   it('a rejected lookup becomes unknown and the question is still answered', async () => {
     completeStructured.mockResolvedValue({ object: { answers: [{ id: 'F1', through: '10', text: 'ok' }] }, usage: { input_tokens: 1, output_tokens: 1 } })
     const plan = await planReplies(input([thread(1, [human(10, 'Q?', 1)])], async () => { throw new Error('boom') }))

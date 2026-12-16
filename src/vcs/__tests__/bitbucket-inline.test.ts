@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 
 import { BitbucketAdapter } from '../bitbucket.js'
+import { ReviewEventLookupError } from '../adapter.js'
 
 const { clientMock } = vi.hoisted(() => ({ clientMock: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
 
@@ -125,5 +126,59 @@ describe('listMarkedThreads', () => {
     const t = await list([c(10, '*Finding F1 | opened at aaaaaaaaaaaa*'), c(11, '*Finding F9 | opened at aaaaaaaaaaaa*', { parent: { id: 10 } })])
     expect(t).toHaveLength(1)
     expect(t[0].comments.map(x => x.id)).toEqual(['11'])
+  })
+})
+
+describe('postReviewEvent', () => {
+  const HEAD = '2ac9ee1' + 'b'.repeat(33)
+  const event = { n: 4, head: HEAD, parts: '1 new · 6 open', summary: { rootId: '10', url: 'U' } }
+  const text = `**AI review 4** · [2ac9ee1](https://bitbucket.org/ws/repo/commits/${HEAD}) · 1 new · 6 open`
+  const isAgent = (ids: readonly string[]) => ids.includes('acc-1')
+  const human = { display_name: 'Jane', account_id: 'acc-2' }
+
+  it('posts a reply under the summary root with a commit link built from workspace, repo and the full head', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: [c(10, 'summary')] } })
+    clientMock.post.mockResolvedValue({ data: { id: 21, user } })
+    const r = await makeAdapter().postReviewEvent('7', event, { isAgent, dryRun: false })
+    expect(clientMock.post).toHaveBeenCalledWith(COMMENTS, { parent: { id: 10 }, content: { raw: text } })
+    expect(r).toEqual({ status: 'posted', id: '21', text })
+  })
+
+  it('returns exists with no POST when the agent already posted this n and commit under the root', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: [c(10, 'summary'), c(15, text, { parent: { id: 10 } })] } })
+    const r = await makeAdapter().postReviewEvent('7', event, { isAgent, dryRun: false })
+    expect(r).toMatchObject({ status: 'exists', id: '15' })
+    expect(clientMock.post).not.toHaveBeenCalled()
+  })
+
+  it('posts when only another n, another parent or a human has the line', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: [
+      c(15, text.replace('review 4', 'review 3'), { parent: { id: 10 } }),
+      c(16, text, { parent: { id: 11 } }),
+      c(17, text, { parent: { id: 10 }, user: human }),
+    ] } })
+    clientMock.post.mockResolvedValue({ data: { id: 22, user } })
+    expect((await makeAdapter().postReviewEvent('7', event, { isAgent, dryRun: false })).status).toBe('posted')
+  })
+
+  it('throws a lookup error and posts nothing when the GET fails', async () => {
+    clientMock.get.mockRejectedValue(new Error('boom'))
+    await expect(makeAdapter().postReviewEvent('7', event, { isAgent, dryRun: false })).rejects.toBeInstanceOf(ReviewEventLookupError)
+    expect(clientMock.post).not.toHaveBeenCalled()
+  })
+
+  it('reads once and never writes in a dry run', async () => {
+    clientMock.get.mockResolvedValue({ data: { values: [c(10, 'summary')] } })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = await makeAdapter().postReviewEvent('7', event, { isAgent, dryRun: true })
+    expect(r).toEqual({ status: 'dry_run', text })
+    expect(clientMock.get).toHaveBeenCalledTimes(1)
+    expect(clientMock.post).not.toHaveBeenCalled()
+  })
+
+  it('makes no lookup when there is no summary yet', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await makeAdapter().postReviewEvent('7', { ...event, summary: { rootId: '', url: '(new summary)' } }, { isAgent, dryRun: true })
+    expect(clientMock.get).not.toHaveBeenCalled()
   })
 })

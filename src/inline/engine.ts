@@ -28,8 +28,10 @@ import { parseHistory, parseRows, resolvedBaseline, sanitizeTitle } from './rows
 import type { CompactRecord, Confirmation, InlineDeps, InlineEngine, InlineOutcome, InlineRecord, Listed, PriorStatus, SummaryState, ThreadEntry } from './types.js'
 import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type WriteResult } from './writer.js'
 import { composeCompact } from './compact-compose.js'
+import { dropEvents, historyMode } from './history.js'
+import { ReviewEventLookupError } from '../vcs/adapter.js'
 import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, resolveEvidencePath, summaryAnswers, type GateResult } from './compact.js'
-import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, type Finding, type LedgerState } from './compact-rows.js'
+import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, parseCompletedLine, oneLine, wordCut, type Finding, type LedgerState, type Status } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
 import { sanitizeBodyWithoutFix } from '../review/judge-decisions.js'
@@ -143,8 +145,11 @@ interface CompactSession {
   // 'all' keeps every carried fix, 'delta' those whose file the delta left alone, 'none' none.
   carry: 'all' | 'delta' | 'none'
   fixRejected: number
+  loadedStatus: ReadonlyMap<string, Status>
   summary?: string
 }
+
+const UNCONFIRMED_CLAIM: ReadonlySet<string> = new Set(['g1', 'g2', 'g3', 'judge_unsure', 'judge_missing'])
 
 interface ClaimState { row: Finding; evidence: string; section: string; path: string; evidencePath?: string; evidenceSection?: string; rowContext?: string; evidenceFile?: string; verdict?: FixConfirmation['verdict'] | 'missing' }
 type ClaimLogEntry = { accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }
@@ -210,6 +215,8 @@ class Engine implements InlineEngine {
   private build?: string
   compact?: boolean
   private cs?: CompactSession
+  private history: ReturnType<typeof historyMode> = { mode: 'footer' }
+  private renders = new Map<string, { n: number; c7: string; parts: string }>()
   private claims = new Map<string, ClaimState>()
   private claimLog = new Map<string, ClaimLogEntry>()
   private prDiff?: string
@@ -660,7 +667,7 @@ class Engine implements InlineEngine {
       threads: s.threads, who: s.who, summaryRootId: s.summaryRootId,
       maxFinding: config.reply.maxFindingReplies, maxSummary, skipDirected: config.reply.skipDirectedElsewhere,
       mentionOnly: mode === 'mention', syntax: this.mentionSyntax(),
-      ...(cs ? { summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
+      ...(cs ? { summaryRun: (view: ThreadView) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, review: ctx.reviewNumber, changed: new Set(cs.findings.filter(f => cs.loadedStatus.get(f.id) !== f.status).map(f => f.id)), isAgent: id => { const c = view.comments.find(x => x.id === id); return !!c && isTrusted(s.identity.ids, c.authorIds) } }) } : {}),
       call,
       status: async v => {
         const status = await codeSince(mapper, v.anchor, v.openedAt, s.head12)
@@ -674,6 +681,8 @@ class Engine implements InlineEngine {
       const answer = plan.answers.find(a => a.target === 'summary')
       cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : undefined
       this.rec.compact!.decisions = plan.decisionLog ?? []
+      const g = plan.guard
+      if (g && (g.stripped.length > 0 || g.outcome.length > 0 || g.state_ids.length > 0 || g.provisional?.length)) this.rec.compact!.reply_guard = g
     }
     this.rec.answers!.threads = plan.threads
     this.rec.answers!.deferred_cap = plan.deferredCap
@@ -694,10 +703,12 @@ class Engine implements InlineEngine {
     // The compact view never names the model; old markers that carry one still parse.
     const s = this.s!
     try {
-      return await writeInline({
+      const res = await writeInline({
         adapter: this.adapter, prId: ctx.prId, head: s.head, identity: s.identity, dryRun: ctx.dryRun, forced: forced(ctx),
         summary: s.reg.summary, entries: s.reg.entries, markHeadChecked: () => deps.markHeadChecked(ctx), answerMeta: { model: this.compact || hidden('model') ? undefined : config.reply.model || config.anthropic.model, build: this.buildId() }, ...parts,
       })
+      if (res.summaryRoot && this.rec.compact) this.rec.compact.summary_url = res.summaryRoot.url
+      return res
     } catch (err: unknown) {
       if (err instanceof InlineWriteError) {
         this.noteWrite(err.result, parts.mode === 'replies')
@@ -720,6 +731,7 @@ class Engine implements InlineEngine {
     r.answers!.limit_notes = res.notesPosted
     if (res.headMovedAt) r.head_moved_at = res.headMovedAt
     if (!keepCompleted) r.completed = res.headRecorded
+    if (res.answerCorrected && r.compact) r.compact.answer_corrected = res.answerCorrected
     const decided = this.cs?.decisions
     if (decided && !res.postedAnswers?.some(p => p.through === decided.through)) {
       r.compact!.decisions = r.compact!.decisions.map(d => (d.accepted ? { ...d, accepted: false, reason: 'not_posted' } : d))
@@ -788,11 +800,14 @@ class Engine implements InlineEngine {
   }
 
   private async loadCompact(ctx: ReviewContext, deps: InlineDeps, a: { identity: OkIdentity; reg: Registry; threads: MarkedThread[]; sel: Registry['summary']; head: string; head12: string }): Promise<State> {
-    const { identity, reg, threads, sel, head, head12 } = a
+    const { identity, reg, sel, head, head12 } = a
     this.compact = true
+    this.history = historyMode(this.adapter)
     this.rec.view = 'compact'
     const rec = (this.rec.compact = emptyCompact())
     const found = sel.kind === 'found' ? sel : undefined
+    const threads = found ? a.threads.map(t => (t.root.id === found.comment.id ? dropEvents(t, ids => isTrusted(identity.ids, ids)) : t)) : a.threads
+    if (found) rec.summary_url = found.comment.url
     const valid = !!found && found.check === 'valid' && !!found.state
     const salvaged = !!found && !valid
     if (salvaged) {
@@ -806,7 +821,7 @@ class Engine implements InlineEngine {
     const lastHead = state.commits[state.commits.length - 1] ?? head12
     for (const f of parsed.findings) if (f.file && !f.base && !f.baseUnknown) f.base = lastHead
     const afterNotice = !!found && isNoticeSummary(body)
-    const completed = afterNotice ? parseCompactHistory(body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
+    const completed = afterNotice ? parseCompletedLine(body) ?? parseCompactHistory(body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
     const summaryRootId = found?.comment.id
     const fold = foldRecorded(parsed.findings, summaryAnswers(threads, summaryRootId, identity.ids), parsed.ledger.seen, completed)
     parsed.ledger.seen = fold.seen
@@ -815,12 +830,13 @@ class Engine implements InlineEngine {
       identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
       ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseCompactHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
     }
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, loadedStatus: new Map(parsed.findings.map(f => [f.id, f.status])), ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
     if (this.cs.carry === 'none') for (const f of parsed.findings) delete f.fix
     this.openAnchors = parsed.findings.filter(f => isOpen(f) && f.file).map(f => ({ file: f.file!, ...(f.lines ? { lines: f.lines } : {}) }))
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter(f => f.status === 'ignored').length }
     console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`)
     this.warnCompact(identity)
+    if (this.history.mode === 'events' && this.s.history.length > 0) console.log(`  Review history: ${this.s.history.length} footer line(s) dropped (COMPACT_HISTORY=events)`)
     if (ctx.dryRun && replyModeFor('compact', config.reply.mode) === 'mention') {
       const ids = new Set(identity.ids)
       const names = new Set(identity.names)
@@ -1080,7 +1096,14 @@ class Engine implements InlineEngine {
     const replies = await this.replyPlan(ctx, mapper)
     // Rows in files the delta touched lost their fix at the carry gate, unless this run gave them a fresh one.
     const touchedByDelta = cs.carry === 'delta' ? parseDeltaMap(cs.deltaDiff) : undefined
-    const lostFix = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter(f => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map(f => f.id) : []
+    const lostAll = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter(f => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map(f => f.id) : []
+    // A row the reviewer calls fixed but nobody confirmed could be handed a fix that is already applied.
+    const unconfirmed = lostAll.filter(id => { const c = this.claimLog.get(id); return !!c && !c.accepted && UNCONFIRMED_CLAIM.has(c.reason) })
+    const lostFix = lostAll.filter(id => !unconfirmed.includes(id))
+    if (unconfirmed.length > 0) {
+      rec.regen_skipped = unconfirmed
+      console.log(`  Fix regeneration skipped for ${unconfirmed.join(', ')}: reported fixed but not confirmed`)
+    }
     for (const f of finds) {
       if (!f.file || !f.base || f.base === s.head12 || f.status === 'removed' || newIds.has(f.id) || reopened.has(f.id)) continue
       const m = await mapper.map(f.file, f.lines, f.base)
@@ -1093,11 +1116,63 @@ class Engine implements InlineEngine {
 
     if (config.judge.suggestedFixes && lostFix.length > 0) await this.regenFixes(ctx, lostFix)
 
+    this.renders.clear()
     const res = await this.write(ctx, deps, {
       mode: 'review', nextN: s.state.n + 1, roots: [], rootText: () => '', answers: replies.answers, notes: replies.notes,
       buildSummary: (roots, state, created) => this.renderCompact(ctx, roots, state, { newIds, src, created }),
     })
+    // The event follows the summary write so it never announces a review that did not land.
+    await this.publishHistory(ctx, res)
     return this.settle(ctx, res)
+  }
+
+  private async publishHistory(ctx: ReviewContext, res: WriteResult): Promise<void> {
+    const rec = this.rec.compact!
+    if (this.history.mode !== 'events') {
+      if (this.history.unsupported) rec.history_event = { mode: 'footer', status: 'unsupported' }
+      return
+    }
+    const s = this.s!
+    const target: 'timeline' | 'summary_reply' = config.vcsProvider === 'azure' ? 'timeline' : 'summary_reply'
+    const base = { mode: 'events' as const, target }
+    try {
+      if (!ctx.dryRun && (!res.summaryRoot || res.summary === 'not_written' || !['written', 'write_uncertain'].includes(res.outcome))) {
+        rec.history_event = { ...base, status: 'not_written' }
+        return
+      }
+      const sel = s.reg.summary
+      const summary = ctx.dryRun ? (sel.kind === 'found' ? { rootId: sel.comment.id, url: sel.comment.url } : { rootId: '', url: '(new summary)' }) : { rootId: res.summaryRoot!.id, url: res.summaryRoot!.url }
+      const meta = ctx.dryRun ? [...this.renders.values()].pop() : this.renders.get(res.summaryRoot!.body)
+      if (!meta) {
+        console.warn('  History event not posted: no render matches the written summary')
+        rec.history_event = { ...base, status: 'failed', reason: 'error' }
+        return
+      }
+      const event = { n: meta.n, head: s.head, parts: wordCut(oneLine(meta.parts), 200), summary }
+      try {
+        // A failed lookup posts nothing: a missing event is better than a duplicate.
+        const r = await this.adapter.postReviewEvent!(ctx.prId, event, { isAgent: ids => isTrusted(s.identity.ids, ids), dryRun: ctx.dryRun })
+        const where = target === 'timeline' ? 'timeline thread' : 'reply'
+        if (r.status !== 'dry_run') console.log(`  History event: review ${event.n} ${r.status === 'posted' ? 'posted as' : 'already posted as'} ${where} ${r.id}`)
+        rec.history_event = { ...base, status: r.status, n: event.n, ...(r.id ? { id: r.id } : {}) }
+      } catch (err: unknown) {
+        const status = (err as { response?: { status?: number } } | null)?.response?.status
+        const transport = !!(err as { isAxiosError?: boolean; code?: unknown } | null)?.isAxiosError || (err as { code?: unknown } | null)?.code !== undefined
+        if (err instanceof ReviewEventLookupError) {
+          console.warn(`  History event for review ${event.n} not posted: lookup failed (${err.message})`)
+          rec.history_event = { ...base, status: 'failed', n: event.n, reason: 'lookup' }
+        } else if (status !== undefined && status >= 400 && status < 500) {
+          console.warn(`  History event for review ${event.n} not posted: refused (${status})`)
+          rec.history_event = { ...base, status: 'failed', n: event.n, reason: 'refused' }
+        } else if (status !== undefined || transport) {
+          console.warn(`  History event for review ${event.n} outcome unknown, not resent`)
+          rec.history_event = { ...base, status: 'uncertain', n: event.n }
+        } else throw err
+      }
+    } catch (err: unknown) {
+      console.warn(`  History event failed (${(err as Error)?.message})`)
+      rec.history_event = { ...base, status: 'failed', reason: 'error' }
+    }
   }
 
   private renderCompact(ctx: ReviewContext, roots: RootsResult, state: SummaryState, o: { newIds: ReadonlySet<string>; src?: RunSource; refresh?: boolean; created?: boolean }): string {
@@ -1137,7 +1212,10 @@ class Engine implements InlineEngine {
       help: helpMode === 'off' ? false : helpMode,
       ...(config.judge.suggestedFixes ? { fixes: true } : {}),
       ...(summary ? { summary } : {}),
+      ...(this.history.mode === 'events' ? { events: true as const } : {}), completed: s.completed,
     })
+    // The event describes the body that landed; a later render can trim differently.
+    if (composed.event && !o.refresh) this.renders.set(composed.body, composed.event)
     if (composed.summary) rec.summary = true
     else delete rec.summary
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected }

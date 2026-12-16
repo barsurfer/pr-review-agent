@@ -388,6 +388,34 @@ describe('compact on Azure DevOps', () => {
     expect(rowOf('F3').status).toBe('ignored')
   })
 
+  it('13b: a fixed status named in an answer is marked as not recorded when the head moves after the answer posts', async () => {
+    await firstReview()
+    push(F2)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    mention('why is F2 still open?')
+    replyText = 'F1 was fixed in review 2.'
+    fake.afterWrite = () => { push(F3); fake.afterWrite = undefined }
+    await run()
+    expect(record().inline.outcome).toBe('head_moved_partial')
+    expect(botComments()).toHaveLength(1)
+    expect(botComments()[0].content).toContain('F1 was fixed in review 2.')
+    expect(botComments()[0].content).toContain('the status of F1 from review 2 is not recorded yet')
+    expect(parseAnswerMarker(botComments()[0].content)).toMatchObject({ target: 'summary' })
+    expect(record().inline.compact).toMatchObject({ answer_corrected: 'edited', reply_guard: { provisional: ['F1'] } })
+    expect(rowOf('F1').status).toBe('open')
+  })
+
+  it('13c: a withdraw claim is replaced by the real state', async () => {
+    await firstReview()
+    mention('were findings fixed?')
+    replyText = 'F2 is addressed here, so I withdraw it. The null check is still missing.'
+    await run()
+    const a = botComments()[0].content
+    expect(a).not.toMatch(/withdr/i)
+    expect(a).toContain('F2 is still open. An open finding closes when a later review confirms a fix, or when you mention me with one plain sentence such as "F2 is intended because …".')
+  })
+
   describe('14: the 500-comment cap', () => {
     const fill = (to: number): void => { for (let i = summaryThread().comments.length + 1; i <= to; i++) fake.addComment(summaryThread().id, `chatter ${i}`) }
 

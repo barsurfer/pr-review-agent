@@ -1,8 +1,9 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import { decideDirectedElsewhere, mentionsAgent } from './mention-filter.js'
-import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread, ProbeRoot } from './adapter.js'
-import { AGENT_REPLY_AUTHOR, authorIdOf } from './adapter.js'
+import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
+import { AGENT_REPLY_AUTHOR, authorIdOf, ReviewEventLookupError } from './adapter.js'
+import { bitbucketEventText, parseEventText, sameEvent } from './review-event.js'
 import { createVcsClients } from './http-retry.js'
 
 // Bound every Bitbucket call so a hung request fails fast instead of stalling the whole run
@@ -318,6 +319,26 @@ export class BitbucketAdapter implements VCSAdapter {
 
   async postTopLevelComment(prId: string, body: string): Promise<PostedComment> {
     return this.createComment(prId, { content: { raw: body } })
+  }
+
+  async postReviewEvent(prId: string, e: ReviewEvent, opts: { isAgent: (ids: readonly string[]) => boolean; dryRun: boolean }): Promise<ReviewEventResult> {
+    const text = bitbucketEventText(e, `https://bitbucket.org/${this.workspace}/${this.getRepoSlug()}/commits/${e.head}`)
+    if (e.summary.rootId) {
+      let comments: any[]
+      try {
+        comments = await this.fetchComments(prId)
+      } catch (err: unknown) {
+        throw new ReviewEventLookupError((err as Error)?.message ?? 'lookup failed')
+      }
+      const hit = comments.find(c => String(c.parent?.id) === e.summary.rootId && opts.isAgent(this.idsOf(c.user)) && sameEvent(parseEventText(c.content?.raw ?? ''), e))
+      if (hit) return { status: 'exists', id: String(hit.id), text }
+    }
+    if (opts.dryRun) {
+      console.log(`  [dry-run] would post history event: ${text}`)
+      return { status: 'dry_run', text }
+    }
+    const posted = await this.createComment(prId, { parent: { id: Number(e.summary.rootId) }, content: { raw: text } })
+    return { status: 'posted', id: posted.id, text }
   }
 
   async postThreadComment(prId: string, parentId: string, body: string): Promise<PostedComment> {

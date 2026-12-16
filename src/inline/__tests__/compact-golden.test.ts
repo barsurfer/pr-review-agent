@@ -121,7 +121,9 @@ async function run(opts: { force?: 'off' | 'clean' | 're-review'; dryRun?: boole
   const log0 = logSpy.mock.calls.length
   const out = await review(fake.adapter, '7', opts.dryRun ?? false, undefined, opts.force ?? 'off', false, 'repo') as unknown as Record<string, unknown>
   const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, ...record } = out
-  const dry = opts.dryRun ? logSpy.mock.calls.slice(log0).map(c => c.join(' ')).join('\n') : undefined
+  // The frozen fixture predates summary_url, which is recorded on every compact run.
+  delete (record as { inline?: { compact?: { summary_url?: string } } }).inline?.compact?.summary_url
+  const dry = opts.dryRun ? logSpy.mock.calls.slice(log0).map(c => c.join(' ')).join('\n').replace(/,\n\s*"summary_url": "[^"]*"/g, '') : undefined
   steps.push(JSON.parse(scrub(JSON.stringify({ calls: callsFrom(from), record, ...(dry !== undefined ? { dry } : {}) }))))
 }
 

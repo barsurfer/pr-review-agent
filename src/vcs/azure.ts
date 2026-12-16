@@ -16,9 +16,10 @@
 import axios, { AxiosInstance } from 'axios'
 import { structuredPatch } from 'diff'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
-import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot } from './adapter.js'
-import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError } from './adapter.js'
+import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
+import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError, ReviewEventLookupError } from './adapter.js'
 import { createVcsClients, withCallLog } from './http-retry.js'
+import { AZURE_EVENT_KEYS, azureEventText, parseEventText, sameEvent } from './review-event.js'
 
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
 // size thresholds without adding review value (mirrors the context-fetch caps).
@@ -42,6 +43,14 @@ const MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+
 const isTextComment = (c: any): boolean => c.commentType === undefined || c.commentType === 'text' || c.commentType === 1
 const lowerId = (id: unknown): string[] => (typeof id === 'string' && id ? [id.toLowerCase()] : [])
 
+const THREAD_TYPE = 'CodeReviewThreadType'
+const strProp = (v: string) => ({ $type: 'System.String', $value: v })
+const prop = (t: any, name: string): string | undefined => {
+  const v = t?.properties?.[name]
+  const raw = v !== null && typeof v === 'object' ? v.$value : v
+  return raw === undefined || raw === null ? undefined : String(raw)
+}
+
 type AzureChangeType = 'add' | 'edit' | 'delete' | 'rename'
 
 interface AzureChange {
@@ -57,6 +66,13 @@ interface AzureCommitDiff {
   commonCommit?: string
   targetCommit: string
   changes: AzureChange[]
+}
+
+function isEventThread(t: any): boolean {
+  if (prop(t, AZURE_EVENT_KEYS.summary) !== undefined || prop(t, AZURE_EVENT_KEYS.number) !== undefined) return true
+  if (prop(t, THREAD_TYPE) !== 'AutoCompleteUpdate') return false
+  const root = (t.comments ?? []).find((c: any) => c.parentCommentId === 0)
+  return !!root && !isTextComment(root) && parseEventText(root.content ?? '') !== null
 }
 
 export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
@@ -338,7 +354,8 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     const repo = this.getRepoSlug()
     const [threadId, commentId] = rootId.split(':')
     const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`, { content: body, parentCommentId: Number(commentId), commentType: 1 })
-    return { id: String(data.id), authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? '' }
+    // A reply id is thread-local, but an edit needs the thread too.
+    return { id: String(data.id), editId: `${threadId}:${data.id}`, authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? '' }
   }
 
   async editComment(prId: string, commentId: string, body: string): Promise<void> {
@@ -359,6 +376,46 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     } catch (err: unknown) {
       console.warn(`  Summary thread ${threadId} could not be made non-blocking (${(err as Error)?.message})`)
     }
+  }
+
+  async postReviewEvent(prId: string, e: ReviewEvent, opts: { isAgent: (ids: readonly string[]) => boolean; dryRun: boolean }): Promise<ReviewEventResult> {
+    const text = azureEventText(e)
+    const summaryThread = e.summary.rootId.split(':')[0]
+    const c7 = e.head.slice(0, 7)
+    if (summaryThread) {
+      let threads: any[]
+      try {
+        threads = await this.fetchAllThreads(prId)
+      } catch (err: unknown) {
+        throw new ReviewEventLookupError((err as Error)?.message ?? 'lookup failed')
+      }
+      for (const t of threads) {
+        if (t.isDeleted || prop(t, THREAD_TYPE) !== 'AutoCompleteUpdate') continue
+        const root = (t.comments ?? []).find((c: any) => c.parentCommentId === 0)
+        if (!root || !opts.isAgent(lowerId(root.author?.id))) continue
+        const keyed = prop(t, AZURE_EVENT_KEYS.summary) !== undefined
+        const match = keyed
+          ? prop(t, AZURE_EVENT_KEYS.summary) === summaryThread && prop(t, AZURE_EVENT_KEYS.number) === String(e.n) && prop(t, AZURE_EVENT_KEYS.commit) === c7
+          : sameEvent(parseEventText(root.content ?? ''), e)
+        if (match) return { status: 'exists', id: String(t.id), text }
+      }
+    }
+    if (opts.dryRun) {
+      console.log(`  [dry-run] would post history event: ${text}`)
+      return { status: 'dry_run', text }
+    }
+    const repo = this.getRepoSlug()
+    // Dedup keys live in properties so a dropped details URL cannot hide an event.
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+      comments: [{ parentCommentId: 0, content: text, commentType: 3 }],
+      properties: {
+        [THREAD_TYPE]: strProp('AutoCompleteUpdate'),
+        [AZURE_EVENT_KEYS.summary]: strProp(summaryThread),
+        [AZURE_EVENT_KEYS.number]: strProp(String(e.n)),
+        [AZURE_EVENT_KEYS.commit]: strProp(c7),
+      },
+    })
+    return { status: 'posted', id: String(data.id), text }
   }
 
   mentionedIds(body: string): string[] {
@@ -454,7 +511,12 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return undefined
   }
 
+  // Only our own history-event threads are hidden; every other thread, typed or not, stays as it was.
   private async fetchThreads(prId: string): Promise<any[]> {
+    return (await this.fetchAllThreads(prId)).filter(t => !isEventThread(t))
+  }
+
+  private async fetchAllThreads(prId: string): Promise<any[]> {
     const repo = this.getRepoSlug()
     const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`)
     const threads = data.value ?? []
