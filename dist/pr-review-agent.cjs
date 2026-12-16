@@ -43445,6 +43445,8 @@ var AzureDevOpsAdapter = class {
   prHead = "";
   resolved = /* @__PURE__ */ new Map();
   agentAuthors = /* @__PURE__ */ new Map();
+  blockingRoots = /* @__PURE__ */ new Map();
+  unblocked = /* @__PURE__ */ new Set();
   configuredAgentId;
   async getPullRequestInfo(prId) {
     const repo = this.getRepoSlug();
@@ -43529,8 +43531,7 @@ var AzureDevOpsAdapter = class {
   async postComment(prId, body) {
     const repo = this.getRepoSlug();
     await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
-      comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
-      status: 1
+      comments: [{ parentCommentId: 0, content: body, commentType: 1 }]
     });
   }
   async getPreviousReviewComments(prId, probe) {
@@ -43616,6 +43617,8 @@ var AzureDevOpsAdapter = class {
       const root = live.find((c) => c.parentCommentId === 0);
       if (!root || !isMarked(root.content ?? "")) continue;
       const rootId = `${t.id}:${root.id}`;
+      if (blocksCompletion(t.status) && typeof t.threadContext?.filePath !== "string") this.blockingRoots.set(rootId, String(t.id));
+      else this.blockingRoots.delete(rootId);
       const liveIds = new Set(live.map((c) => c.id));
       const mark = (c, id, seq, parentId) => ({
         id,
@@ -43646,8 +43649,7 @@ var AzureDevOpsAdapter = class {
   async postTopLevelComment(prId, body) {
     const repo = this.getRepoSlug();
     const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
-      comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
-      status: 1
+      comments: [{ parentCommentId: 0, content: body, commentType: 1 }]
     });
     const c = data?.comments?.[0];
     if (data?.id === void 0 || c?.id === void 0) throw new Error("Azure created thread response had no comment");
@@ -43664,6 +43666,21 @@ var AzureDevOpsAdapter = class {
     const [threadId, id] = commentId.split(":");
     if (!id) throw new Error(`Azure comment id ${commentId} has no thread (expected "thread:comment")`);
     await this.client.patch(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments/${id}`, { content: body });
+  }
+  // A summary created Active by an older version would block "Check for comment resolution"; status 0 reads back as no status.
+  async unblockSummary(prId, rootId, dryRun2 = false) {
+    const threadId = this.blockingRoots.get(rootId);
+    if (threadId === void 0 || this.unblocked.has(rootId)) return;
+    if (dryRun2) {
+      console.log(`  [dry-run] would make summary thread ${threadId} non-blocking`);
+      return;
+    }
+    this.unblocked.add(rootId);
+    try {
+      await this.client.patch(`/repositories/${encodeURIComponent(this.getRepoSlug())}/pullRequests/${prId}/threads/${threadId}`, { status: 0 });
+    } catch (err) {
+      console.warn(`  Summary thread ${threadId} could not be made non-blocking (${err?.message})`);
+    }
   }
   mentionedIds(body) {
     const text = body.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
@@ -43868,6 +43885,9 @@ var AzureDevOpsAdapter = class {
     }
   }
 };
+function blocksCompletion(status) {
+  return status === "active" || status === "pending" || status === 1 || status === 6;
+}
 function stripRefsHeads(ref) {
   return (ref ?? "").replace(/^refs\/heads\//, "");
 }
@@ -49195,7 +49215,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs5.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.71";
+    if (true) return "0.0.72";
     return "unknown";
   }
 }
@@ -49207,7 +49227,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "14e5d09";
+    if (true) return "780265f";
     return "unknown";
   }
 }
@@ -52858,6 +52878,7 @@ var Engine = class {
       const view = compactView ? "compact" : "threads";
       console.log(`Continuing the ${view} view from the agent's summary (${this.continued === "flag_off" ? "ENABLE_INLINE_REVIEWS is off" : "INLINE_VIEW is not compact"}): REPLY_MODE=${replyModeFor(view, config.reply.mode)}, LOW threads ${config.review.inlineLowThreads ? "on" : "off"}, INLINE_HIDE=${config.review.inlineHide.join(",") || "none"}`);
     }
+    if (compactView && sel.kind === "found" && !sel.inherited && isTrusted(identity.ids, sel.comment.authorIds)) await this.adapter.unblockSummary?.(ctx.prId, sel.comment.id, ctx.dryRun);
     if (compactView) return this.loadCompact(ctx, deps, { identity, reg, threads, sel, head, head12 });
     const valid = sel.kind === "found" && sel.check === "valid" && sel.state ? sel : void 0;
     const state = valid?.state ?? { n: 0, commits: [] };
