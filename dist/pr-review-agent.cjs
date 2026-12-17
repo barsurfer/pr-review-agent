@@ -38487,11 +38487,11 @@ function normalizeURLForProtocolCheck(url2) {
 
 // node_modules/axios/lib/core/buildFullPath.js
 var malformedHttpProtocol = /^https?:(?!\/\/)/i;
-function redactFragment(fragment) {
-  if (!fragment) {
-    return fragment;
+function redactFragment(fragment2) {
+  if (!fragment2) {
+    return fragment2;
   }
-  return fragment.replace(/(^|&)([^=&]*=)?[^&]+/g, (match, separator, parameterName = "") => {
+  return fragment2.replace(/(^|&)([^=&]*=)?[^&]+/g, (match, separator, parameterName = "") => {
     return `${separator}${parameterName}${REDACTED}`;
   });
 }
@@ -42412,23 +42412,110 @@ var ID_SHAPES = [/^[0-9a-f]{24}$/, /^\d+:[0-9a-f-]{36}$/, /^[0-9a-f-]{36}$/];
 function isIdShaped(token) {
   return ID_SHAPES.some((re) => re.test(token));
 }
-function stripCode(body) {
-  return body.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
-}
-function mentionsAgent(body, agentIds, agentNames, syntax) {
-  if (syntax) {
-    if (syntax(body).some((id) => agentIds.has(id))) return true;
-  } else {
-    for (const m of body.matchAll(MENTION_TOKEN)) {
-      if (isIdShaped(m[1]) && agentIds.has(m[1])) return true;
+function stripFences(body, listMarkers = false) {
+  const opener = new RegExp(`^ {0,3}${listMarkers ? "(?:(?:[-*+]|\\d+[.)])[ \\t]+)?" : ""}(\`{3,}|~{3,})(.*)$`);
+  const lines = body.split("\n");
+  const out = [];
+  let fence;
+  lines.forEach((text, i) => {
+    if (!fence) {
+      const open = opener.exec(text);
+      if (!open || open[1][0] === "`" && open[2].includes("`")) {
+        out.push(text);
+        return;
+      }
+      fence = { char: open[1][0], len: open[1].length, line: i, kept: out.length };
+      out.push(" ");
+      return;
     }
-  }
-  const lower = body.toLowerCase();
-  for (const name of agentNames) {
-    if (name && mentionsName(lower, "@" + name)) return true;
-  }
-  return false;
+    const close = /^[ \t]*(`+|~+)[ \t\r]*$/.exec(text);
+    if (close && close[1][0] === fence.char && close[1].length >= fence.len) fence = void 0;
+  });
+  return (fence ? [...out.slice(0, fence.kept), ...lines.slice(fence.line)] : out).join("\n");
 }
+function stripQuoted(body) {
+  return stripFences(body.replace(/\r\n?/g, "\n")).replace(/^[ \t]*>.*$/gm, " ").replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, " code ");
+}
+var maskId = (s) => s.length > 8 ? `${s.slice(0, 4)}\u2026${s.slice(-4)}` : s;
+var maskIds = (ids) => ids.map(maskId).join(", ");
+var GUID_TEXT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var ID_IN_TEXT = new RegExp(`\\d+:${GUID_TEXT}|${GUID_TEXT}|(?<![0-9a-f])[0-9a-f]{24}(?![0-9a-f])`, "gi");
+function finishLine(line) {
+  return line.replace(ID_IN_TEXT, maskId).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/##(?=vso\[|\[)/gi, "## ");
+}
+var fragment = (t) => {
+  const clean2 = t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/##(?=vso\[|\[)/gi, "## ");
+  return clean2.length > FRAGMENT_WIDTH ? `${clean2.slice(0, FRAGMENT_WIDTH - 1)}\u2026` : clean2;
+};
+var ANGLE_MENTION = /@<([^<>\n]*)>/g;
+var WORD_MENTION = /(?<![\p{L}\p{N}_.])@[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu;
+var HTML_ANCHOR = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi;
+var TOKEN_CAP = 5;
+var REASON_CAP = 3;
+var FRAGMENT_WIDTH = 60;
+function mentionTokens(text, foundIds) {
+  const out = [];
+  for (const m of text.matchAll(MENTION_TOKEN)) if (isIdShaped(m[1].toLowerCase())) out.push(`@{${maskId(m[1])}}`);
+  let hidden2 = 0;
+  for (const m of text.matchAll(ANGLE_MENTION)) {
+    if (isIdShaped(m[1].trim().toLowerCase())) out.push(`@<${maskId(m[1].trim())}>`);
+    else if (looksLikeName(m[1])) out.push(`@<${m[1]}>`);
+    else hidden2++;
+  }
+  const others = [...text.matchAll(WORD_MENTION)].length + hidden2;
+  for (const id of foundIds) if (!out.some((t) => t.toLowerCase().includes(maskId(id).toLowerCase()))) out.push(`@<${maskId(id)}>`);
+  const shown = out.slice(0, TOKEN_CAP - (others > 0 ? 1 : 0)).map(fragment);
+  return others > 0 ? [...shown, `+${others} other mentions`] : shown;
+}
+var looksLikeName = (raw) => /^[\p{L}\p{N} ._-]{1,40}$/u.test(raw.trim()) || /^[^\s@<>"'=/:]+@[^\s@<>"'=/:]+$/.test(raw.trim());
+function withoutDataBraces(text) {
+  let out = text;
+  for (let i = 0; i < 5; i++) {
+    const next = out.replace(MENTION_TOKEN, (m, id) => isIdShaped(id.toLowerCase()) ? m : " ");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+function mentionVerdict(body, agentIds, agentNames2, syntax) {
+  const text = withoutDataBraces(stripQuoted(body));
+  const ids = (syntax ? syntax(text) : [...text.matchAll(MENTION_TOKEN)].map((m) => m[1]).filter((t) => isIdShaped(t.toLowerCase()))).map((i) => i.toLowerCase());
+  const typed = text.replace(HTML_ANCHOR, " ");
+  const tokens3 = mentionTokens(typed, ids);
+  const wanted = new Set([...agentIds].map((i) => i.toLowerCase()));
+  const hit = ids.find((id) => wanted.has(id));
+  if (hit) return { matched: true, by: "id", matchedWith: maskId(hit), tokens: tokens3, reason: `id ${maskId(hit)}` };
+  const lower = typed.toLowerCase();
+  const bracketed = [...lower.matchAll(ANGLE_MENTION)].map((m) => m[1].trim());
+  for (const name of agentNames2) {
+    if (name && (mentionsName(lower, "@" + name) || bracketed.includes(name))) return { matched: true, by: "name", matchedWith: fragment(name), tokens: tokens3, reason: `name "${fragment(name)}"` };
+  }
+  const reasons = ids.map((id) => `id ${maskId(id)} is not an agent id`);
+  const named = bracketed.filter((t) => !isIdShaped(t));
+  for (const t of named.filter(looksLikeName)) reasons.push(fragment(`${t} is not an agent name`));
+  const words2 = (lower.match(WORD_MENTION) ?? []).length + named.filter((t) => !looksLikeName(t)).length;
+  if (words2 > 0) reasons.push(words2 === 1 ? "1 @-word is not an agent name" : `${words2} @-words are not agent names`);
+  return { matched: false, tokens: tokens3, reason: reasons.length > 0 ? reasons.slice(0, REASON_CAP).join("; ") : "no mention token" };
+}
+function mentionsAgent(body, agentIds, agentNames2, syntax) {
+  return mentionVerdict(body, agentIds, agentNames2, syntax).matched;
+}
+var logMention = (line) => console.info(line);
+function mentionLine(scope, commentId, authorIds, v) {
+  const result = v.matched ? `match: ${v.by} ${v.by === "name" ? `"${v.matchedWith}"` : v.matchedWith}` : `no match (${v.reason})`;
+  return finishLine(`  Mention check [${fragment(scope)}] comment ${fragment(commentId)} by ${authorIds.length > 0 ? maskIds(authorIds.map(fragment)) : "unknown"}: tokens [${v.tokens.join(", ")}] -> ${result}`);
+}
+function identityLine(ids, names, source, postedBy) {
+  return finishLine(`  Mention identity: agent ids [${maskIds(ids)}], names [${names.map((n) => `"${fragment(n)}"`).join(", ")}] from ${source}${postedBy ? `; summary posted by ${postedBy.length > 0 ? maskIds(postedBy) : "unknown"}` : ""}`);
+}
+function mentionSummaryLines(observed) {
+  const withMention = observed.filter((o) => o.verdict.tokens.length > 0);
+  const lines = [finishLine(`  Mention check: ${withMention.length} unanswered comment(s) with a mention, ${withMention.filter((o) => o.verdict.matched).length} addressed to the agent`)];
+  const newest = withMention.reduce((best, o) => !best || o.createdOn.localeCompare(best.createdOn) > 0 || o.createdOn === best.createdOn && o.seq > best.seq ? o : best, void 0);
+  if (newest) lines.push(mentionLine(newest.scope, newest.commentId, newest.authorIds, newest.verdict));
+  return lines;
+}
+var logMentionSummary = (observed) => mentionSummaryLines(observed).forEach(logMention);
 function hasMentionShapedId(ids) {
   return ids.some((i) => /^[0-9a-f]{24}$/i.test(i) || /^[0-9]+:[0-9a-f-]{36}$/i.test(i));
 }
@@ -42437,15 +42524,16 @@ function mentionsName(lower, needle) {
   for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + 1)) {
     const before = at > 0 ? lower[at - 1] : void 0;
     const next = lower[at + needle.length];
-    if ((before === void 0 || !wordChar.test(before)) && (next === void 0 || !wordChar.test(next))) return true;
+    const dotted = next === "." && /[\p{L}\p{N}]/u.test(lower[at + needle.length + 1] ?? "");
+    if ((before === void 0 || !wordChar.test(before)) && (next === void 0 || !wordChar.test(next)) && !dotted) return true;
   }
   return false;
 }
-function decideDirectedElsewhere(body, agentIds, agentNames) {
+function decideDirectedElsewhere(body, agentIds, agentNames2) {
   if (agentIds.size === 0) return { drop: false };
-  const lead = stripCode(body).trim().match(LEADING_MENTION);
-  if (!lead || !isIdShaped(lead[1])) return { drop: false };
-  if (mentionsAgent(body, agentIds, agentNames)) return { drop: false };
+  const lead = stripQuoted(body).trim().match(LEADING_MENTION);
+  if (!lead || !isIdShaped(lead[1].toLowerCase())) return { drop: false };
+  if (mentionsAgent(body, agentIds, agentNames2)) return { drop: false };
   return { drop: true, matchedToken: lead[1] };
 }
 
@@ -43019,7 +43107,7 @@ var BitbucketAdapter = class {
     for (const r of replies) {
       const decision = decideDirectedElsewhere(r.body, ids, this.agentNames);
       if (decision.drop) {
-        console.log(`  Dropping reply ${r.id} by ${r.author} \u2014 @-directed elsewhere (matched @{${decision.matchedToken}})`);
+        console.log(`  Dropping reply ${r.id} by ${r.author} \u2014 @-directed elsewhere (matched @{${maskId((decision.matchedToken ?? "").toLowerCase())}})`);
         continue;
       }
       kept.push(r);
@@ -43458,8 +43546,8 @@ var DiffPageCapError = class extends Error {
 var COMMENT_CAP = 500;
 var rawSize = /* @__PURE__ */ new WeakMap();
 var GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-var MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, "gi");
-var MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, "gi");
+var MENTION_MARKDOWN = new RegExp(String.raw`@<\s*(${GUID})\s*>`, "gi");
+var MENTION_HTML = new RegExp(String.raw`data-vss-mention=["']version:\d+(?:\.\d+)?,(${GUID})["']`, "gi");
 var isTextComment = (c) => c.commentType === void 0 || c.commentType === "text" || c.commentType === 1;
 var lowerId = (id) => typeof id === "string" && id ? [id.toLowerCase()] : [];
 var THREAD_TYPE = "CodeReviewThreadType";
@@ -49561,7 +49649,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs6.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.75";
+    if (true) return "0.0.76";
     return "unknown";
   }
 }
@@ -49573,7 +49661,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "a6ba223";
+    if (true) return "cf52a7e";
     return "unknown";
   }
 }
@@ -50865,6 +50953,11 @@ function resolveIdentity(api, setting) {
   if (configured) return { status: "setting_only", ids: [configured, ...rest], names: [], agentId: configured, ...rest.length ? { previous: rest } : {} };
   return { status: "unavailable" };
 }
+function agentNames(ids, names, threads) {
+  const out = new Set(names);
+  for (const t of threads) for (const c of [t.root, ...t.comments]) if (c.author && isTrusted(ids, c.authorIds)) out.add(c.author.toLowerCase());
+  return [...out];
+}
 var isTrusted = (ids, authorIds) => {
   const trusted = new Set(ids);
   return authorIds.some((a) => trusted.has(norm(a)));
@@ -51688,7 +51781,7 @@ function targetOf(thread, summaryRootId) {
   if (summaryRootId !== void 0 && thread.root.id === summaryRootId) return "summary";
   return parseRootMarker(thread.root.body)?.id ?? null;
 }
-function threadView(thread, target, who, skipDirected = false, mentionOnly = false, syntax) {
+function threadView(thread, target, who, skipDirected = false, mentionOnly = false, syntax, observed) {
   const comments = [...thread.comments].sort((a, b) => a.seq - b.seq);
   const trusted = (c) => isTrusted(who.ids, c.authorIds);
   const byId2 = new Map([[thread.root.id, thread.root], ...comments.map((c) => [c.id, c])]);
@@ -51711,10 +51804,12 @@ function threadView(thread, target, who, skipDirected = false, mentionOnly = fal
   const questions = [];
   for (const c of comments) {
     if (trusted(c)) continue;
+    const verdict = mentionOnly ? mentionVerdict(c.body, ids, names, syntax) : void 0;
+    if (verdict && c.seq > covered) observed?.push({ scope: `${target} thread ${thread.root.id}`, commentId: c.id, seq: c.seq, createdOn: c.createdOn, authorIds: c.authorIds, verdict });
     if (skipDirected && decideDirectedElsewhere(c.body, ids, names).drop) continue;
     const parent = c.parentId ? byId2.get(c.parentId) : void 0;
     const toAgent = !mentionOnly && (parent ? trusted(parent) : false);
-    if (toAgent || mentionsAgent(c.body, ids, names, syntax)) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn });
+    if (toAgent || (verdict ?? mentionVerdict(c.body, ids, names, syntax)).matched) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn });
   }
   const anchor = thread.root.inline;
   const openedAt = parseRootMarker(thread.root.body)?.openedAt;
@@ -51959,6 +52054,7 @@ async function planReplies(input) {
   const plan = { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] };
   const views = [];
   const open = /* @__PURE__ */ new Set();
+  const observed = [];
   for (const t of input.threads) {
     const target = targetOf(t, input.summaryRootId);
     if (!target) continue;
@@ -51969,10 +52065,11 @@ async function planReplies(input) {
       plan.threadFull = true;
       continue;
     }
-    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax);
+    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax, observed);
     views.push(view);
     if (!t.resolved) open.add(target);
   }
+  if (input.mentionOnly) logMentionSummary(observed);
   const answerable = [];
   let summaryView;
   for (const v of views) {
@@ -52808,6 +52905,52 @@ function deltaLines(section) {
   }
   return out;
 }
+function sectionHunks(section) {
+  const hunks = [];
+  let cur;
+  let o = 0;
+  let n = 0;
+  for (const raw of section.split("\n")) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw);
+    if (h) {
+      o = Number(h[1]);
+      n = Number(h[2]);
+      cur = [];
+      hunks.push(cur);
+      continue;
+    }
+    if (!cur || raw.startsWith("\\")) continue;
+    const kind = raw.startsWith("-") ? "-" : raw.startsWith("+") ? "+" : " ";
+    cur.push({ kind, text: raw.slice(1).replace(/\s+/g, " ").trim(), o, n });
+    if (kind !== "+") o++;
+    if (kind !== "-") n++;
+  }
+  return hunks;
+}
+function reorderPositions(hunk, quote2, inWindow) {
+  const codeOf = (side) => {
+    const inBlock = /* @__PURE__ */ new Set();
+    let open = null;
+    for (const l of side) {
+      const r = scanBlocks2(l.text, open);
+      open = r.open;
+      if (r.startedIn || r.open !== null) inBlock.add(l);
+    }
+    return side.filter((l) => l.text !== "" && !COMMENT_START.test(l.text) && !inBlock.has(l));
+  };
+  const oldSide = codeOf(hunk.filter((l) => l.kind !== "+"));
+  const newSide = codeOf(hunk.filter((l) => l.kind !== "-"));
+  const tally = (ls) => ls.reduce((m, l) => m.set(l.text, (m.get(l.text) ?? 0) + 1), /* @__PURE__ */ new Map());
+  const [co, cn] = [tally(oldSide), tally(newSide)];
+  const posOf = (ls, key) => new Map(ls.map((l) => [l.text, l[key]]));
+  const [po, pn] = [posOf(oldSide, "o"), posOf(newSide, "n")];
+  const common = (ls) => ls.filter((l) => co.get(l.text) === 1 && cn.get(l.text) === 1 && inWindow(po.get(l.text), pn.get(l.text)));
+  const [oldC, newC] = [common(oldSide), common(newSide)];
+  const at = (ls) => ls.flatMap((l, i) => l.text === quote2 ? [i] : []);
+  const before = (ls, i) => ls.slice(0, i).map((l) => l.text).sort().join("\n");
+  const [oi, ni] = [at(oldC), at(newC)];
+  return oi.flatMap((i, t) => before(oldC, i) !== before(newC, ni[t]) ? [{ o: oldC[i].o, n: newC[ni[t]].n }] : []);
+}
 var COMMENT_START = /^(?:\/\/|\/\*|\*|#(?!(?:include|define|if|ifdef|ifndef|endif|else|elif|region|endregion|pragma)\b)|<!--|-->|--|'|REM\b|"""|''')/i;
 var BLOCKS = [["/*", "*/"], ["<!--", "-->"], ['"""', '"""'], ["'''", "'''"]];
 function scanBlocks2(text, open) {
@@ -52916,8 +53059,11 @@ function gateClaims(input) {
     const rowContext = prSection !== void 0 && mapped?.line !== void 0 ? headContext(prSection, `${mapped.line}-${mapped.end ?? mapped.line}`) : void 0;
     if (cross && input.prDiff !== void 0 && !rowContext) return fail("g2");
     const lines = deltaLines(cross ? evidenceSection : section);
-    if (lines.some((l) => l.sign === "-" && l.text === quote2) && lines.some((l) => l.sign === "+" && l.text === quote2)) return fail("g3");
+    const hunks = sectionHunks(cross ? evidenceSection : section);
+    const quoted = hunks.filter((h) => h.some((l) => l.text === quote2));
+    const reformatted = lines.some((l) => l.sign === "-" && l.text === quote2) && lines.some((l) => l.sign === "+" && l.text === quote2);
     if (cross) {
+      if (reformatted) return fail("g3");
       const same = lines.filter((l) => l.text === quote2);
       if (same.length === 0) return fail("g3");
       const all3 = everyLine();
@@ -52927,11 +53073,13 @@ function gateClaims(input) {
       const inBlock = blockCommentLines(evidenceSection);
       if (unmoved.every((l) => inBlock[l.sign].has(l.no))) return fail("g3", "comment");
     } else {
-      const hit = lines.some((l) => {
-        if (l.text !== quote2) return false;
-        const [from, to] = l.sign === "-" ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end];
-        return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX;
-      });
+      const newFrom = mapped?.line ?? range.start;
+      const newTo = mapped?.end ?? range.end;
+      const near = (v, from, to) => v >= from - NEAR_FIX && v <= to + NEAR_FIX;
+      const nearLine = (l) => l.kind === "-" ? near(l.o, range.start, range.end) : near(l.n, newFrom, newTo);
+      const reordered = (h) => reorderPositions(h, quote2, (o, n) => near(o, range.start, range.end) && near(n, newFrom, newTo)).length > 0;
+      if (reformatted && !quoted.some(reordered)) return fail("g3");
+      const hit = quoted.some(reordered) || hunks.some((h) => h.some((l) => l.kind !== " " && l.text === quote2 && nearLine(l)));
       if (!hit) return fail("g3");
     }
     const loc2 = mapped ? { file: mapped.file, ...mapped.line !== void 0 ? { line: mapped.line } : {}, g: mapped.g, mapped: true } : { file: row.file, line: range.start, g: 0, mapped: false };
@@ -53275,11 +53423,12 @@ ${args.diff}
 \`\`\``, threadBlock(args.view, args.head12)].join("\n\n");
   return { system: getReplyPrompt() + (config.review.compactCrossFileFixes ? COMPACT_OVERLAY_CROSS_FILE : COMPACT_OVERLAY), user, schema };
 }
+var LEADING_MENTIONS = /^(\s*(?:@<[^<>\n]*>|@\{[^{}\n]*\}|@\S+)[,:;]?)+/gm;
 var HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi;
-var ownWords = (body) => body.replace(HTML_MENTION, " ").replace(/\r\n/g, "\n").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " ");
+var ownWords = (body) => stripFences(body.replace(/\r\n?/g, "\n").replace(HTML_MENTION, " ").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " "), true);
 var norm2 = (s) => s.replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 var MAX_QUOTE_SENTENCES = 3;
-var paragraphPieces = (body) => ownWords(body).split(/\n[ \t]*\n/).map((p) => p.replace(/^(\s*@\S+)+/gm, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean)).filter((p) => p.length > 0);
+var paragraphPieces = (body) => ownWords(body).split(/\n[ \t]*\n/).map((p) => p.replace(LEADING_MENTIONS, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean)).filter((p) => p.length > 0);
 function matchQuote(body, quote2) {
   const bare = (s) => s.replace(/[.!?;]+$/, "").toLowerCase();
   const same = (s) => norm2(s).toLowerCase() === quote2.toLowerCase() || bare(norm2(s)) === bare(quote2);
@@ -53869,7 +54018,7 @@ var Engine = class {
       state,
       head: head2,
       head12,
-      who: { ids: identity.ids, names: identity.names },
+      who: { ids: identity.ids, names: agentNames(identity.ids, identity.names, threads) },
       ...sel.kind === "found" ? { summaryRootId: sel.comment.id } : {},
       history: valid ? parseHistory(valid.comment.body) : [],
       carry: { ...valid && !afterNotice ? { plain: carryNarrative(valid.comment.body) ?? void 0 } : {}, summaryOnly: rows?.summaryOnly ?? [], sections: valid && !afterNotice ? parseSectionBlocks(valid.comment.body) : [] },
@@ -54158,6 +54307,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     const cs = this.cs;
     const mode = replyModeFor(cs ? "compact" : "threads", config.reply.mode);
     if (mode === "off") return { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] };
+    if (mode === "mention") this.logMentionIdentity(cs ? s.threads.find((t) => t.root.id === s.summaryRootId)?.root.authorIds ?? [] : void 0);
     const maxSummary = cs && config.reply.maxComments > 0 ? config.reply.maxComments * Math.max(1, s.completed) : config.reply.maxComments;
     const plan = await planReplies({
       threads: s.threads,
@@ -54338,7 +54488,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       state,
       head: head2,
       head12,
-      who: { ids: identity.ids, names: identity.names },
+      who: { ids: identity.ids, names: agentNames(identity.ids, identity.names, threads) },
       ...summaryRootId ? { summaryRootId } : {},
       history: found ? parseCompactHistory(body) : [],
       carry: { summaryOnly: [], sections: [] },
@@ -54354,9 +54504,9 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     if (this.history.mode === "events" && this.s.history.length > 0) console.log(`  Review history: ${this.s.history.length} footer line(s) dropped (COMPACT_HISTORY=events)`);
     if (ctx.dryRun && replyModeFor("compact", config.reply.mode) === "mention") {
       const ids = new Set(identity.ids);
-      const names = new Set(identity.names);
+      const names = new Set(agentNames(identity.ids, identity.names, threads));
       for (const c of threads.find((t) => t.root.id === summaryRootId)?.comments ?? []) {
-        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names, this.mentionSyntax()) ? "yes" : "no"}`);
+        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionVerdict(c.body, ids, names, this.mentionSyntax()).matched ? "yes" : "no"}`);
       }
     }
     if (!forced(ctx) && valid && state.commits.includes(head12)) {
@@ -54393,6 +54543,12 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
   }
   mentionSyntax() {
     return this.adapter.mentionedIds ? (b) => this.adapter.mentionedIds(b) : void 0;
+  }
+  logMentionIdentity(postedBy) {
+    const { identity, who } = this.s;
+    const lookup = config.vcsProvider === "azure" ? "connectionData" : "adapter lookup";
+    const source = identity.status === "api" ? `${lookup}${identity.previous?.length ? " + AGENT_ACCOUNT_ID (previous ids)" : ""}` : "AGENT_ACCOUNT_ID";
+    logMention(identityLine(identity.ids, who.names, source, postedBy));
   }
   warnMentionIds(view, identity) {
     if (!this.mentionSyntax() && !hasMentionShapedId(identity.ids)) {
@@ -54836,7 +54992,14 @@ function questionsForAgent(ctx, replies) {
   }
   const ids = new Set(who.ids);
   const names = new Set(who.names);
-  const questions = replies.filter((r) => mentionsAgent(r.body, ids, names, syntax));
+  logMention(identityLine(who.ids, who.names, config.review.inlineAgentAccountId ? "AGENT_ACCOUNT_ID" : "agent comment authors"));
+  const observed = [];
+  const questions = replies.filter((r) => {
+    const verdict = mentionVerdict(r.body, ids, names, syntax);
+    observed.push({ scope: `classic reply to ${r.parentId}`, commentId: r.id, seq: 0, createdOn: r.createdOn, authorIds: r.authorId ? [r.authorId] : [], verdict });
+    return verdict.matched;
+  });
+  logMentionSummary(observed);
   const rest = replies.filter((r) => !questions.includes(r));
   if (rest.length > 0) {
     console.log(`  Skipped ${rest.length} reply(s) that don't @-mention the agent (REPLY_MODE=mention)`);
