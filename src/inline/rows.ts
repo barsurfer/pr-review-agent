@@ -8,7 +8,7 @@ const FID = 'F[1-9][0-9]{0,5}'
 
 // Titles come from a model and sit inside bold markup, so whitespace is flattened and ** removed to keep rows parseable.
 export function sanitizeTitle(t: string): string {
-  const flat = t.replace(/\s+/g, ' ').replace(/\*{2,}/g, '*').trim()
+  const flat = t.replace(/\u200b/g, '').replace(/\s+/g, ' ').replace(/\*{2,}/g, '*').trim()
   return flat.length > MAX_TITLE ? flat.slice(0, MAX_TITLE - 1).trimEnd() + '…' : flat
 }
 

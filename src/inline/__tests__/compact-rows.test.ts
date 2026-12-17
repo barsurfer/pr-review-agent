@@ -93,7 +93,8 @@ describe('Recorded lines', () => {
     const [d] = parseRecorded(`${line}\n\n${buildAnswerMarker('summary', '7')}`)
     expect(d.by).toBe('JaneDoe')
     expect(d.quote.length).toBeLessThanOrEqual(120)
-    expect(d.quote).not.toMatch(/["`\[\]]/)
+    expect(d.quote).toContain("a 'quoted'")
+    expect(d.quote).toContain('`code` [link]')
   })
 
   it('drops model lines that look like Recorded or ledger lines', () => {

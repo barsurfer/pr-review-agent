@@ -230,6 +230,19 @@ describe('compact on Azure DevOps', () => {
     expect(record().inline.compact.cross_file_fixes).toBe(true)
   })
 
+  it('a decision sentence with <=, [i] and _ is recorded intact and a rerun leaves the row unchanged', async () => {
+    const sentence = 'F3 is intended: n <= orders.length and arr[i]_x stay.'
+    await firstReview()
+    mention(sentence)
+    decisions = [{ id: 'F3', action: 'ignore', quote: sentence }]
+    await run()
+    expect(botComments()[0].content).toContain('"F3 is intended: n <= orders.length and arr\\[i\\]\\_x stay."')
+    expect(rowOf('F3').reason).toBe(sentence)
+    const before = body()
+    await run()
+    expect(body()).toBe(before)
+  })
+
   it('3: an upper-case GUID mention is answered, recorded with its comment id and refreshed; a rerun writes nothing', async () => {
     await firstReview()
     const q = mention('F3 is by design.', fake.bot.id.toUpperCase())

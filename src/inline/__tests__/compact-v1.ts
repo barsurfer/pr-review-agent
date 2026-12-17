@@ -1,4 +1,4 @@
-import { cleanName, cleanReason, isOpen, type Finding } from '../compact-rows.js'
+import { cleanName, isOpen, type Finding } from '../compact-rows.js'
 import { sanitizeTitle } from '../rows.js'
 import { withState } from '../state.js'
 import type { SummaryState } from '../types.js'
@@ -9,6 +9,8 @@ const ST_LETTER = { open: 'o', reopened: 'r', fixed: 'f', removed: 'x', ignored:
 
 const oneLine = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 const cut = (t: string, max: number): string => (t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t)
+// What v0.0.68 and earlier posted; the live cleanReason no longer strips these characters.
+const legacyReason = (t: string): string => cut(oneLine(t).replace(/[`*_[\]<>|"]/g, ''), 120).trim()
 const cleanFile = (f: string): string => oneLine(f).replace(/`/g, "'").replace(/\s·\s/g, ' ')
 const locText = (f: Finding): string => (f.file ? `${cleanFile(f.file)}${f.lines ? `:${f.lines}` : ''}` : '')
 
@@ -26,7 +28,7 @@ function statusText(f: Finding): string {
 export function detailOf(f: Finding): string {
   if (isOpen(f)) return f.body ? cut(oneLine(f.body), 400) : ''
   if (f.status === 'fixed') return f.evidence ? `Evidence: \`${cut(oneLine(f.evidence).replace(/`/g, ''), 160)}\`` : ''
-  if (f.status === 'ignored') return f.reason ? `Reason: "${cleanReason(f.reason)}"` : ''
+  if (f.status === 'ignored') return f.reason ? `Reason: "${legacyReason(f.reason)}"` : ''
   return ''
 }
 

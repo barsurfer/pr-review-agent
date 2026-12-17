@@ -406,6 +406,19 @@ describe('developer decisions in the summary thread', () => {
     expect(completeStructured.mock.calls.filter(c => c[2]?.properties?.through)).toHaveLength(1)
   })
 
+  it('a decision sentence with <=, [i] and _ is recorded intact and a rerun leaves the row unchanged', async () => {
+    const sentence = 'F3 is intended: n <= orders.length and arr[i]_x stay.'
+    await firstReview()
+    mention(summary().id, sentence)
+    replyWith('', [decide('F3', sentence)])
+    await run()
+    expect(answerBodies()[0]).toContain('"F3 is intended: n <= orders.length and arr\\[i\\]\\_x stay."')
+    expect(rowOf('F3').reason).toBe(sentence)
+    const before = summary().body
+    await run()
+    expect(summary().body).toBe(before)
+  })
+
   const replyCalls = (): number => completeStructured.mock.calls.filter(c => c[2]?.properties?.through).length
   const REPHRASE = 'I could not produce an answer to this. Please rephrase it or add detail, then mention me again.'
 
