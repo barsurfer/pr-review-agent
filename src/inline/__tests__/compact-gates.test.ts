@@ -4,7 +4,9 @@ import { describe, it, expect, vi } from 'vitest'
 vi.hoisted(() => { process.env.ANTHROPIC_API_KEY ??= 'test-key' })
 vi.mock('../../llm/provider.js', () => ({ createProvider: vi.fn() }))
 vi.mock('../../review/client.js', () => ({ getReplyPrompt: () => 'reply prompt' }))
-import { confirmBlock, foldRecorded, gateClaims, headContext, priorBlock } from '../compact.js'
+import { confirmBlock, foldRecorded, gateClaims, headContext, notInDelta, priorBlock } from '../compact.js'
+import { checkSinceFound, currentCode, invertSection, reportedAtHead, sinceFoundBlock, sinceFoundExcerpt, sinceFoundGate, sinceFoundWindows, stillPresent } from '../since-found.js'
+import { buildUnifiedFilePatch, PatchBoundError } from '../../vcs/unified-patch.js'
 import { answerText, composeAnswer, gateDecisions, runCompactSummaryReplies, sentences, type DecisionLog, type RawDecision } from '../compact-replies.js'
 import { createProvider } from '../../llm/provider.js'
 import { recordedLine, type Finding } from '../compact-rows.js'
@@ -963,5 +965,215 @@ describe('an answer that stays empty after the guard', () => {
     const out = await runCompactSummaryReplies({ apiKey: 'k', model: 'm', maxRetries: 0, diff: '', head12: BASE, view: view([q('10', 10, 'hello')]), findings: rows, isAgent: () => false })
     expect(complete).toHaveBeenCalledTimes(2)
     expect(out.guard.stripped).toHaveLength(1)
+  })
+})
+
+describe('since-found window', () => {
+  const FILE = 'src/order.ts'
+  const OPENED = 'aaaaaaaaaaaa'
+  const row = (over: Partial<Finding> = {}): Finding => ({ ...ROW, file: FILE, lines: '5', base: BASE, opened: OPENED, ...over })
+  const body = (n: number, over: Record<number, string> = {}): string[] => Array.from({ length: n }, (_, i) => over[i + 1] ?? `const step${i + 1} = run(${i + 1})`)
+  const text = (ls: string[]): string => `${ls.join('\n')}\n`
+  const SAVE = 'await save(user)'
+  const AUTH = 'await authorize(user)'
+  const patchOf = (found: string[], head: string[]): string => buildUnifiedFilePatch(FILE, FILE, text(found), text(head))
+  const check = (found: string[], head: string[], evidence: string, over: Partial<Finding> = {}, deltaDiff = '', candidates: Array<{ title: string; file?: string; lines?: string }> = []) =>
+    checkSinceFound({ deltaMap: parseDeltaMap(deltaDiff), row: row(over), evidence, patch: patchOf(found, head), headPath: FILE, headContent: text(head), candidates })
+
+  describe('invertSection', () => {
+    it('swaps signs, hunk ranges and paths', () => {
+      const patch = buildUnifiedFilePatch('src/a.ts', 'src/b.ts', 'one\ntwo\n', 'one\nthree\nfour\n')
+      expect(invertSection(patch)).toBe([
+        'diff --git a/src/b.ts b/src/a.ts', '--- a/src/b.ts', '+++ b/src/a.ts', '@@ -1,3 +1,2 @@', ' one', '+two', '-three', '-four', '',
+      ].join('\n'))
+    })
+
+    it('is its own inverse', () => {
+      const patch = buildUnifiedFilePatch('src/a.ts', 'src/a.ts', text(body(20)), text(body(20, { 5: 'x', 12: 'y' })))
+      expect(invertSection(invertSection(patch))).toBe(patch)
+    })
+  })
+
+  describe('notInDelta', () => {
+    const claim = { evidence: SAVE }
+    const other = section('src/other.ts', '@@ -1,1 +1,1 @@\n-a\n+b')
+
+    it('a row file the delta never touched is eligible', () => {
+      expect(notInDelta(claim, row(), other, BASE)).toEqual({ cross: false })
+    })
+
+    it('a quote that is no changed line of the row file section is eligible', () => {
+      expect(notInDelta(claim, row(), section(FILE, '@@ -30,1 +30,1 @@\n-old\n+const unrelated = compute(30)'), BASE)).toEqual({ cross: false })
+    })
+
+    it('a quote that is a changed line anywhere in the section is the delta\'s to judge', () => {
+      expect(notInDelta(claim, row(), section(FILE, `@@ -30,1 +30,1 @@\n-old\n+${SAVE}`), BASE)).toBeUndefined()
+      expect(notInDelta(claim, row(), section(FILE, `@@ -30,1 +30,1 @@\n-${SAVE}\n+x`), BASE)).toBeUndefined()
+      expect(notInDelta(claim, row(), section(FILE, `@@ -5,2 +5,2 @@\n-${SAVE}\n ${AUTH}\n+${SAVE}`), BASE)).toBeUndefined()
+    })
+
+    it('needs an open row with lines, the delta base and a long enough quote', () => {
+      expect(notInDelta(claim, row({ base: 'ffffffffffff' }), other, BASE)).toBeUndefined()
+      expect(notInDelta(claim, row({ lines: undefined }), other, BASE)).toBeUndefined()
+      expect(notInDelta(claim, row({ status: 'fixed' }), other, BASE)).toBeUndefined()
+      expect(notInDelta({ evidence: 'short' }, row(), other, BASE)).toBeUndefined()
+      expect(notInDelta(claim, undefined, other, BASE)).toBeUndefined()
+    })
+
+    it('an evidence file naming another file is cross-file, one that resolves nowhere is not eligible', () => {
+      expect(notInDelta({ ...claim, evidence_file: 'src/other.ts' }, row(), other, BASE)).toEqual({ cross: true })
+      expect(notInDelta({ ...claim, evidence_file: 'src/nowhere.ts' }, row(), other, BASE)).toBeUndefined()
+      expect(notInDelta({ ...claim, evidence_file: 'src/late.ts' }, row(), other, BASE, section('src/late.ts', '@@ -1,1 +1,1 @@\n-a\n+b'))).toEqual({ cross: true })
+      expect(notInDelta({ evidence: 'b', evidence_file: 'src/other.ts' }, row(), other, BASE)).toBeUndefined()
+      expect(notInDelta({ ...claim, evidence_file: FILE }, row(), other, BASE)).toBeUndefined()
+      expect(notInDelta({ ...claim, evidence_file: FILE }, row(), other, BASE, section(FILE, '@@ -1,1 +1,1 @@\n-a\n+b'))).toEqual({ cross: false })
+    })
+  })
+
+  describe('windows and the gate', () => {
+    const swapFound = body(40, { 5: SAVE, 6: AUTH })
+    const swapHead = body(40, { 5: AUTH, 6: SAVE })
+
+    it('the prod two-line swap: the row collapsed to one line round-trips and the reorder passes', () => {
+      const patch = patchOf(swapFound, swapHead)
+      const w = sinceFoundWindows(parseDeltaMap(''), row(), patch, FILE, 40)
+      expect(w).toMatchObject({ head: { start: 5, end: 5 } })
+      expect(check(swapFound, swapHead, SAVE)).toMatchObject({ status: 'ok' })
+    })
+
+    it('quoting either swapped line passes, whichever of them the diff keeps as context', () => {
+      for (const [first, second] of [[SAVE, AUTH], [AUTH, SAVE]]) {
+        const found = body(40, { 5: first, 6: second })
+        const head = body(40, { 5: second, 6: first })
+        for (const quote of [first, second]) expect(check(found, head, quote)).toMatchObject({ status: 'ok' })
+      }
+    })
+
+    it('an unchanged participant quote that is no longer at the window is not present', () => {
+      const found = body(40, { 5: SAVE, 6: AUTH })
+      const patch = patchOf(found, body(40, { 5: AUTH, 6: SAVE }))
+      const context = patch.split('\n').find(l => l.startsWith(' ') && (l.slice(1) === SAVE || l.slice(1) === AUTH))!.slice(1)
+      expect(stillPresent(patch, context, { start: 5, end: 5 }, text(body(40)))).toBe(false)
+      expect(stillPresent(patch, context, { start: 5, end: 5 }, text(body(40, { 5: AUTH, 6: SAVE })))).toBe(true)
+    })
+
+    it('a window outside the file or far wider than the judge is shown fails closed', () => {
+      const found = body(10, { 5: SAVE })
+      const head = body(10, { 5: 'await save(user, 1)' })
+      expect(check(found, head, 'await save(user, 1)', { lines: '5-10000000' })).toEqual({ status: 'ambiguous_map' })
+      expect(check(found, head, 'await save(user, 1)', { lines: '12' })).toEqual({ status: 'ambiguous_map' })
+      expect(check(body(300, { 5: SAVE }), body(300, { 5: 'await save(user, 1)' }), 'await save(user, 1)', { lines: '5-200' })).toEqual({ status: 'ambiguous_map' })
+    })
+
+    it('an edit too large to diff within the bound throws instead of stalling', () => {
+      const a = text(Array.from({ length: 6000 }, (_, i) => `old line ${i}`))
+      const b = text(Array.from({ length: 6000 }, (_, i) => `new line ${i}`))
+      expect(() => buildUnifiedFilePatch(FILE, FILE, a, b, undefined, { timeout: 2000, maxEditLength: 4000 })).toThrow(PatchBoundError)
+      expect(buildUnifiedFilePatch(FILE, FILE, 'a\n', 'b\n', undefined, { timeout: 2000, maxEditLength: 4000 })).toBe(buildUnifiedFilePatch(FILE, FILE, 'a\n', 'b\n'))
+    })
+
+    it('an edit 40 lines away from the finding changes nothing', () => {
+      expect(check(body(60, { 5: SAVE, 6: AUTH }), body(60, { 5: AUTH, 6: SAVE, 50: 'const far = away()' }), SAVE)).toMatchObject({ status: 'ok' })
+    })
+
+    it('a 30-line replacement around the finding is ambiguous', () => {
+      const head = body(60, Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i + 5, `const replaced${i} = fresh(${i})`])))
+      expect(check(body(60), head, 'const replaced2 = fresh(2)', { lines: '5-7' })).toEqual({ status: 'ambiguous_map' })
+    })
+
+    it('one line replaced by five fails closed', () => {
+      const head = [...body(40).slice(0, 4), ...Array.from({ length: 5 }, (_, i) => `const grown${i} = built(${i})`), ...body(40).slice(5)]
+      expect(check(body(40), head, 'const grown0 = built(0)')).toEqual({ status: 'ambiguous_map' })
+    })
+
+    it('a quote unchanged since the finding is g3', () => {
+      expect(check(swapFound, swapHead, 'const step20 = run(20)')).toEqual({ status: 'g3' })
+    })
+
+    it('identical content has no patch to gate', () => {
+      expect(buildUnifiedFilePatch(FILE, FILE, text(body(10)), text(body(10)))).toBe('')
+      expect(gateClaims({ claims: [{ id: 'F1', evidence: SAVE }], rows: new Map([['F1', row()]]), deltaDiff: '', deltaBase: OPENED, candidates: [] })[0].reason).toBe('g2')
+    })
+
+    it('a new comment line in the window passes the same rule as on the delta', () => {
+      const head = body(40, { 5: '// guard: validate cfg before use' })
+      expect(check(body(40), head, '// guard: validate cfg before use')).toMatchObject({ status: 'ok' })
+    })
+
+    it('a quote that occurs three times with one copy changed in the window passes; an opposite-sign copy elsewhere is a reformat', () => {
+      const dup = 'return normalize(payload)'
+      const found = body(40, { 5: dup, 20: dup, 30: dup })
+      expect(check(found, body(40, { 20: dup, 30: dup, 5: 'return guarded(payload)' }), 'return guarded(payload)')).toMatchObject({ status: 'ok' })
+      expect(check(found, body(40, { 5: dup, 20: dup, 30: 'const added = other(1)', 31: dup }), dup, { lines: '30' })).not.toMatchObject({ status: 'ok' })
+    })
+
+    it('a re-report matching the real head window is g4 even when the round-tripped location is clean', () => {
+      const found = body(40, { 5: SAVE })
+      const head = body(40, { 5: 'await save(user, { retry: true })' })
+      expect(check(found, head, 'await save(user, { retry: true })')).toMatchObject({ status: 'ok' })
+      const again = [{ title: 'Null dereference', file: FILE, lines: '5' }]
+      expect(check(found, head, 'await save(user, { retry: true })', {}, '', again)).toEqual({ status: 'g4' })
+      const rowAt = row({ title: 'Save runs before authorize in the handler' })
+      const off = { title: 'Save runs before authorization in handler', file: FILE, lines: '15' }
+      expect(sinceFoundGate(rowAt, SAVE, patchOf(found, head), { start: 2, end: 2 }, [off]).reason).not.toBe('g4')
+      expect(reportedAtHead(rowAt, { file: FILE, line: 5, g: 0 }, [off])).toBe(true)
+    })
+  })
+
+  describe('still present', () => {
+    const present = (patchText: string, evidence: string, head: string[], at = { start: 5, end: 5 }) => stillPresent(patchText, evidence, at, text(head))
+
+    it('an added quote that is still the head line passes', () => {
+      expect(present(patchOf(body(40), body(40, { 5: SAVE })), SAVE, body(40, { 5: SAVE }))).toBe(true)
+    })
+
+    it('a removed quote is gone only when no copy sits within three lines of the window', () => {
+      const found = body(40, { 5: SAVE })
+      expect(present(patchOf(found, body(40)), SAVE, body(40))).toBe(true)
+      expect(present(patchOf(found, body(40)), SAVE, body(40, { 7: SAVE }))).toBe(false)
+      expect(present(patchOf(found, body(40)), SAVE, body(40, { 12: SAVE }))).toBe(true)
+    })
+
+    it('a reorder whose addition lands outside the window is a move, however the removal reads', () => {
+      const found = body(40, { 10: SAVE })
+      const head = body(40, { 14: SAVE })
+      expect(present(patchOf(found, head), SAVE, head, { start: 10, end: 10 })).toBe(false)
+    })
+
+    it('a quote that is not in the patch is not present', () => {
+      expect(present(patchOf(body(40), body(40, { 5: 'x' })), SAVE, body(40))).toBe(false)
+    })
+  })
+
+  describe('block', () => {
+    it('keeps the heading the judge prompt names and shows the window and the current code', () => {
+      const found = body(40, { 5: SAVE, 6: AUTH })
+      const head = body(40, { 5: AUTH, 6: SAVE })
+      const checked = check(found, head, SAVE)
+      const block = sinceFoundBlock([{ row: row({ title: 'Save before authorize', body: 'Order matters.' }), evidence: SAVE, found: 'aaaaaaaaaaaa', head: 'bbbbbbbbbbbb', excerpt: checked.excerpt!, code: checked.code! }])
+      expect(block.startsWith('## Fixed Claims to Confirm\n')).toBe(true)
+      expect(block).toContain('### F1 · HIGH · src/order.ts:5 (as of aaaaaaa)')
+      expect(block).toContain('Changes since the finding was raised (aaaaaaa..bbbbbbb):')
+      expect(block).toContain('Current code at the finding, line number then code:')
+      expect(block).toContain(`6 ${SAVE}`)
+    })
+
+    it('the window comes first: a long line before it cannot crowd it out, and a window that does not fit is too_large', () => {
+      const content = body(40, { 9: 'x'.repeat(3900), 10: 'const target = here()' })
+      const code = currentCode(text(content), { start: 10, end: 10 })!
+      expect(code).toContain('10 const target = here()')
+      expect(code.length).toBeLessThanOrEqual(4000)
+      expect(currentCode(text(body(40, { 10: 'y'.repeat(4100) })), { start: 10, end: 10 })).toBeUndefined()
+      const found = body(40, { 10: 'const target = old()' })
+      const head = body(40, { 10: 'y'.repeat(4100) })
+      expect(check(found, head, 'y'.repeat(4100), { lines: '10' })).toEqual({ status: 'too_large' })
+    })
+
+    it('hunks beyond twenty thousand characters are not sent', () => {
+      const long = Array.from({ length: 400 }, (_, i) => `const value${i} = '${'x'.repeat(60)}${i}'`)
+      const head = long.map((l, i) => (i % 2 === 0 ? `${l} // changed` : l))
+      expect(sinceFoundExcerpt(patchOf(long, head), { start: 200, end: 200 }, { start: 200, end: 200 })).toBeUndefined()
+      expect(sinceFoundExcerpt(patchOf(body(40), body(40, { 5: 'x' })), { start: 5, end: 5 }, { start: 5, end: 5 })).toContain('@@')
+    })
   })
 })

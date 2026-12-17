@@ -508,6 +508,61 @@ describe('an unconfirmed fixed claim', () => {
   })
 })
 
+describe('a since-found claim and fix regeneration', () => {
+  const HEAD_C = 'c'.repeat(12) + '0'.repeat(28)
+  const QUOTE = 'pool.release(client)'
+  const lines = (over: Record<number, string> = {}): string => `${Array.from({ length: 40 }, (_, i) => over[i + 1] ?? `const one_${i + 1} = ${i + 1}`).join('\n')}\n`
+  const toThird = async (hook = true): Promise<void> => {
+    const raw = fake.raw as any
+    if (hook) raw.ancestorCommit = vi.fn(async () => 'a'.repeat(40))
+    raw.getFileContentOptional = vi.fn(async (_path: string, ref: string) => (ref === HEAD_C ? lines({ 5: QUOTE }) : lines()))
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = []
+    await run()
+    push(HEAD_C)
+    fake.hooks.commitDiff = base => (base === HEAD_B.slice(0, 12) ? delta('src/one.ts', 30, 'const far = away()') : delta('src/three.ts', 15, 'x'))
+    claims = [{ id: 'F1', status: 'fixed', evidence: QUOTE }]
+    regenReply = ids => ids.map(id => ({ id, proposal: 'pool.close()' }))
+  }
+
+  it('a confirmed claim closes the row, so nothing is skipped or regenerated for it', async () => {
+    await toThird()
+    await run()
+    expect(rowOf('F1').status).toBe('fixed')
+    expect(record().inline.compact.fixed_claims[0]).toMatchObject({ reason: 'ok', window: 'since_found' })
+    expect(record().inline.compact.regen_skipped).toBeUndefined()
+    expect(regenSeen.flatMap(r => r.ids)).not.toContain('F1')
+  })
+
+  it('a widen failure leaves the same regen_skipped as a run without the hook', async () => {
+    await toThird(false)
+    await run()
+    const without = { skipped: record().inline.compact.regen_skipped, seen: regenSeen.map(r => r.ids) }
+    expect(without.skipped).toEqual(['F1'])
+    fake = makeFake()
+    fake.hooks.diff = DIFF
+    fake.hooks.files = FILES
+    regenSeen.length = 0
+    await toThird()
+    ;(fake.raw as any).ancestorCommit = vi.fn(async () => null)
+    await run()
+    expect({ skipped: record().inline.compact.regen_skipped, seen: regenSeen.map(r => r.ids) }).toEqual(without)
+    expect(record().inline.compact.fixed_claims[0]).toMatchObject({ window: 'delta', widen: { status: 'found_unreachable' } })
+  })
+
+  it('judge_not_fixed regenerates like the delta path', async () => {
+    await toThird()
+    verdicts = { F1: 'not_fixed' }
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(record().inline.compact.fixed_claims[0]).toMatchObject({ reason: 'judge_not_fixed', window: 'since_found' })
+    expect(record().inline.compact.regen_skipped).toBeUndefined()
+    expect(regenSeen.map(r => r.ids)).toEqual([['F1']])
+  })
+})
+
 describe('where fixes are never drawn', () => {
   it('a fixed row and an ignored row carry no block, and rows past the cap never got one', async () => {
     const many: F[] = Array.from({ length: 22 }, (_, i) => ({ severity: 'MEDIUM', title: `Problem ${i + 1} in the code`, file: PATHS[i % 3], lines: String(10 + i), body: `Body ${i + 1}.` }))

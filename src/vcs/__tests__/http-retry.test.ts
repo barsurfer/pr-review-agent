@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { AxiosInstance } from 'axios'
-import { withRetry, withCallLog, retryDelayMs, describeHttpError, MAX_RETRIES, RETRY_BUDGET_MS, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS, FOUND_FILE_RETRY_BUDGET_MS } from '../http-retry.js'
+import { createVcsClients, withRetry, withCallLog, retryDelayMs, describeHttpError, MAX_RETRIES, RETRY_BUDGET_MS, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS, FOUND_FILE_RETRY_BUDGET_MS } from '../http-retry.js'
 
 const httpError = (status: number, headers: Record<string, string> = {}, method = 'get', url = '/repositories/ws/repo/src/abc/file.md?x=1') =>
   Object.assign(new Error(`Request failed with status code ${status}`), { config: { method, url }, response: { status, headers } })
@@ -119,6 +119,18 @@ describe('withRetry budget', () => {
     expect(sleep.mock.calls).toEqual([[3000], [24_000]])
     await expect(required.get('/required')).rejects.toThrow('429')
     expect(sleep.mock.calls).toEqual([[3000], [24_000], [3000], [24_000], [96_000]])
+  })
+
+  it('createVcsClients gives since-found reads their own bounded budget', async () => {
+    const raw = { get: vi.fn() }
+    const sleep = vi.fn(async (_ms: number) => {})
+    const clients = createVcsClients(raw, 'bitbucket', { sleep })
+    expect(clients.sinceFound).not.toBe(clients.required)
+    raw.get.mockRejectedValue(httpError(429))
+    await expect(clients.sinceFound.get('/read')).rejects.toThrow('429')
+    expect(sleep).toHaveBeenCalledTimes(2)
+    await expect(clients.required.get('/write')).rejects.toThrow('429')
+    expect(sleep).toHaveBeenCalledTimes(5)
   })
 
   it('gives a fresh client a fresh budget', async () => {

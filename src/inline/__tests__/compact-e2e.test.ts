@@ -322,7 +322,7 @@ describe('fixed: reviewer claim, gates and judge', () => {
     claimF1()
     await run()
     expect(rowOf('F1').status).toBe('open')
-    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2' }])
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2', window: 'delta', widen: { status: 'same_window', found: HEAD12, delta_reason: 'g2' } }])
   })
 
   it('evidence five lines away stays open (G3)', async () => {
@@ -1758,7 +1758,7 @@ describe('fixed across files', () => {
     await claimsFixture()
     await run()
     expect(rowOf('F1').status).toBe('open')
-    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2' }])
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2', window: 'delta', widen: { status: 'same_window', found: HEAD12, delta_reason: 'g2' } }])
     expect(record().inline.compact).not.toHaveProperty('cross_file_fixes')
     const [reviewer] = reviewerCalls()
     expect(reviewer[0].endsWith(PRIOR_STATUS_ADDON)).toBe(true)
@@ -2099,5 +2099,521 @@ describe('answers against a summary that may not land', () => {
     expect(a).toContain('The null check is still missing.')
     expect(a).toContain('F2 is still open. An open finding closes when a later review confirms a fix, or when you mention me with one plain sentence such as "F2 is intended because …".')
     expect(record().inline.compact.reply_guard).toMatchObject({ stripped: [{ ids: ['F2'], claim: 'withdrawn', action: true }], state_ids: ['F2'], outcome: [] })
+  })
+})
+
+describe('since-found re-check of fixed claims', () => {
+  const SAVE = 'await save(user)'
+  const AUTH = 'await authorize(user)'
+  const lines = (over: Record<number, string> = {}, n = 40): string => `${Array.from({ length: n }, (_, i) => over[i + 1] ?? `const one_${i + 1} = ${i + 1}`).join('\n')}\n`
+  const SWAP_DELTA = ['diff --git a/src/one.ts b/src/one.ts', 'index 1111111..2222222 100644', '--- a/src/one.ts', '+++ b/src/one.ts', '@@ -5,2 +5,2 @@', `-${SAVE}`, ` ${AUTH}`, `+${SAVE}`, ''].join('\n')
+  const OTHER_DELTA = delta('src/three.ts', 15, 'const unrelated = compute()')
+  const contents: Record<string, string> = {}
+  const raw = (): any => fake.raw
+  const ancestor = (): ReturnType<typeof vi.fn> => raw().ancestorCommit
+  const fetches = (): number => raw().getFileContentOptional.mock.calls.length
+  const logged = (text: string): boolean => vi.mocked(console.log).mock.calls.some(c => String(c[0]).includes(text))
+  const sinceFoundCalls = () => confirmOnlyCalls().filter(c => String(c[1]).includes('Changes since the finding was raised'))
+  const widenOf = (id = 'F1') => record().inline.compact.fixed_claims.find((c: { id: string }) => c.id === id)
+
+  const stub = (): void => {
+    raw().ancestorCommit = vi.fn(async () => HEAD)
+    raw().getFileContentOptional = vi.fn(async (path: string, ref: string) => {
+      const c = contents[`${path}@${ref}`]
+      if (c === undefined) throw httpErr(404)
+      return c
+    })
+  }
+  const swap = (): void => {
+    contents[`src/one.ts@${HEAD}`] = lines({ 5: SAVE, 6: AUTH })
+    contents[`src/one.ts@${HEAD_C}`] = lines({ 5: AUTH, 6: SAVE })
+  }
+  const toThird = async (): Promise<void> => {
+    stub()
+    swap()
+    await firstReview()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => SWAP_DELTA
+    claims = [{ id: 'F1', status: 'still_open', evidence: '' }]
+    await run()
+    push(HEAD_C)
+    fake.hooks.commitDiff = base => (base === B12 ? OTHER_DELTA : SWAP_DELTA)
+    completeStructured.mockClear()
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }]
+  }
+  beforeEach(() => { for (const k of Object.keys(contents)) delete contents[k] })
+
+  it('the prod two-line swap: F1 stays open in review 2 and is closed in review 3 by the found..head window', async () => {
+    await toThird()
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', closed: 3, evidence: SAVE, opened: HEAD12 })
+    expect(ancestor().mock.calls).toEqual([[HEAD12, HEAD_C], [B12, HEAD_C]])
+    expect(raw().getFileContentOptional.mock.calls).toEqual([['src/one.ts', HEAD], ['src/one.ts', HEAD_C]])
+    expect(raw().getFileContent).not.toHaveBeenCalled()
+    expect(confirmOnlyCalls()).toHaveLength(1)
+    const [system, user, schema] = confirmOnlyCalls()[0]
+    expect(system.endsWith(JUDGE_CROSS_FILE_CLAIMS)).toBe(false)
+    expect(user).toContain('## Fixed Claims to Confirm')
+    expect(user).toContain(`Changes since the finding was raised (${HEAD12.slice(0, 7)}..${C12.slice(0, 7)}):`)
+    expect(user).toContain(`6 ${SAVE}`)
+    expect(schema.properties.fixed_confirmations.items.properties.id.enum).toEqual(['F1'])
+    const c = record().inline.compact
+    expect(c.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', window: 'since_found', widen: { status: 'ok', found: HEAD12, delta_reason: 'g2' } }])
+    expect(c.fixed_widen).toEqual({ eligible: 1, tried: 1, gate_ok: 1, confirmed: 1, capped: 0 })
+    expect(c.fixed_confirm_since_found).toMatchObject({ status: 'succeeded', model: 'claude-haiku-5-5', claims: 1, tokens: { input: 100, output: 50 } })
+    expect(c).not.toHaveProperty('fixed_confirm')
+    expect(c.rows).toEqual({ open: 2, fixed: 1, ignored: 0 })
+    expect(logged(`Fixed claim F1: not in the delta (g2) - since-found ${HEAD12.slice(0, 7)}..${C12.slice(0, 7)} in src/one.ts: ok`)).toBe(true)
+  })
+
+  it('the closed row costs the history and the ledger exactly what a delta close does', async () => {
+    await toThird()
+    await run()
+    const body = summary().body
+    expect(body).toContain(`- Review 3 · ${C12.slice(0, 7)} · no new findings · 1 fixed · 2 open`)
+    expect(body).toContain(' i=3 ')
+    expect(body).toContain(` · fixed in review 3: \`${SAVE}\``)
+    expect(verifyAny(body, ME)).not.toBeNull()
+  })
+
+  it('a compliant still_open costs nothing: no claim, no fetch, no second call', async () => {
+    await toThird()
+    claims = [{ id: 'F1', status: 'still_open', evidence: '' }]
+    await run()
+    expect(ancestor()).not.toHaveBeenCalled()
+    expect(fetches()).toBe(0)
+    expect(confirmOnlyCalls()).toHaveLength(0)
+    expect(rowOf('F1').status).toBe('open')
+    expect(record().inline.compact.fixed_claims).toEqual([])
+    expect(record().inline.compact).not.toHaveProperty('fixed_widen')
+  })
+
+  it('a later review that claims the closed row again makes no claim of its own and the state verifies', async () => {
+    await toThird()
+    await run()
+    push('d'.repeat(12) + '0'.repeat(28))
+    fake.hooks.commitDiff = () => OTHER_DELTA
+    ancestor().mockClear()
+    await run()
+    expect(ancestor()).not.toHaveBeenCalled()
+    expect(rowOf('F1').status).toBe('fixed')
+    expect(record().inline.compact.fixed_claims).toEqual([])
+    expect(verifyAny(summary().body, ME)).not.toBeNull()
+  })
+
+  it('a 30-line replacement around the finding fails closed with ambiguous_map', async () => {
+    await toThird()
+    contents[`src/one.ts@${HEAD_C}`] = lines(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i + 5, `const replaced_${i} = fresh(${i})`])), 60)
+    contents[`src/one.ts@${HEAD}`] = lines({}, 60)
+    claims = [{ id: 'F1', status: 'fixed', evidence: 'const replaced_2 = fresh(2)' }]
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(widenOf()).toEqual({ id: 'F1', accepted: false, reason: 'g2', window: 'delta', widen: { status: 'ambiguous_map', found: HEAD12, delta_reason: 'g2' } })
+    expect(confirmOnlyCalls()).toHaveLength(0)
+  })
+
+  describe('statuses that end before a second call', () => {
+    const outcome = async (setup: () => void | Promise<void>, status: string, fetched = 0, found: string | null = HEAD12): Promise<void> => {
+      await toThird()
+      await setup()
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(widenOf()).toEqual({ id: 'F1', accepted: false, reason: 'g2', window: 'delta', widen: { status, ...(found ? { found } : {}), delta_reason: 'g2' } })
+      expect(confirmOnlyCalls()).toHaveLength(0)
+      expect(record().inline.compact).not.toHaveProperty('fixed_confirm_since_found')
+      expect(fetches()).toBe(fetched)
+    }
+
+    it('found_unreachable: the found commit is not an ancestor, so no content is read', async () => {
+      await outcome(() => { ancestor().mockResolvedValue(null) }, 'found_unreachable')
+    })
+
+    it('fetch_failed on the ancestry check and on a content read, and the run goes on', async () => {
+      await outcome(() => { ancestor().mockRejectedValue(httpErr(500)) }, 'fetch_failed')
+      expect(logged('in src/one.ts: fetch_failed (HTTP 500)')).toBe(true)
+      expect(record().inline.outcome).toBe('written')
+      resetWorld()
+      await outcome(() => { raw().getFileContentOptional.mockImplementation(async () => { throw httpErr(503) }) }, 'fetch_failed', 1)
+    })
+
+    it('no_file_at_found and no_file_at_head on a 404', async () => {
+      await outcome(() => { delete contents[`src/one.ts@${HEAD}`] }, 'no_file_at_found', 1)
+      resetWorld()
+      await outcome(() => { delete contents[`src/one.ts@${HEAD_C}`] }, 'no_file_at_head', 2)
+    })
+
+    it('too_large and binary content is never diffed', async () => {
+      await outcome(() => { contents[`src/one.ts@${HEAD_C}`] = 'x'.repeat(400_001) }, 'too_large', 2)
+      resetWorld()
+      await outcome(() => { contents[`src/one.ts@${HEAD_C}`] = `a\0b\n${lines({ 5: AUTH, 6: SAVE })}` }, 'binary', 2)
+    })
+
+    it('too_large: a rewrite too big to diff within the bound is never gated', async () => {
+      const big = (tag: string): string => `${Array.from({ length: 6000 }, (_, i) => `${tag} line ${i}`).join('\n')}\n`
+      await outcome(() => { contents[`src/one.ts@${HEAD}`] = big('old'); contents[`src/one.ts@${HEAD_C}`] = big('new') }, 'too_large', 2)
+    })
+
+    it('a reverted file has no patch left to gate', async () => {
+      await outcome(() => { contents[`src/one.ts@${HEAD_C}`] = contents[`src/one.ts@${HEAD}`] }, 'g2', 2)
+    })
+
+    it('a file edited elsewhere but not at the quote is g3', async () => {
+      await outcome(() => { contents[`src/one.ts@${HEAD_C}`] = lines({ 5: SAVE, 6: AUTH, 30: 'const far = away()' }) }, 'g3', 2)
+    })
+
+    it('not_present when the quote was removed but is still there within three lines', async () => {
+      await outcome(() => {
+        contents[`src/one.ts@${HEAD}`] = lines({ 5: SAVE, 7: SAVE })
+        contents[`src/one.ts@${HEAD_C}`] = lines({ 7: SAVE })
+        claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }]
+      }, 'not_present', 2)
+    })
+
+    it('no_judge: without a judge model nothing is fetched', async () => {
+      await outcome(() => { cfg.judge.model = '' }, 'no_judge')
+    })
+
+    it('unsupported: an adapter without ancestorCommit', async () => {
+      await outcome(() => { delete raw().ancestorCommit }, 'unsupported')
+    })
+
+    it('excluded: the row file now matches the delta exclusion patterns', async () => {
+      try {
+        await outcome(() => { cfg.diffExcludePatterns = ['one.ts'] }, 'excluded')
+      } finally {
+        cfg.diffExcludePatterns = []
+      }
+    })
+
+    it('no_found_commit: a summary row without its found commit', async () => {
+      await outcome(() => {
+        const split = splitAnyState(fake.comments[0].body)!
+        if (split.version !== 2) throw new Error('expected v2')
+        const { sig: _sig, form, o: _o, ...fields } = split.state
+        fake.comments[0].body = withStateV2(split.above, fields, ME, form)
+      }, 'no_found_commit', 0, null)
+    })
+
+    it('same_window: the found commit is the delta base', async () => {
+      stub()
+      swap()
+      await firstReview()
+      push(HEAD_B)
+      fake.hooks.commitDiff = () => OTHER_DELTA
+      found = []
+      claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }]
+      await run()
+      expect(widenOf()).toEqual({ id: 'F1', accepted: false, reason: 'g2', window: 'delta', widen: { status: 'same_window', found: HEAD12, delta_reason: 'g2' } })
+      expect(ancestor()).not.toHaveBeenCalled()
+      expect(fetches()).toBe(0)
+    })
+
+    it('cross_file: evidence in another file of the delta that does not hold the quote', async () => {
+      await toThird()
+      cfg.review.compactCrossFileFixes = true
+      claims = [{ id: 'F1', status: 'fixed', evidence: 'const nothing = here(1)', evidence_file: 'src/three.ts' }]
+      await run()
+      expect(widenOf()).toEqual({ id: 'F1', accepted: false, reason: 'g3', evidence_file: 'src/three.ts', window: 'delta', widen: { status: 'cross_file', found: HEAD12, delta_reason: 'g3' } })
+      expect(ancestor()).not.toHaveBeenCalled()
+      expect(fetches()).toBe(0)
+    })
+
+    it('G1: a forced re-review gates no claim, so nothing is widened', async () => {
+      await toThird()
+      await run('re-review')
+      expect(ancestor()).not.toHaveBeenCalled()
+      expect(fetches()).toBe(0)
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact).not.toHaveProperty('fixed_widen')
+    })
+
+    it('not_open: a row whose file the delta deleted is closed as code removed before any widening', async () => {
+      await toThird()
+      found = [RACE]
+      fake.hooks.commitDiff = base => (base === B12 ? ['diff --git a/src/one.ts b/src/one.ts', 'deleted file mode 100644', 'index 1111111..0000000', '--- a/src/one.ts', '+++ /dev/null', '@@ -1,2 +0,0 @@', '-a', '-b', ''].join('\n') : SWAP_DELTA)
+      fake.hooks.diff = DIFF.split(/(?=^diff --git )/m).filter(s => !s.includes('src/one.ts')).join('')
+      await run()
+      expect(rowOf('F1').status).toBe('removed')
+      expect(widenOf()).toMatchObject({ window: 'delta', widen: { status: 'not_open' } })
+      expect(fetches()).toBe(0)
+    })
+
+    it('reopened: a row a developer reopened is not widened', async () => {
+      stub()
+      swap()
+      await firstReview()
+      push(HEAD_B)
+      found = []
+      claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+      await run()
+      mention(summary().id, 'F1 still applies.')
+      replyWith('', [decide('F1', 'F1 still applies.', { action: 'reopen' })])
+      await run()
+      expect(rowOf('F1').status).toBe('reopened')
+      push(HEAD_C)
+      fake.hooks.commitDiff = () => OTHER_DELTA
+      claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }]
+      await run()
+      expect(widenOf()).toMatchObject({ reason: 'g2', window: 'delta', widen: { status: 'reopened' } })
+      expect(ancestor()).not.toHaveBeenCalled()
+      expect(fetches()).toBe(0)
+    })
+
+    it('bundled: a bundled run is never widened', async () => {
+      cfg.review.bundledReview = true
+      cfg.anthropic.maxInputTokens = 2600
+      fake.hooks.diff = PATHS.map(p => bulk(p, 120)).join('')
+      found = [POOL, NULLS, RACE]
+      const original = completeStructured.getMockImplementation()!
+      completeStructured.mockImplementation(async (system: string, user: unknown, schema: any, opts: unknown) => {
+        if (schema?.properties?.summary && system.includes('## BUNDLED REVIEW')) {
+          const files = (system.match(/the diff contains only: (.*?). Review only/)?.[1] ?? '').split(', ')
+          return { object: { ...object(found.filter(f => files.includes(f.file!))), ...(schema.properties.prior_status ? { prior_status: claims } : {}) }, usage: plain }
+        }
+        return original(system, user, schema, opts)
+      })
+      stub()
+      swap()
+      await run()
+      push(HEAD_B)
+      fake.hooks.commitDiff = () => OTHER_DELTA
+      found = []
+      claims = []
+      await run()
+      push(HEAD_C)
+      fake.hooks.commitDiff = base => (base === B12 ? OTHER_DELTA : SWAP_DELTA)
+      claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }]
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(widenOf()).toMatchObject({ window: 'delta', widen: { status: 'bundled' } })
+      expect(ancestor()).not.toHaveBeenCalled()
+      expect(fetches()).toBe(0)
+    })
+  })
+
+  it('an identical re-report named with a diff prefix is still a re-report', async () => {
+    await toThird()
+    found = [{ ...POOL, file: 'b/src/one.ts', lines: '6' }]
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(widenOf()).toMatchObject({ window: 'delta', widen: { status: 'g4' } })
+    expect(confirmOnlyCalls()).toHaveLength(0)
+  })
+
+  it('a re-report that names only the file basename is still a re-report', async () => {
+    await toThird()
+    found = [{ ...POOL, file: 'one.ts', lines: '6' }]
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(widenOf()).toMatchObject({ window: 'delta', widen: { status: 'g4' } })
+  })
+
+  it('base_unreachable: a rebase kept the found commit but dropped the delta base, so no content is read', async () => {
+    await toThird()
+    ancestor().mockImplementation(async (prefix: string) => (prefix === HEAD12 ? HEAD : null))
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(widenOf()).toMatchObject({ window: 'delta', widen: { status: 'base_unreachable', found: HEAD12 } })
+    expect(ancestor()).toHaveBeenCalledTimes(2)
+    expect(fetches()).toBe(0)
+  })
+
+  it('claims not started by the 60 s deadline are not fetched', async () => {
+    stub()
+    const three = Array.from({ length: 3 }, (_, i): F => ({ severity: 'HIGH', title: `Distinct late problem number ${i + 1} here`, file: 'src/one.ts', lines: String(5 + i * 4), body: `Late body ${i + 1}.` }))
+    const fixedLine = (i: number): string => `const fixed_${i + 1} = guard(${i + 1})`
+    contents[`src/one.ts@${HEAD}`] = lines({}, 60)
+    contents[`src/one.ts@${HEAD_C}`] = lines(Object.fromEntries(three.map((_, i) => [5 + i * 4, fixedLine(i)])), 60)
+    found = three
+    await run()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => OTHER_DELTA
+    found = []
+    claims = []
+    await run()
+    push(HEAD_C)
+    claims = three.map((_, i) => ({ id: `F${i + 1}`, status: 'fixed' as const, evidence: fixedLine(i) }))
+    const realNow = Date.now()
+    let skew = 0
+    ancestor().mockImplementation(async () => { skew += 61_000; return HEAD })
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow + skew)
+    try {
+      await run()
+    } finally { clock.mockRestore() }
+    expect(record().inline.compact.fixed_widen).toMatchObject({ eligible: 3, tried: 1 })
+    expect(widenOf('F2')).toMatchObject({ window: 'delta', widen: { status: 'deadline' } })
+    expect(widenOf('F3')).toMatchObject({ window: 'delta', widen: { status: 'deadline' } })
+    expect(logged('Since-found re-check passed its 60s deadline: F2, F3 not checked')).toBe(true)
+    expect(fetches()).toBe(2)
+  })
+
+  it('seven eligible claims: five tried by rank, two capped, one cap line, one second call', async () => {
+    stub()
+    const seven = Array.from({ length: 7 }, (_, i): F => ({ severity: 'HIGH', title: `Distinct capped problem number ${i + 1} here`, file: 'src/one.ts', lines: String(5 + i * 4), body: `Capped body ${i + 1}.` }))
+    const fixedLine = (i: number): string => `const fixed_${i + 1} = guard(${i + 1})`
+    contents[`src/one.ts@${HEAD}`] = lines({}, 60)
+    contents[`src/one.ts@${HEAD_C}`] = lines(Object.fromEntries(seven.map((_, i) => [5 + i * 4, fixedLine(i)])), 60)
+    found = seven
+    await run()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => OTHER_DELTA
+    found = []
+    claims = []
+    await run()
+    push(HEAD_C)
+    claims = seven.map((_, i) => ({ id: `F${i + 1}`, status: 'fixed' as const, evidence: fixedLine(i) }))
+    completeStructured.mockClear()
+    await run()
+    expect(record().inline.compact.fixed_widen).toEqual({ eligible: 7, tried: 5, gate_ok: 5, confirmed: 5, capped: 2 })
+    expect(rows().filter(f => f.status === 'fixed').map(f => f.id)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5'])
+    expect(widenOf('F6')).toMatchObject({ window: 'delta', widen: { status: 'capped' } })
+    expect(widenOf('F7')).toMatchObject({ window: 'delta', widen: { status: 'capped' } })
+    expect(logged('Since-found re-check capped at 5: F6, F7 not checked')).toBe(true)
+    expect(sinceFoundCalls()).toHaveLength(1)
+    expect(ancestor()).toHaveBeenCalledTimes(2)
+    expect(fetches()).toBe(2)
+  })
+
+  describe('the second judge call', () => {
+    it('is not made when no claim is eligible or every eligible claim fails, and costs nothing then', async () => {
+      await toThird()
+      ancestor().mockResolvedValue(null)
+      await run()
+      expect(sinceFoundCalls()).toHaveLength(0)
+      expect(record().inline.compact).not.toHaveProperty('fixed_confirm_since_found')
+      const failed = { cost: record().cost_usd, tokens: record().tokens }
+      resetWorld()
+      await toThird()
+      delete raw().ancestorCommit
+      await run()
+      expect({ cost: record().cost_usd, tokens: record().tokens }).toEqual(failed)
+    })
+
+    it('unsure and an omitted answer keep the row open and record the since-found window', async () => {
+      for (const verdict of ['unsure', 'missing']) {
+        resetWorld()
+        await toThird()
+        verdicts = { F1: verdict }
+        await run()
+        expect(rowOf('F1').status).toBe('open')
+        expect(widenOf()).toEqual({ id: 'F1', accepted: false, reason: verdict === 'unsure' ? 'judge_unsure' : 'judge_missing', window: 'since_found', widen: { status: 'ok', found: HEAD12, delta_reason: 'g2' } })
+        expect(record().inline.compact.fixed_widen).toEqual({ eligible: 1, tried: 1, gate_ok: 1, confirmed: 0, capped: 0 })
+      }
+    })
+
+    it('not_fixed is a verdict like any other', async () => {
+      await toThird()
+      verdicts = { F1: 'not_fixed' }
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(widenOf()).toMatchObject({ accepted: false, reason: 'judge_not_fixed', window: 'since_found' })
+    })
+
+    it('a thrown call closes nothing and still counts the usage it spent', async () => {
+      await toThird()
+      confirmFail = Object.assign(new Error('boom'), { usage: { input_tokens: 5000, output_tokens: 7 } })
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact.fixed_confirm_since_found).toEqual({ status: 'failed', model: 'claude-haiku-5-5', claims: 1, tokens: null, cost_usd: null })
+      expect(record().tokens.input).toBeGreaterThanOrEqual(5000)
+      expect(widenOf()).toMatchObject({ reason: 'judge_missing', window: 'since_found' })
+    })
+
+    it('a content-filter refusal is recorded under its own stage', async () => {
+      await toThird()
+      confirmFail = new ContentFilterError({ signal: 'native_refusal', nativeFinishReason: 'refusal', usage: { input_tokens: 100, output_tokens: 0, cost_usd: 0.001 } })
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().content_filter).toEqual([expect.objectContaining({ stage: 'fixed_confirm_since_found' })])
+      expect(record().inline.compact.fixed_confirm_since_found.status).toBe('refused')
+    })
+
+    it('is priced at the judge model into the run', async () => {
+      await toThird()
+      confirmUsage = { input_tokens: 2_000_000, output_tokens: 0 }
+      const before = remainderProbe.fallbacks
+      await run()
+      const sub = record().inline.compact.fixed_confirm_since_found
+      expect(sub.cost_usd).toBeGreaterThan(0.5)
+      expect(record().cost_usd).toBeGreaterThanOrEqual(sub.cost_usd)
+      expect(record().cost_usd - sub.cost_usd).toBeLessThan(0.05)
+      expect(remainderProbe.fallbacks).toBe(before)
+    })
+
+    it('leaves the first call exactly as it is without the widened claim', async () => {
+      const F2_FIX = 'const fix_two = guard(two)'
+      const twoClaims = (): void => { claims = [{ id: 'F1', status: 'fixed', evidence: SAVE }, { id: 'F2', status: 'fixed', evidence: F2_FIX }] }
+      const third = async (): Promise<void> => {
+        await toThird()
+        fake.hooks.commitDiff = base => (base === B12 ? OTHER_DELTA + delta('src/two.ts', 10, F2_FIX) : SWAP_DELTA)
+        twoClaims()
+        await run()
+      }
+      await third()
+      expect(confirmOnlyCalls()).toHaveLength(2)
+      const ids = (c: any[]): string[] => c[2].properties.fixed_confirmations.items.properties.id.enum
+      expect(ids(confirmOnlyCalls()[0])).toEqual(['F2'])
+      expect(ids(confirmOnlyCalls()[1])).toEqual(['F1'])
+      const withWiden = confirmOnlyCalls()[0]
+      expect(rowOf('F1').status).toBe('fixed')
+      expect(rowOf('F2').status).toBe('fixed')
+      expect(record().inline.compact.fixed_confirm).toMatchObject({ status: 'succeeded' })
+      resetWorld()
+      await toThird()
+      fake.hooks.commitDiff = base => (base === B12 ? OTHER_DELTA + delta('src/two.ts', 10, F2_FIX) : SWAP_DELTA)
+      twoClaims()
+      claims[0] = { id: 'F1', status: 'fixed', evidence: 'short' }
+      await run()
+      expect(widenOf('F1')).toMatchObject({ reason: 'g2' })
+      expect(widenOf('F1')).not.toHaveProperty('window')
+      expect(confirmOnlyCalls()).toHaveLength(1)
+      expect(confirmOnlyCalls()[0]).toEqual(withWiden)
+    })
+  })
+
+  describe('accounting', () => {
+    const blockIds = (): string[] => (summary().body.match(/^#### (F\d+)/gm) ?? []).map(l => l.slice(5))
+    const crowded = async (via: 'delta' | 'window'): Promise<{ body: string; cap: unknown; ids: string[] }> => {
+      resetWorld()
+      stub()
+      const QUOTE = 'const patched_two = guard(two)'
+      const twenty = Array.from({ length: 20 }, (_, i): F => ({ severity: 'MEDIUM', title: `Distinct crowded problem number ${i + 1} here`, file: 'src/one.ts', lines: String(5 + i * 2), body: `Crowded body ${i + 1}.` }))
+      contents[`src/one.ts@${HEAD}`] = lines({}, 60)
+      contents[`src/one.ts@${HEAD_C}`] = lines({ 7: QUOTE }, 60)
+      found = twenty
+      await run()
+      push(HEAD_B)
+      fake.hooks.commitDiff = () => OTHER_DELTA
+      found = [RACE]
+      claims = []
+      await run()
+      expect(record().inline.compact.cap).toMatchObject({ shown: 20, parked: ['F20'] })
+      push(HEAD_C)
+      fake.hooks.commitDiff = base => (via === 'delta' && base === B12 ? delta('src/one.ts', 7, QUOTE) : OTHER_DELTA)
+      found = []
+      claims = [{ id: 'F2', status: 'fixed', evidence: QUOTE }]
+      await run()
+      expect(rowOf('F2')).toMatchObject({ status: 'fixed', closed: 3 })
+      return { body: summary().body, cap: record().inline.compact.cap, ids: blockIds() }
+    }
+
+    it('at the cap: a close through the found window promotes the parked row exactly as a delta close does', async () => {
+      const viaDelta = await crowded('delta')
+      const viaWindow = await crowded('window')
+      expect(viaWindow.body).toBe(viaDelta.body)
+      expect(viaWindow.cap).toEqual(viaDelta.cap)
+      expect(viaWindow.cap).toMatchObject({ limit: 20, shown: 20, parked: [] })
+      expect(viaWindow.ids).toContain('F20')
+      expect(viaWindow.ids).not.toContain('F2')
+    })
+
+    it('a developer reopen in the same run lands after the close, as after a delta close', async () => {
+      await toThird()
+      mention(summary().id, 'F1 still applies.')
+      replyWith('', [decide('F1', 'F1 still applies.', { action: 'reopen' })])
+      await run()
+      expect(rowOf('F1').status).toBe('reopened')
+    })
   })
 })

@@ -14,7 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import axios, { AxiosInstance } from 'axios'
-import { structuredPatch } from 'diff'
+import { buildUnifiedFilePatch, type BlobIds } from './unified-patch.js'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError, ReviewEventLookupError } from './adapter.js'
@@ -24,6 +24,9 @@ import { AZURE_EVENT_KEYS, azureEventText, parseEventText, sameEvent } from './r
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
 // size thresholds without adding review value (mirrors the context-fetch caps).
 const MAX_DIFF_FILE_CHARS = 400_000
+
+// The Azure client has no timeout of its own, so the optional since-found reads carry one.
+const SINCE_FOUND_TIMEOUT_MS = 30_000
 
 const DIFF_PAGE_SIZE = 1000
 
@@ -81,6 +84,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   private readonly optionalClient: AxiosInstance
   private readonly foundFileClient: AxiosInstance
   private readonly mergeCheckClient: AxiosInstance
+  private readonly sinceFoundClient: AxiosInstance
   private readonly identityClient: AxiosInstance
   private readonly authHeader: string
   private repoSlug = ''
@@ -115,6 +119,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     this.optionalClient = lookupRetry ? clients.optional : withCallLog(base, 'azure')
     this.foundFileClient = lookupRetry ? clients.foundFile : this.optionalClient
     this.mergeCheckClient = clients.mergeCheck
+    this.sinceFoundClient = clients.sinceFound
     this.identityClient = clients.identity
     console.warn('Azure DevOps adapter is experimental (WIP) — validated live on cloud Services (reviews + reply flow); on-prem Server is unverified.')
   }
@@ -181,8 +186,16 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   }
 
   async getFileContent(filePath: string, ref: string): Promise<string> {
+    return this.readFile(this.client, filePath, ref)
+  }
+
+  async getFileContentOptional(filePath: string, ref: string): Promise<string> {
+    return this.readFile(this.sinceFoundClient, filePath, ref, SINCE_FOUND_TIMEOUT_MS)
+  }
+
+  private async readFile(client: AxiosInstance, filePath: string, ref: string, timeout?: number): Promise<string> {
     const repo = this.getRepoSlug()
-    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
+    const { data } = await client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
       params: {
         path: withLeadingSlash(filePath),
         'versionDescriptor.version': ref,
@@ -190,6 +203,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       },
       headers: { Accept: 'text/plain' },
       responseType: 'text',
+      ...(timeout ? { timeout } : {}),
     })
     return data as string
   }
@@ -478,7 +492,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return full
   }
 
-  private async lookupCommit(ref: string, reachableFrom: string, via: AxiosInstance): Promise<string> {
+  private async recentCommits(reachableFrom: string, via: AxiosInstance, timeout?: number): Promise<any[]> {
     const repo = this.getRepoSlug()
     const { data }: { data: any } = await via.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
@@ -486,12 +500,25 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
         'searchCriteria.itemVersion.versionType': 'commit',
         'searchCriteria.$top': 200,
       },
+      ...(timeout ? { timeout } : {}),
     })
-    const matches = (data.value ?? []).filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(ref))
+    return data.value ?? []
+  }
+
+  // Only the newest 200 commits are searched and the PR iterations are not, so a rebased-away commit reads as unreachable.
+  async ancestorCommit(prefix: string, head: string): Promise<string | null> {
+    const matches = (await this.recentCommits(head, this.sinceFoundClient, SINCE_FOUND_TIMEOUT_MS)).filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(prefix))
+    if (matches.length > 1) throw new Error(`abbreviated commit ${prefix} matches ${matches.length} commits`)
+    return matches.length === 1 ? (matches[0].commitId as string) : null
+  }
+
+  private async lookupCommit(ref: string, reachableFrom: string, via: AxiosInstance): Promise<string> {
+    const recent = await this.recentCommits(reachableFrom, via)
+    const matches = recent.filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(ref))
     // Taking the first of several would diff against the wrong commit; failing here keeps the full-diff fallback.
     if (matches.length > 1) throw new Error(`abbreviated commit ${ref} matches ${matches.length} commits`)
     if (matches.length === 1) return matches[0].commitId as string
-    const notFound = `cannot resolve abbreviated commit ${ref} within the ${(data.value ?? []).length} most recent commits`
+    const notFound = `cannot resolve abbreviated commit ${ref} within the ${recent.length} most recent commits`
     if (!this.prId) throw new Error(notFound)
     // A rebase or force-push removes the reviewed head from the branch history; the PR's iterations still list it.
     let iterationHead: string | undefined
@@ -678,8 +705,6 @@ function isBinary(content: string): boolean {
   return false
 }
 
-interface BlobIds { from: string; to: string }
-
 // An add has no old blob and a delete no new one; Bitbucket prints zeros there too.
 const ZERO_ID = '0'.repeat(40)
 
@@ -733,32 +758,4 @@ export function azureTargetMergeCheck(baseUrl: string, explicit: string | undefi
   }
 }
 
-/**
- * Emit a git-style unified-diff section for one file. The output is byte-compatible
- * with the project's parsers: a `diff --git a/… b/…` header (filterDiff sections on
- * it), `--- a/…` / `+++ b/…` lines (scanTodos reads the `+++ b/` path), and
- * `@@ -old,n +new,m @@` hunk headers. `/dev/null` marks the missing side of an
- * add/delete. Returns '' when there is no textual change.
- */
-export function buildUnifiedFilePatch(
-  oldPath: string | null,
-  newPath: string | null,
-  oldContent: string,
-  newContent: string,
-  ids?: BlobIds
-): string {
-  const aPath = oldPath ?? newPath!
-  const bPath = newPath ?? oldPath!
-  const patch = structuredPatch(aPath, bPath, oldContent, newContent, '', '')
-  if (patch.hunks.length === 0) return ''
-
-  const lines: string[] = [`diff --git a/${aPath} b/${bPath}`]
-  if (ids) lines.push(`index ${ids.from}..${ids.to}`)
-  lines.push(`--- ${oldPath ? `a/${oldPath}` : '/dev/null'}`)
-  lines.push(`+++ ${newPath ? `b/${newPath}` : '/dev/null'}`)
-  for (const h of patch.hunks) {
-    lines.push(`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`)
-    for (const l of h.lines) lines.push(l)
-  }
-  return lines.join('\n') + '\n'
-}
+export { buildUnifiedFilePatch }

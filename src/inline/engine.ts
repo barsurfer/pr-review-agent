@@ -10,13 +10,13 @@ import { countFindings, isNoChange, hasReviewFooter, hasReplyFooter } from '../r
 import { CONTENT_FILTER_NOTICE_TEXT, CONTENT_FILTER_SKIP_REASON, NOTICE_HISTORY_TEXT, isNoticeSummary, noteContentFilter } from '../review/content-filter.js'
 import type { RenderedFinding } from '../review/formatter.js'
 import { normalizeFindingPath, parseLineRange } from '../review/findings-output.js'
-import { countChangedLines, filterDiff } from '../review/parsers.js'
+import { countChangedLines, filterDiff, isPathExcluded } from '../review/parsers.js'
 import { State, type OutcomeSink, type ReviewContext } from '../review/types.js'
 import { estimateAttemptsCost, estimateCost, getBuildCommit, noteResult } from '../review/usage.js'
 import type { AgentIdentity, MarkedThread, ProbeRoot, VCSAdapter } from '../vcs/adapter.js'
 import { carryNarrative, cleanAndGuard, composeSummary, fixPart, rootBody, type Guarded } from './compose.js'
 import { resolveIdentity, isTrusted, parseAccountIds, agentNames, type IdentityResult } from './identity.js'
-import { codeSince, createDeltaMapper, mapEntries, matches, parseDeltaMap, type DeltaMapper, type Mapped } from './match.js'
+import { codeSince, createDeltaMapper, mapEntries, mapLine, matches, parseDeltaMap, type DeltaMapper, type Mapped } from './match.js'
 import { planRun, type PlanFinding, type RunPlan } from './plan.js'
 import { buildRegistry, inlineShape, inlineSignal, isInlineMarked, type Registry } from './registry.js'
 import { contextReplies } from './replies.js'
@@ -30,7 +30,10 @@ import { InlineWriteError, writeInline, type RootsResult, type WriteInput, type 
 import { composeCompact } from './compact-compose.js'
 import { dropEvents, historyMode } from './history.js'
 import { ReviewEventLookupError } from '../vcs/adapter.js'
-import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, priorBlock, resolveEvidencePath, summaryAnswers, type GateResult } from './compact.js'
+import { applyDecision, confirmBlock, entryOf, regenBlock, foldRecorded, gateClaims, gutterless, notInDelta, priorBlock, resolveEvidencePath, summaryAnswers, type GateResult } from './compact.js'
+import { normalizeFindingPath as normalizePath } from '../review/findings-output.js'
+import { WIDEN_CAP, MAX_SIDE_CHARS, checkSinceFound, sinceFoundBlock, type SinceFoundItem, type WidenStatus } from './since-found.js'
+import { buildUnifiedFilePatch, PatchBoundError } from '../vcs/unified-patch.js'
 import { MAX_FINDING_NUMBER, OPEN_CAP, SEV_RANK, byRank, helpIsStale, judgedSummary, parseSummaryLine, isClosed, isOpen, parseCompactBody, parseCompactHistory, parseCompletedLine, oneLine, wordCut, type Finding, type LedgerState, type Status } from './compact-rows.js'
 import { runCompactSummaryReplies, type AppliedDecision } from './compact-replies.js'
 import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/client.js'
@@ -154,10 +157,19 @@ interface CompactSession {
   summary?: string
 }
 
+// The diff runs synchronously, so a huge rewrite must give up rather than hold up the summary write.
+// Reads start only inside this window, so a slow host cannot hold up the summary write for long.
+const WIDEN_DEADLINE_MS = 60_000
+const PATCH_BOUND = { timeout: 2000, maxEditLength: 4000 }
+
 const UNCONFIRMED_CLAIM: ReadonlySet<string> = new Set(['g1', 'g2', 'g3', 'judge_unsure', 'judge_missing'])
 
 interface ClaimState { row: Finding; evidence: string; section: string; path: string; evidencePath?: string; evidenceSection?: string; rowContext?: string; evidenceFile?: string; verdict?: FixConfirmation['verdict'] | 'missing' }
 type ClaimLogEntry = { accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }
+interface WidenSlot { claim: { id: string; evidence: string; evidence_file?: string }; reason: 'g2' | 'g3'; cross: boolean }
+type WidenMeta = { window: 'delta' | 'since_found'; widen: { status: WidenStatus; found?: string; delta_reason: 'g2' | 'g3' } }
+type Reported = ReadonlyArray<{ title: string; file?: string; lines?: string }>
+type Side = { text: string } | 'missing'
 
 interface Session {
   identity: OkIdentity
@@ -224,6 +236,10 @@ class Engine implements InlineEngine {
   private renders = new Map<string, { n: number; c7: string; parts: string }>()
   private claims = new Map<string, ClaimState>()
   private claimLog = new Map<string, ClaimLogEntry>()
+  private widenable = new Map<string, WidenSlot>()
+  private widenMeta = new Map<string, WidenMeta>()
+  private sinceFound = new Map<string, SinceFoundItem>()
+  private sawBundle = false
   private prDiff?: string
   private rawCandidates: Array<{ title: string; file?: string; lines?: string }> = []
 
@@ -270,6 +286,7 @@ class Engine implements InlineEngine {
 
   confirmFor(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[]; crossFile?: true } | undefined {
     if (!this.cs) return undefined
+    if (input.files) this.sawBundle = true
     // The merged findings are judge-filtered, so a re-report one bundle's judge dropped must still reach G4.
     if (config.review.compactCrossFileFixes) this.rawCandidates.push(...input.candidates)
     if (!input.priorStatus) return undefined
@@ -920,6 +937,11 @@ class Engine implements InlineEngine {
     for (const r of results) {
       this.claimLog.set(r.id, { accepted: false, reason: r.reason, ...(r.evidenceFile ? { evidence_file: r.evidenceFile } : {}), ...(r.detail ? { detail: r.detail } : {}) })
       if (r.evidenceFile && r.evidenceFile !== rows.get(r.id)?.file) console.log(`  Fixed claim ${r.id}: evidence in another file (${r.evidenceFile}) - ${r.reason}${r.detail ? ` (${r.detail})` : ''}`)
+      if ((r.reason === 'g2' || r.reason === 'g3') && !r.detail && cs.claimsOk && !noChange) {
+        const claim = claims.find(c => c.id === r.id)
+        const wide = claim && notInDelta(claim, rows.get(r.id), cs.deltaDiff, cs.deltaBase, this.prDiff)
+        if (wide) this.widenable.set(r.id, { claim: { id: claim.id, evidence: claim.evidence, ...(claim.evidence_file ? { evidence_file: claim.evidence_file } : {}) }, reason: r.reason, cross: wide.cross })
+      }
       if (r.reason === 'ok') this.claims.set(r.id, { row: rows.get(r.id)!, evidence: r.evidence, section: r.section!, path: r.file!, ...(r.evidenceFile ? { evidenceFile: r.evidenceFile } : {}), ...(r.evidenceSection !== undefined ? { evidencePath: r.evidenceFile, evidenceSection: r.evidenceSection, ...(r.rowContext ? { rowContext: r.rowContext } : {}) } : {}) })
     }
   }
@@ -932,9 +954,9 @@ class Engine implements InlineEngine {
   private async resolveClaims(ctx: ReviewContext, n: number): Promise<void> {
     const cs = this.cs!
     const rec = this.rec.compact!
+    const reported = [...this.rawCandidates, ...(ctx.reviewObject?.findings ?? []), ...(ctx.breadthFindings ?? []), ...(ctx.secondLookFindings ?? []), ...(ctx.lensRuns ?? []).flatMap(r => r.findings)]
     if (ctx.priorStatus && cs.claimsOk) {
       const fresh = ctx.priorStatus.filter((p, i, all) => p.status === 'fixed' && !this.claimLog.has(p.id) && all.findIndex(q => q.id === p.id && q.status === 'fixed') === i)
-      const reported = [...this.rawCandidates, ...(ctx.reviewObject?.findings ?? []), ...(ctx.breadthFindings ?? []), ...(ctx.secondLookFindings ?? []), ...(ctx.lensRuns ?? []).flatMap(r => r.findings)]
       if (fresh.length > 0) this.gate(fresh, reported, ctx.reviewObject?.no_change === true)
     }
     const pending = [...this.claims.entries()].filter(([, c]) => c.verdict === undefined)
@@ -962,6 +984,7 @@ class Engine implements InlineEngine {
         for (const [, c] of pending) c.verdict = 'missing'
       }
     }
+    await this.widenClaims(ctx, reported)
     for (const [id, c] of this.claims) {
       const ok = c.verdict === 'confirmed'
       this.claimLog.set(id, { accepted: ok, reason: ok ? 'ok' : c.verdict === 'not_fixed' ? 'judge_not_fixed' : c.verdict === 'unsure' ? 'judge_unsure' : 'judge_missing', ...(c.evidenceFile ? { evidence_file: c.evidenceFile } : {}) })
@@ -972,7 +995,147 @@ class Engine implements InlineEngine {
         if (c.evidencePath) console.log(`  ${id} closed as fixed by a change in ${c.evidencePath.split('/').pop()}`)
       }
     }
-    rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v }))
+    rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v, ...this.widenMeta.get(id) }))
+  }
+
+  private noteWiden(row: Finding, slot: WidenSlot, status: WidenStatus, log = true, why?: string): void {
+    this.widenMeta.set(row.id, { window: status === 'ok' ? 'since_found' : 'delta', widen: { status, ...(row.opened ? { found: row.opened } : {}), delta_reason: slot.reason } })
+    if (log) console.log(`  Fixed claim ${row.id}: not in the delta (${slot.reason}) - since-found ${row.opened?.slice(0, 7) ?? 'unknown'}..${this.s!.head.slice(0, 7)} in ${row.file}: ${status}${why ? ` (${why})` : ''}`)
+  }
+
+  private widenGuard(row: Finding, slot: WidenSlot, bundled: boolean, deltaMap: ReturnType<typeof parseDeltaMap>): WidenStatus | undefined {
+    if (!config.judge.model) return 'no_judge'
+    if (bundled) return 'bundled'
+    if (slot.cross) return 'cross_file'
+    if (row.status === 'reopened') return 'reopened'
+    if (!isOpen(row)) return 'not_open'
+    const head = row.file ? mapLine(deltaMap, row.file, row.lines) : null
+    if (!head || head.line === undefined) return 'ambiguous_map'
+    if (isPathExcluded(row.file!, config.diffExcludePatterns) || isPathExcluded(head.file, config.diffExcludePatterns)) return 'excluded'
+    if (!row.opened) return 'no_found_commit'
+    if (row.opened === this.cs!.deltaBase) return 'same_window'
+    if (!this.adapter.ancestorCommit) return 'unsupported'
+    return undefined
+  }
+
+  // The last-push delta cannot show a fix that an earlier push made, so a rejected claim is re-gated on the found..head change.
+  private async widenClaims(ctx: ReviewContext, reported: Reported): Promise<void> {
+    const cs = this.cs!
+    const rows = cs.findings.filter(f => this.widenable.has(f.id)).sort(byRank)
+    if (rows.length === 0) return
+    const rec = this.rec.compact!
+    const stats = { eligible: rows.length, tried: 0, gate_ok: 0, confirmed: 0, capped: 0 }
+    const deltaMap = parseDeltaMap(cs.deltaDiff)
+    const bundled = !!ctx.bundleCount || this.sawBundle
+    // A re-report names its file as the reviewer wrote it, and a judge-kept one may exist that the raw list lacks.
+    const known = [...new Set([...(ctx.changedFiles ?? []).map(f => f.path), ...rows.flatMap(r => (r.file ? [r.file] : []))])]
+    const seen = [...reported, ...(ctx.judgedFindings ?? [])].map(c => ({ title: c.title, ...(c.file ? { file: normalizePath(c.file, known) } : {}), ...(c.lines ? { lines: c.lines } : {}) }))
+    const viable: Finding[] = []
+    for (const row of rows) {
+      const slot = this.widenable.get(row.id)!
+      const early = this.widenGuard(row, slot, bundled, deltaMap)
+      if (early) this.noteWiden(row, slot, early)
+      else viable.push(row)
+    }
+    const ancestors = new Map<string, Promise<string | null>>()
+    const sides = new Map<string, Promise<Side>>()
+    const readRaw = (path: string, ref: string): Promise<string> => (this.adapter.getFileContentOptional ? this.adapter.getFileContentOptional(path, ref) : this.adapter.getFileContent(path, ref))
+    const read = (path: string, ref: string): Promise<Side> => {
+      const key = `${path}@${ref}`
+      if (!sides.has(key)) sides.set(key, load(path, ref))
+      return sides.get(key)!
+    }
+    const load = async (path: string, ref: string): Promise<Side> => {
+      try {
+        return { text: await readRaw(path, ref) }
+      } catch (err: unknown) {
+        if ((err as { response?: { status?: number } } | null)?.response?.status === 404) return 'missing'
+        throw err
+      }
+    }
+    const attempt = async (row: Finding, slot: WidenSlot): Promise<WidenStatus> => {
+      const opened = row.opened!
+      if (!ancestors.has(opened)) ancestors.set(opened, this.adapter.ancestorCommit!(opened, this.s!.head))
+      const full = await ancestors.get(opened)!
+      if (full === null) return 'found_unreachable'
+      // The delta map comes from a three-dot diff, so a base a rebase dropped puts the head window on the wrong revision.
+      const base = cs.deltaBase
+      if (!ancestors.has(base)) ancestors.set(base, this.adapter.ancestorCommit!(base, this.s!.head))
+      if ((await ancestors.get(base)!) === null) return 'base_unreachable'
+      const headPath = mapLine(deltaMap, row.file!, row.lines)!.file
+      const old = await read(row.file!, full)
+      if (old === 'missing') return 'no_file_at_found'
+      const cur = await read(headPath, this.s!.head)
+      if (cur === 'missing') return 'no_file_at_head'
+      if (old.text.length > MAX_SIDE_CHARS || cur.text.length > MAX_SIDE_CHARS) return 'too_large'
+      if (old.text.includes('\0') || cur.text.includes('\0')) return 'binary'
+      let patch: string
+      try {
+        patch = buildUnifiedFilePatch(row.file!, headPath, old.text, cur.text, undefined, PATCH_BOUND)
+      } catch (err: unknown) {
+        if (err instanceof PatchBoundError) return 'too_large'
+        throw err
+      }
+      if (!patch) return 'g2'
+      const checked = checkSinceFound({ deltaMap, row, evidence: slot.claim.evidence, patch, headPath, headContent: cur.text, candidates: seen })
+      if (checked.status !== 'ok') return checked.status
+      this.claims.set(row.id, { row, evidence: slot.claim.evidence, section: '', path: headPath })
+      this.sinceFound.set(row.id, { row, evidence: slot.claim.evidence, found: opened, head: this.s!.head, excerpt: checked.excerpt!, code: checked.code! })
+      return 'ok'
+    }
+    const startedAt = Date.now()
+    const late: Finding[] = []
+    for (const row of viable.slice(0, WIDEN_CAP)) {
+      if (Date.now() - startedAt > WIDEN_DEADLINE_MS) {
+        late.push(row)
+        this.noteWiden(row, this.widenable.get(row.id)!, 'deadline', false)
+        continue
+      }
+      stats.tried++
+      let status: WidenStatus
+      let why: string | undefined
+      try {
+        status = await attempt(row, this.widenable.get(row.id)!)
+      } catch (err: unknown) {
+        status = 'fetch_failed'
+        why = String((err as Error)?.message ?? err).replace(/\s+/g, ' ').slice(0, 120)
+      }
+      this.noteWiden(row, this.widenable.get(row.id)!, status, true, why)
+    }
+    if (late.length > 0) console.log(`  Since-found re-check passed its ${WIDEN_DEADLINE_MS / 1000}s deadline: ${late.map(r => r.id).join(', ')} not checked`)
+    const capped = viable.slice(WIDEN_CAP)
+    stats.capped = capped.length
+    for (const row of capped) this.noteWiden(row, this.widenable.get(row.id)!, 'capped', false)
+    if (capped.length > 0) console.log(`  Since-found re-check capped at ${WIDEN_CAP}: ${capped.map(r => r.id).join(', ')} not checked`)
+    const ids = [...this.sinceFound.keys()]
+    stats.gate_ok = ids.length
+    if (ids.length > 0) await this.confirmSinceFound(ctx, ids)
+    stats.confirmed = ids.filter(id => this.claims.get(id)?.verdict === 'confirmed').length
+    rec.fixed_widen = stats
+  }
+
+  private async confirmSinceFound(ctx: ReviewContext, ids: readonly string[]): Promise<void> {
+    const rec = this.rec.compact!
+    const model = config.judge.model
+    const sections = splitDiffByFile(ctx.filteredDiff ?? '')
+    const diff = [...new Set(ids.map(id => this.claims.get(id)!.path))].map(p => sections.get(p) ?? '').join('')
+    try {
+      const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: sinceFoundBlock(ids.map(id => this.sinceFound.get(id)!)), ids: [...ids] }, config.review.lineNumbers)
+      addUsage(ctx, r.usage)
+      ;(ctx.remainderRequests ??= []).push({ usage: r.usage, model })
+      for (const id of ids) this.claims.get(id)!.verdict = r.confirmations.find(e => e.id === id)?.verdict ?? 'missing'
+      rec.fixed_confirm_since_found = { status: 'succeeded', model, claims: ids.length, tokens: { input: r.usage.input_tokens, output: r.usage.output_tokens }, cost_usd: this.callCost(r.usage, model) }
+    } catch (err: unknown) {
+      const refused = err instanceof ContentFilterError
+      if (refused) refuseCall(ctx, 'fixed_confirm_since_found', err, model)
+      else {
+        const spent = (err as { usage?: LLMUsage }).usage
+        if (spent) { addUsage(ctx, spent); (ctx.remainderRequests ??= []).push({ usage: spent, model }) }
+      }
+      rec.fixed_confirm_since_found = { status: refused ? 'refused' : 'failed', model, claims: ids.length, tokens: null, cost_usd: null }
+      console.warn(`  Since-found fixed-claim confirmation ${refused ? 'declined by the content filter' : `failed (${(err as Error)?.message})`} - nothing is closed`)
+      for (const id of ids) this.claims.get(id)!.verdict = 'missing'
+    }
   }
 
   private callCost(u: LLMUsage, model: string): number {

@@ -143,6 +143,8 @@ export function createVcsClients<T extends object, R extends object = object>(ba
     optional,
     foundFile: lookupRetry ? withRetry(logged, label, sleep, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : optional,
     mergeCheck: withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    // The since-found re-check's reads must not spend the budget the summary write needs.
+    sinceFound: withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
     // Best-effort lookup with its own instance, so repeated 429s on it never spend the required or lookup budgets.
     identity: withRetry(logged, label, sleep, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
     redirect: redirectLogged && withRetry(redirectLogged, label, sleep),
