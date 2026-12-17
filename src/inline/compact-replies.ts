@@ -4,6 +4,7 @@ import { sumAttempts } from '../llm/shared.js'
 import { getReplyPrompt } from '../review/client.js'
 import { replyModeFor } from '../review/reply-mode.js'
 import { stripGeneratedFooters } from './markers.js'
+import { stripFences } from '../vcs/mention-filter.js'
 import { cleanReason, isClosed, isOpen, recordedLine, stripRecordedLines, type Finding, type Status } from './compact-rows.js'
 import { guardStatusClaims, namedIds, statusPhrase, type StrippedClaim } from './reply-guard.js'
 import { threadBlock, type RepliesRequest, type CallArgs, type ValidAnswer } from './replies-call.js'
@@ -71,7 +72,7 @@ const LEADING_MENTIONS = /^(\s*(?:@<[^<>\n]*>|@\{[^{}\n]*\}|@\S+)[,:;]?)+/gm
 const HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi
 
 // Quoted lines and fenced code are other people's words or examples, so they can neither name a finding nor carry a decision.
-const ownWords = (body: string): string => body.replace(HTML_MENTION, ' ').replace(/\r\n/g, '\n').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' ')
+const ownWords = (body: string): string => stripFences(body.replace(/\r\n?/g, '\n').replace(HTML_MENTION, ' ').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' '))
 
 const norm = (s: string): string => s.replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim()
 

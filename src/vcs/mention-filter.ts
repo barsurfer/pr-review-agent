@@ -14,8 +14,29 @@ function isIdShaped(token: string): boolean {
 }
 
 // Templates like @{vm.name} live in code, and a quoted line repeats someone else's words; neither may read as an address.
+// CommonMark fences: open and close only at a line start, a close is a run of the same character at least as long as the opener; an unclosed fence stays visible.
+export function stripFences(body: string): string {
+  const lines = body.split('\n')
+  const out: string[] = []
+  let fence: { char: string; len: number; line: number; kept: number } | undefined
+  lines.forEach((text, i) => {
+    if (!fence) {
+      const open = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(text)
+      // A backtick fence's info string cannot hold a backtick, which makes a line like ```foo``` inline code.
+      if (!open || (open[1][0] === '`' && open[2].includes('`'))) { out.push(text); return }
+      fence = { char: open[1][0], len: open[1].length, line: i, kept: out.length }
+      out.push(' ')
+      return
+    }
+    const close = /^[ \t]*(`+|~+)[ \t\r]*$/.exec(text)
+    if (close && close[1][0] === fence.char && close[1].length >= fence.len) fence = undefined
+  })
+  return (fence ? [...out.slice(0, fence.kept), ...lines.slice(fence.line)] : out).join('\n')
+}
+
 export function stripQuoted(body: string): string {
-  return body.replace(/(```|~~~)[\s\S]*?\1/g, ' ').replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, ' ').replace(/^[ \t]*>.*$/gm, ' ')
+  // Windows line endings must not hide a fence or a quote, and an inline span never crosses a line.
+  return stripFences(body.replace(/\r\n?/g, '\n')).replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, ' ').replace(/^[ \t]*>.*$/gm, ' ')
 }
 
 export interface DropDecision {
@@ -61,7 +82,8 @@ const FRAGMENT_WIDTH = 60
 // Mentions exactly as written, with account ids masked so a log never carries a full GUID.
 function mentionTokens(text: string, foundIds: readonly string[]): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(MENTION_TOKEN)) out.push(`@{${isIdShaped(m[1].toLowerCase()) ? maskId(m[1]) : m[1]}}`)
+  // A @{…} that is not id-shaped is code or data, not a mention, so it is never shown.
+  for (const m of text.matchAll(MENTION_TOKEN)) if (isIdShaped(m[1].toLowerCase())) out.push(`@{${maskId(m[1])}}`)
   for (const m of text.matchAll(ANGLE_MENTION)) out.push(`@<${isIdShaped(m[1].trim().toLowerCase()) ? maskId(m[1].trim()) : m[1]}>`)
   for (const m of text.matchAll(WORD_MENTION)) out.push(m[0].replace(/[.-]+$/, ''))
   // A picker mention in HTML form leaves the id only in an attribute.
@@ -69,9 +91,20 @@ function mentionTokens(text: string, foundIds: readonly string[]): string[] {
   return out.slice(0, TOKEN_CAP).map(fragment)
 }
 
+// A @{…} that is not id-shaped is data such as a PowerShell hashtable, so what is inside it is not a mention either.
+function withoutDataBraces(text: string): string {
+  let out = text
+  for (let i = 0; i < 5; i++) {
+    const next = out.replace(MENTION_TOKEN, (m, id: string) => (isIdShaped(id.toLowerCase()) ? m : ' '))
+    if (next === out) break
+    out = next
+  }
+  return out
+}
+
 // The agent is addressed anywhere, by id or name, even mid-sentence or after another mention.
 export function mentionVerdict(body: string, agentIds: ReadonlySet<string>, agentNames: ReadonlySet<string>, syntax?: (body: string) => string[]): MentionVerdict {
-  const text = stripQuoted(body)
+  const text = withoutDataBraces(stripQuoted(body))
   const ids = (syntax ? syntax(text) : [...text.matchAll(MENTION_TOKEN)].map(m => m[1]).filter(t => isIdShaped(t.toLowerCase()))).map(i => i.toLowerCase())
   // A rendered mention carries the display name as its label, which is not the author naming the agent.
   const typed = text.replace(HTML_ANCHOR, ' ')

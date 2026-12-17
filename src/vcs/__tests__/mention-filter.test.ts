@@ -240,6 +240,48 @@ describe('what never counts as a mention', () => {
     expect(mentionsAgent('`a` @<Review Bot> hi', ids, names)).toBe(true)
   })
 
+  it('opens a fence only at a line start', () => {
+    expect(mentionsAgent('Use `~~~` here. @bot can we use `~~~` too?', ids, new Set(['bot']))).toBe(true)
+  })
+
+  it('closes a fence only with a run at least as long as its opener', () => {
+    expect(mentionsAgent('````\n```\n@<Review Bot> hi\n```\n````', ids, names)).toBe(false)
+  })
+
+  it('treats ```foo``` on one line as inline code, not a fence opener', () => {
+    const body = '```foo``` @bot please review\n\n```\nbar\n```'
+    expect(mentionVerdict(body, ids, new Set(['bot'])).tokens).toEqual(['@bot'])
+    expect(mentionsAgent(body, ids, new Set(['bot']))).toBe(true)
+  })
+
+  it('opens a fence after a list marker', () => {
+    expect(mentionsAgent('- ```text\n  @<Review Bot> hi\n  ```', ids, names)).toBe(false)
+  })
+
+  it('does not count a PowerShell hashtable as a mention or print it', () => {
+    const v = mentionVerdict("Try $headers = @{ Authorization = 'Bearer demo-token' }", ids, names)
+    expect(v).toMatchObject({ matched: false, tokens: [], reason: 'no mention token' })
+    const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: v }]).join('\n')
+    expect(lines).toContain('0 unanswered comment(s) with a mention')
+    expect(lines).not.toMatch(/Authorization|demo-token/)
+  })
+
+  it('sees a fence in a body with Windows line endings', () => {
+    expect(mentionsAgent('```text\r\n@<8c8523bc-6e12-62d0-b2cd-df7128c29d15> please review\r\n```', ids, names, azure)).toBe(false)
+  })
+
+  it('keeps a mention after a lone backtick used as line continuation', () => {
+    const body = '    Get-ChildItem `\n        -Force\n\n@{5cf55f9a3fa1890e7f16e51f} should we use `-Recurse`?'
+    expect(mentionsAgent(body, new Set(['5cf55f9a3fa1890e7f16e51f']), names)).toBe(true)
+  })
+
+  it('ignores words inside a data hashtable and prints none of them', () => {
+    const v = mentionVerdict("Try $creds = @{ Password = '@DemoPass123' }", ids, names)
+    expect(v).toMatchObject({ matched: false, tokens: [], reason: 'no mention token' })
+    const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: v }]).join('\n')
+    expect(lines).not.toContain('DemoPass123')
+  })
+
   it('reads a spaced @<guid> and both quote styles of the HTML mention', () => {
     expect(mentionsAgent('@< 8c8523bc-6e12-62d0-b2cd-df7128c29d15 > hi', ids, names, azure)).toBe(true)
     expect(mentionsAgent("<a href=\"#\" data-vss-mention='version:2.0,8c8523bc-6e12-62d0-b2cd-df7128c29d15'>@x</a>", ids, names, azure)).toBe(true)

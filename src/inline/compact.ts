@@ -117,16 +117,22 @@ function sectionHunks(section: string): HunkLine[][] {
   return hunks
 }
 
-// Joined and collapsed, not stripped, so a change inside a string literal such as "Bearer" to "Bearer " stays a change.
-const isLayoutOnly = (hunk: HunkLine[]): boolean => {
-  const side = (keep: (l: HunkLine) => boolean): string => hunk.filter(keep).map(l => l.text).join(' ').replace(/\s+/g, ' ').trim()
-  return side(l => l.kind !== '+') === side(l => l.kind !== '-')
-}
-
 // Only lines that occur exactly once on each side are compared, so an appended or duplicated line cannot fake or hide a swap.
 function reorderPositions(hunk: HunkLine[], quote: string): Array<{ o: number; n: number }> {
-  const oldSide = hunk.filter(l => l.kind !== '+')
-  const newSide = hunk.filter(l => l.kind !== '-')
+  // Blank and comment lines, block comments included, move freely with their code, so they say nothing about order.
+  const codeOf = (side: HunkLine[]): HunkLine[] => {
+    // Block-comment membership is read over the whole side, so comment lines kept as context count too.
+    const inBlock = new Set<HunkLine>()
+    let open: string | null = null
+    for (const l of side) {
+      const r = scanBlocks(l.text, open)
+      open = r.open
+      if (r.startedIn || r.open !== null) inBlock.add(l)
+    }
+    return side.filter(l => l.text !== '' && !COMMENT_START.test(l.text) && !inBlock.has(l))
+  }
+  const oldSide = codeOf(hunk.filter(l => l.kind !== '+'))
+  const newSide = codeOf(hunk.filter(l => l.kind !== '-'))
   const tally = (ls: HunkLine[]): Map<string, number> => ls.reduce((m, l) => m.set(l.text, (m.get(l.text) ?? 0) + 1), new Map<string, number>())
   const [co, cn] = [tally(oldSide), tally(newSide)]
   const common = (ls: HunkLine[]): HunkLine[] => {
@@ -258,10 +264,10 @@ export function gateClaims(input: GateInput): GateResult[] {
     const lines = deltaLines(cross ? evidenceSection! : section!)
     const hunks = sectionHunks(cross ? evidenceSection! : section!)
     const quoted = hunks.filter(h => h.some(l => l.text === quote))
+    // The same text removed and added is a reformat or a move, not a fix.
+    const reformatted = lines.some(l => l.sign === '-' && l.text === quote) && lines.some(l => l.sign === '+' && l.text === quote)
     if (cross) {
-      // A hunk that only changes layout is a reformat; the same text removed and added is one too.
-      if (quoted.length > 0 && quoted.every(isLayoutOnly)) return fail('g3')
-      if (lines.some(l => l.sign === '-' && l.text === quote) && lines.some(l => l.sign === '+' && l.text === quote)) return fail('g3')
+      if (reformatted) return fail('g3')
       const same = lines.filter(l => l.text === quote)
       if (same.length === 0) return fail('g3')
       // The same line leaving one place and arriving in another is a move, not a fix.
@@ -278,14 +284,8 @@ export function gateClaims(input: GateInput): GateResult[] {
       const near = (v: number, from: number, to: number): boolean => v >= from - NEAR_FIX && v <= to + NEAR_FIX
       const nearLine = (l: HunkLine): boolean => (l.kind === '-' ? near(l.o, range.start, range.end) : near(l.n, newFrom, newTo))
       const reordered = (h: HunkLine[]): boolean => reorderPositions(h, quote).some(p => near(p.o, range.start, range.end) && near(p.n, newFrom, newTo))
-      // Only hunks near the finding count, so an unrelated reindent elsewhere cannot veto a fix.
-      const nearHunks = quoted.filter(h => h.some(l => l.text === quote && nearLine(l)))
-      if (nearHunks.length > 0 && nearHunks.every(isLayoutOnly)) return fail('g3')
-      // Text removed and added anywhere is a reformat or a move, not a fix, unless it is a reorder done right at the finding; a layout-only hunk is judged above.
-      const moving = hunks.filter(h => !isLayoutOnly(h))
-      const removed = moving.some(h => h.some(l => l.kind === '-' && l.text === quote))
-      const added = moving.some(h => h.some(l => l.kind === '+' && l.text === quote))
-      if (removed && added && nearHunks.length > 0 && !nearHunks.some(reordered)) return fail('g3')
+      // Only a reorder done right at the finding is a fix with the same text on both sides.
+      if (reformatted && !quoted.some(reordered)) return fail('g3')
       const hit = quoted.some(reordered) || hunks.some(h => h.some(l => l.kind !== ' ' && l.text === quote && nearLine(l)))
       if (!hit) return fail('g3')
     }

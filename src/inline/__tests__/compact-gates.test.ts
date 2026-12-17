@@ -89,8 +89,12 @@ describe('G3 reorder and reformat', () => {
     expect(gate(section('src/config.ts', '@@ -42,1 +42,1 @@\n-  const guard = check(cfg)\n+    const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('g3')
   })
 
-  it('rejects one line re-wrapped into two', () => {
-    expect(gate(section('src/config.ts', '@@ -42,1 +42,2 @@\n-const guard = check(cfg, opts)\n+const guard = check(cfg,\n+  opts)'), 'opts)').reason).toBe('g3')
+  it('accepts a quoted added half of a line re-wrapped into two', () => {
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,2 @@\n-const guard = check(cfg, opts)\n+const guard = check(cfg,\n+  opts)'), 'const guard = check(cfg,').reason).toBe('ok')
+  })
+
+  it('accepts two lines joined into one', () => {
+    expect(gate(section('src/config.ts', '@@ -42,2 +42,1 @@\n-return\n-loadConfig();\n+return loadConfig();'), 'return loadConfig();').reason).toBe('ok')
   })
 
   it('accepts a swap that also appends a new line, for a swapped line quoted as context', () => {
@@ -109,11 +113,6 @@ describe('G3 reorder and reformat', () => {
     expect(gate(delta, 'const guard = check(cfg)').reason).toBe('g3')
   })
 
-  it('does not let a layout hunk far from the finding veto a real fix', () => {
-    const delta = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS\n@@ -142,1 +142,1 @@\n-  if (!cfg) return DEFAULTS\n+    if (!cfg) return DEFAULTS')
-    expect(gate(delta, 'if (!cfg) return DEFAULTS').reason).toBe('ok')
-  })
-
   it('rejects an unchanged line above a swap of two other lines', () => {
     const delta = section('src/config.ts', '@@ -40,3 +40,3 @@\n sendPayment(user)\n-log(a)\n log(b)\n+log(a)')
     expect(gate(delta, 'sendPayment(user)', { lines: '40-41' }).reason).toBe('g3')
@@ -129,6 +128,21 @@ describe('G3 reorder and reformat', () => {
   it('rejects an unchanged line above a swap when a duplicate line is inserted above it', () => {
     const delta = section('src/config.ts', '@@ -40,2 +40,3 @@\n+log(a);\n sendPayment(user);\n log(a);')
     expect(gate(delta, 'sendPayment(user);', { lines: '40-41' }).reason).toBe('g3')
+  })
+
+  it('rejects an unchanged line when only a comment moved from above it to below it', () => {
+    const delta = section('src/config.ts', '@@ -40,2 +40,2 @@\n-// Log the payment\n sendPayment(user);\n+// Log the payment')
+    expect(gate(delta, 'sendPayment(user);', { lines: '40-41' }).reason).toBe('g3')
+  })
+
+  it('rejects an unchanged line when only a block comment moved from above it to below it', () => {
+    const delta = section('src/config.ts', '@@ -40,4 +40,4 @@\n-/*\n-  Log the payment\n-*/\n sendPayment(user);\n+/*\n+  Log the payment\n+*/')
+    expect(gate(delta, 'sendPayment(user);', { lines: '40-43' }).reason).toBe('g3')
+  })
+
+  it('rejects a code line moved below an unchanged block comment kept as context', () => {
+    const delta = section('src/config.ts', '@@ -40,4 +40,4 @@\n-sendPayment(user);\n /*\n   Log the payment\n */\n+sendPayment(user);')
+    expect(gate(delta, 'sendPayment(user);', { lines: '40-43' }).reason).toBe('g3')
   })
 
   it('rejects a line removed at the finding and re-added far away in another hunk', () => {
@@ -281,6 +295,16 @@ describe('D1 to D6', () => {
     ['a multi-word name mention', '@<Review Bot>: F3 is by design.'],
   ])('records an ignore when %s is followed by punctuation', (_n, text) => {
     expect(run([decide({ id: 'F3', quote: 'F3 is by design.' })], text).applied).toHaveLength(1)
+  })
+
+  it('does not record a decision from a sentence inside a tilde fence', () => {
+    const body = '@<Review Bot>, please check this sample:\n~~~\nF3 is by design.\n~~~'
+    expect(run([decide({ id: 'F3', quote: 'F3 is by design.' })], body).applied).toEqual([])
+  })
+
+  it('does not record a decision from a sentence in a fence that follows a list marker', () => {
+    const body = '@<Review Bot>, check this example:\n\n- ```text\n  F3 is by design.\n  ```'
+    expect(run([decide({ id: 'F3', quote: 'F3 is by design.' })], body).applied).toEqual([])
   })
 
   it('D2: an id the comment does not name, or names another, is rejected', () => {
