@@ -47,7 +47,7 @@ function supersedeBoundary<T extends { resolved?: boolean }>(reviews: T[]): T | 
 import type { EstimateBreakdown, ReviewContext, OutcomeSink, LensRun, TriggerInfo, PromptCacheLog, UncachedReason, StageUsage } from './types.js'
 import { PrTooLargeError } from '../vcs/adapter.js'
 import type { VCSAdapter, CommentReply } from '../vcs/adapter.js'
-import { mentionsAgent, hasMentionShapedId } from '../vcs/mention-filter.js'
+import { mentionVerdict, identityLine, logMention, logMentionSummary, hasMentionShapedId, type MentionObservation } from '../vcs/mention-filter.js'
 import { replyModeFor } from './reply-mode.js'
 
 // Reply flow only answers questions put to the agent. When enabled, drop replies a dev @-directed
@@ -97,7 +97,14 @@ function questionsForAgent(ctx: ReviewContext, replies: CommentReply[]): Comment
   }
   const ids = new Set(who.ids)
   const names = new Set(who.names)
-  const questions = replies.filter(r => mentionsAgent(r.body, ids, names, syntax))
+  logMention(identityLine(who.ids, who.names, config.review.inlineAgentAccountId ? 'AGENT_ACCOUNT_ID' : 'agent comment authors'))
+  const observed: MentionObservation[] = []
+  const questions = replies.filter(r => {
+    const verdict = mentionVerdict(r.body, ids, names, syntax)
+    observed.push({ scope: `classic reply to ${r.parentId}`, commentId: r.id, seq: 0, createdOn: r.createdOn, authorIds: r.authorId ? [r.authorId] : [], verdict })
+    return verdict.matched
+  })
+  logMentionSummary(observed)
   const rest = replies.filter(r => !questions.includes(r))
   if (rest.length > 0) {
     console.log(`  Skipped ${rest.length} reply(s) that don't @-mention the agent (REPLY_MODE=mention)`)

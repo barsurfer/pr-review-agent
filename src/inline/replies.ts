@@ -1,6 +1,6 @@
 import type { MarkedComment, MarkedThread, CommentReply } from '../vcs/adapter.js'
 import { AGENT_REPLY_AUTHOR } from '../vcs/adapter.js'
-import { decideDirectedElsewhere, mentionsAgent } from '../vcs/mention-filter.js'
+import { decideDirectedElsewhere, mentionVerdict, type MentionObservation } from '../vcs/mention-filter.js'
 import { parseRootMarker, parseAnswerMarker, parseNoteMarker, buildAnswerMarker, buildNoteMarker, stripGeneratedFooters, type MarkerMeta } from './markers.js'
 import { spaceLists } from '../review/formatter.js'
 import { isTrusted } from './identity.js'
@@ -32,7 +32,7 @@ export function targetOf(thread: MarkedThread, summaryRootId?: string): string |
   return parseRootMarker(thread.root.body)?.id ?? null
 }
 
-export function threadView(thread: MarkedThread, target: string, who: ReplyIdentity, skipDirected = false, mentionOnly = false, syntax?: (body: string) => string[]): ThreadView {
+export function threadView(thread: MarkedThread, target: string, who: ReplyIdentity, skipDirected = false, mentionOnly = false, syntax?: (body: string) => string[], observed?: MentionObservation[]): ThreadView {
   const comments = [...thread.comments].sort((a, b) => a.seq - b.seq)
   const trusted = (c: MarkedComment): boolean => isTrusted(who.ids, c.authorIds)
   const byId = new Map<string, MarkedComment>([[thread.root.id, thread.root], ...comments.map((c): [string, MarkedComment] => [c.id, c])])
@@ -58,10 +58,12 @@ export function threadView(thread: MarkedThread, target: string, who: ReplyIdent
   const questions: Question[] = []
   for (const c of comments) {
     if (trusted(c)) continue
+    const verdict = mentionOnly ? mentionVerdict(c.body, ids, names, syntax) : undefined
+    if (verdict && c.seq > covered) observed?.push({ scope: `${target} thread ${thread.root.id}`, commentId: c.id, seq: c.seq, createdOn: c.createdOn, authorIds: c.authorIds, verdict })
     if (skipDirected && decideDirectedElsewhere(c.body, ids, names).drop) continue
     const parent = c.parentId ? byId.get(c.parentId) : undefined
     const toAgent = !mentionOnly && (parent ? trusted(parent) : false)
-    if (toAgent || mentionsAgent(c.body, ids, names, syntax)) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn })
+    if (toAgent || (verdict ?? mentionVerdict(c.body, ids, names, syntax)).matched) questions.push({ id: c.id, seq: c.seq, author: c.author, body: c.body, createdOn: c.createdOn })
   }
   const anchor = thread.root.inline
   const openedAt = parseRootMarker(thread.root.body)?.openedAt

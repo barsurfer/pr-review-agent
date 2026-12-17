@@ -199,6 +199,24 @@ describe('filterAddressedToAgent — directed-elsewhere drop rule', () => {
     expect(kept.map(r => r.id)).toEqual(['3'])
   })
 
+  it('masks the account id in the directed-elsewhere log', async () => {
+    clientMock.get.mockResolvedValue({
+      data: { values: [
+        richComment(1, REVIEW_BODY, '2026-07-01T10:00:00Z', agentUser),
+        richComment(2, '@{5B0A1C2D3E4F5A6B7C8D9E0F} can you check this?', '2026-07-01T11:00:00Z', devUser, 1),
+      ] },
+    })
+    const adapter = makeAdapter()
+    const { replies } = await adapter.getRepliesToReviewComments('100', ['1'])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await adapter.filterAddressedToAgent!(replies, new Set())
+    const out = log.mock.calls.map(c => c.join(' ')).join('\n')
+    log.mockRestore()
+    expect(out).toContain('5b0a…9e0f')
+    expect(out).not.toContain('5B0A1C2D3E4F5A6B7C8D9E0F')
+    expect(out).not.toContain('5b0a1c2d3e4f5a6b7c8d9e0f')
+  })
+
   it('derives the agent id-set from account_id AND uuid of agent-authored comments', async () => {
     clientMock.get.mockResolvedValue({
       data: { values: [

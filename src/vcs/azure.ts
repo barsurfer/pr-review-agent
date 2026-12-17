@@ -37,8 +37,8 @@ const COMMENT_CAP = 500
 const rawSize = new WeakMap<object, { count: number; max: number }>()
 
 const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, 'gi')
-const MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, 'gi')
+const MENTION_MARKDOWN = new RegExp(String.raw`@<\s*(${GUID})\s*>`, 'gi')
+const MENTION_HTML = new RegExp(String.raw`data-vss-mention=["']version:\d+(?:\.\d+)?,(${GUID})["']`, 'gi')
 
 const isTextComment = (c: any): boolean => c.commentType === undefined || c.commentType === 'text' || c.commentType === 1
 const lowerId = (id: unknown): string[] => (typeof id === 'string' && id ? [id.toLowerCase()] : [])

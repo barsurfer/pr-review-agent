@@ -34,6 +34,7 @@ export class FakeAzure {
   rest: string[] = []
   writes: Array<{ method: 'POST' | 'PATCH'; url: string; data: any }> = []
   bot = { id: BOT_ID, displayName: 'Review Bot' }
+  connectionName: string | undefined
   connectionStatus = 200
   failWrite?: (n: number, method: string, url: string) => Error | undefined
   lateCommit = false
@@ -180,7 +181,7 @@ export class FakeAzure {
     this.rest.push(`GET ${url.replace(/^.*\/_apis\//, '/_apis/')}${url.includes('/items') ? ` ${p.path}@${String(p['versionDescriptor.version']).slice(0, 12)}` : url.includes('/diffs/commits') ? ` ${String(p.baseVersion).slice(0, 12)}..${String(p.targetVersion).slice(0, 12)}` : ''}`)
     if (url.includes('/_apis/connectionData')) {
       if (p['api-version'] === '7.1' || this.connectionStatus !== 200) return Promise.reject(httpError(this.connectionStatus === 200 ? 400 : this.connectionStatus))
-      return { data: { authenticatedUser: { id: this.bot.id, providerDisplayName: this.bot.displayName } } }
+      return { data: { authenticatedUser: { id: this.bot.id, providerDisplayName: this.connectionName ?? this.bot.displayName } } }
     }
     if (/\/pullRequests\/\d+\/threads$/.test(url)) return { data: { value: JSON.parse(JSON.stringify(this.threads)) } }
     if (url.includes('/diffs/commits')) {
