@@ -1,11 +1,12 @@
 import { vi } from 'vitest'
-import type { MarkedComment, MarkedThread, PostedComment, ProbeRoot, VCSAdapter } from '../../vcs/adapter.js'
+import type { MarkedComment, MarkedThread, PostedComment, ProbeRoot, ReviewEvent, VCSAdapter } from '../../vcs/adapter.js'
+import { bitbucketEventText, parseEventText, sameEvent } from '../../vcs/review-event.js'
 
 export const ME = 'acc-1'
 export const HEAD = 'a1b2c3d4e5f6' + '0'.repeat(28)
 export const HEAD12 = HEAD.slice(0, 12)
 
-export interface FakeComment { id: number; parentId?: number; body: string; authorIds: string[]; inline?: { path: string; line: number }; resolved?: boolean }
+export interface FakeComment { id: number; parentId?: number; body: string; authorIds: string[]; name?: string; inline?: { path: string; line: number }; resolved?: boolean }
 
 export interface Hooks {
   head: string
@@ -16,6 +17,7 @@ export interface Hooks {
   commitDiff?: (base: string, head: string) => string | Error
   identity?: { ids: string[]; names: string[] } | Error | null
   listError?: Error
+  eventLookupError?: Error
   onCreate?: (kind: string) => void
   diff?: string
   files?: Array<{ path: string; status: string }>
@@ -33,7 +35,7 @@ export function makeFake() {
   let nextId = 1
 
   const asThread = (r: FakeComment): MarkedThread => {
-    const mk = (c: FakeComment): MarkedComment => ({ id: String(c.id), seq: c.id, body: c.body, author: c.authorIds[0] === ME ? 'review-bot' : 'dev', authorIds: c.authorIds, createdOn: `2026-01-01T00:00:${String(c.id).padStart(2, '0')}Z`, ...(c.parentId ? { parentId: String(c.parentId) } : {}) })
+    const mk = (c: FakeComment): MarkedComment => ({ id: String(c.id), seq: c.id, body: c.body, author: c.name ?? (c.authorIds[0] === ME ? 'review-bot' : 'dev'), authorIds: c.authorIds, createdOn: `2026-01-01T00:00:${String(c.id).padStart(2, '0')}Z`, ...(c.parentId ? { parentId: String(c.parentId) } : {}) })
     const under = (id: number): FakeComment[] => comments.filter(c => c.parentId === id).flatMap(c => [c, ...under(c.id)])
     return { root: { ...mk(r), url: `https://x/c/${r.id}`, ...(r.inline ? { inline: r.inline } : {}) }, resolved: !!r.resolved, comments: under(r.id).map(mk).sort((a, b) => a.seq - b.seq) }
   }
@@ -94,6 +96,14 @@ export function makeFake() {
       if (!c) throw httpErr(404)
       c.body = body
       editBodies.push(body)
+    }),
+    postReviewEvent: vi.fn(async (_pr: string, e: ReviewEvent, o: { isAgent: (ids: readonly string[]) => boolean; dryRun: boolean }) => {
+      const text = bitbucketEventText(e, `https://bitbucket.org/test/repo/commits/${e.head}`)
+      if (hooks.eventLookupError) throw hooks.eventLookupError
+      const hit = comments.find(c => String(c.parentId) === e.summary.rootId && o.isAgent(c.authorIds) && sameEvent(parseEventText(c.body), e))
+      if (hit) return { status: 'exists' as const, id: String(hit.id), text }
+      if (o.dryRun) return { status: 'dry_run' as const, text }
+      return { status: 'posted' as const, id: create('event', text, { parentId: Number(e.summary.rootId) }).id, text }
     }),
     resolveThread, reopenThread, postComment, postReply,
   }

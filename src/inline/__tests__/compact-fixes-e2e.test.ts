@@ -69,9 +69,11 @@ const object = (findings: F[]): ReviewObject => ({ summary: 'A change.', finding
 
 let found: F[] = []
 let props: Prop[] = []
-let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }> = []
+let verdict = 'confirmed'
 let reply: (schema: any) => object = () => ({})
 let regenReply: (ids: string[]) => Array<Record<string, string>> = () => []
+let verdicts: Record<string, string> = {}
 let regenFail: Error | undefined
 let regenUsage: Record<string, number> = { input_tokens: 100, output_tokens: 50 }
 const regenSeen: Array<{ system: string; user: string; ids: string[] }> = []
@@ -85,7 +87,7 @@ function respond(): void {
       if (regenFail) throw regenFail
       return { object: { fixes: regenReply(ids) }, usage: regenUsage }
     }
-    const confirmations = () => ({ fixed_confirmations: p.fixed_confirmations.items.properties.id.enum.map((id: string) => ({ id, verdict: 'confirmed', evidence: 'e' })) })
+    const confirmations = () => ({ fixed_confirmations: p.fixed_confirmations.items.properties.id.enum.map((id: string) => ({ id, verdict: verdicts[id] ?? verdict, evidence: 'e' })) })
     if (p.fixed_confirmations && !p.decisions && !p.summary) return { object: confirmations(), usage: plain }
     if (p.decisions?.items?.properties?.reason_category) {
       return {
@@ -152,9 +154,12 @@ beforeEach(() => {
   found = []
   props = []
   claims = []
+  verdict = 'confirmed'
+  delete cfg.review.compactCrossFileFixes
   reply = () => ({})
   regenReply = () => []
   regenFail = undefined
+  verdicts = {}
   regenUsage = { input_tokens: 100, output_tokens: 50 }
   regenSeen.length = 0
   respond()
@@ -317,6 +322,22 @@ describe('carried fixes', () => {
 })
 
 describe('regenerated fixes', () => {
+  it('a cross-file claim the judge calls not_fixed keeps the row open and still regenerates its lost fix', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/one.ts', 60, 'x') + delta('src/three.ts', 15, 'if (!isStaffApiUrl(req.url)) {')
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: 'if (!isStaffApiUrl(req.url)) {', evidence_file: 'src/three.ts' }]
+    verdict = 'not_fixed'
+    regenReply = ids => ids.map(id => ({ id, proposal: 'pool.close()', body_without_fix: 'Connections are never released, so the pool drains.' }))
+    await run()
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'judge_not_fixed', evidence_file: 'src/three.ts' }])
+    expect(rowOf('F1')).toMatchObject({ status: 'open', fix: { code: 'pool.close()' } })
+    expect(regenSeen).toHaveLength(1)
+    expect(regenSeen[0].ids).toEqual(['F1'])
+  })
+
   const pushTouchingOne = (): void => {
     push(HEAD_B)
     fake.hooks.commitDiff = () => delta('src/one.ts', 60, 'x')
@@ -443,6 +464,47 @@ describe('regenerated fixes', () => {
     expect(regenSeen).toHaveLength(1)
     expect(regenSeen[0].ids).toEqual(['F1', 'F2', 'F3'])
     expect(rows().map(r => r.fix?.code)).toEqual(['fix_F1()', 'fix_F2()', 'fix_F3()'])
+  })
+})
+
+describe('an unconfirmed fixed claim', () => {
+  const FIX_EVIDENCE = 'pool.release(client)'
+  const claimPoolFixed = (extra = ''): void => {
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/one.ts', 5, FIX_EVIDENCE) + extra
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_EVIDENCE }]
+  }
+
+  it('is not handed a regenerated fix when the judge is unsure', async () => {
+    await firstReview()
+    claimPoolFixed()
+    verdicts = { F1: 'unsure' }
+    await run()
+    expect(regenSeen).toHaveLength(0)
+    expect(record().inline.compact.regen_skipped).toEqual(['F1'])
+    expect(rowOf('F1')).toMatchObject({ status: 'open' })
+    expect(rowOf('F1').fix).toBeUndefined()
+  })
+
+  it('is regenerated when the judge saw it still broken', async () => {
+    await firstReview()
+    claimPoolFixed()
+    verdicts = { F1: 'not_fixed' }
+    regenReply = ids => ids.map(id => ({ id, proposal: 'pool.close()' }))
+    await run()
+    expect(regenSeen.map(r => r.ids)).toEqual([['F1']])
+    expect(record().inline.compact.regen_skipped).toBeUndefined()
+  })
+
+  it('leaves a plain touched row in the call and takes only the unconfirmed one out', async () => {
+    await firstReview()
+    claimPoolFixed(delta('src/two.ts', 60, 'y'))
+    verdicts = { F1: 'unsure' }
+    regenReply = ids => ids.map(id => ({ id, proposal: 'if (!user) throw new Error()' }))
+    await run()
+    expect(regenSeen.map(r => r.ids)).toEqual([['F2']])
+    expect(record().inline.compact.regen_skipped).toEqual(['F1'])
   })
 })
 

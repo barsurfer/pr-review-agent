@@ -132,7 +132,7 @@ async function run(opts: RunOpts = {}): Promise<void> {
   const from = completeStructured.mock.calls.length
   const log0 = logSpy.mock.calls.length
   const out = await review(fake.adapter, '7', opts.dryRun ?? false, undefined, opts.force ?? 'off', false, 'repo') as unknown as Record<string, unknown>
-  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, ...record } = out
+  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, result_url: _r, ...record } = out
   const dry = opts.dryRun ? logSpy.mock.calls.slice(log0).map(c => c.join(' ')).join('\n') : undefined
   steps.push(JSON.parse(scrub(JSON.stringify({ calls: callsFrom(from), record, ...(dry !== undefined ? { dry } : {}) }))))
 }

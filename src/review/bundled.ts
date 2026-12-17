@@ -5,7 +5,7 @@
 import { config } from '../config.js'
 import { breadthPass } from './breadth-pass.js'
 import { fetchContext, type FileContext } from '../context/fetcher.js'
-import { runReview, runJudge, PRIOR_STATUS_ADDON, type ConfirmInput } from './client.js'
+import { runReview, runJudge, priorStatusAddon, type ConfirmInput } from './client.js'
 import { ContentFilterError } from '../llm/shared.js'
 import { noteContentFilter } from './content-filter.js'
 import type { JudgeOptions } from './judge-decisions.js'
@@ -106,9 +106,10 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
 
     const prior = ctx.inline?.priorFor(bundle.files)
     const claimIds = prior ? ctx.inline?.claimIdsFor?.(bundle.files) ?? [] : []
-    if (claimIds.length > 0) content += PRIOR_STATUS_ADDON
+    const crossFile = config.review.compactCrossFileFixes
+    if (claimIds.length > 0) content += priorStatusAddon(crossFile)
     // Padding (false, undefined) keeps `prior` at argument 16 without enabling the recommendation or cache.
-    const inlineTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?] = prior ? (claimIds.length > 0 ? [false, undefined, prior, claimIds] : [false, undefined, prior]) : []
+    const inlineTail: [boolean?, { schema: Record<string, unknown>; sessionId?: string }?, { block: string }?, (readonly string[])?, boolean?] = prior ? (claimIds.length > 0 ? (crossFile ? [false, undefined, prior, claimIds, true] : [false, undefined, prior, claimIds]) : [false, undefined, prior]) : []
 
     // Same backstop as CALL_MODEL: the chars/4 estimate can under-count, so on a context-length
     // rejection drop this bundle's file contexts and retry diff-only; if the diff alone won't fit,
@@ -157,18 +158,21 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
       console.log('  Reviewer: NO_CHANGE for this bundle')
       continue
     }
-    if (result.priorStatus) priorStatus.push(...result.priorStatus)
+    if (result.priorStatus) priorStatus.push(...(crossFile ? result.priorStatus.map(p => ({ ...p, bundle: bundle.files })) : result.priorStatus))
+    // A widened prior block lists foreign rows the reviewer may or may not have counted, so count only this bundle's own rows then.
+    const foreign = new Set(ctx.inline?.outsideIdsFor?.(bundle.files) ?? [])
+    const ownOpen = foreign.size > 0 && result.priorStatus ? result.priorStatus.filter(p => !foreign.has(p.id) && p.status === 'still_open').length : undefined
     if (result.review?.delta_stats) {
       sawDelta = true
       deltaStats.resolved += result.review.delta_stats.resolved
-      deltaStats.still_open += result.review.delta_stats.still_open
+      deltaStats.still_open += ownOpen ?? result.review.delta_stats.still_open
       deltaStats.new_findings += result.review.delta_stats.new_findings
     }
 
     let text = result.text
     const found = result.review ? countFindings(result.review) : { high: 0, medium: 0, low: 0 }
     console.log(`  Reviewer findings: ${found.high}H / ${found.medium}M / ${found.low}L`)
-    const confirm = result.priorStatus ? ctx.inline?.confirmFor?.({ priorStatus: result.priorStatus, candidates: result.review?.findings ?? [], files: bundle.files }) : undefined
+    const confirm = result.priorStatus || (crossFile && result.review) ? ctx.inline?.confirmFor?.({ priorStatus: result.priorStatus, candidates: result.review?.findings ?? [], files: bundle.files }) : undefined
     if (config.judge.model && result.review && found.high + found.medium + found.low > 0) {
       // Shown-context anchors need per-pass provenance a bundle does not carry, so only the quality flag is forwarded here.
       const open = ctx.inline?.judgeOpenFor?.(bundle.files)

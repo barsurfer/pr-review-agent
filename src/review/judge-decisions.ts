@@ -45,6 +45,7 @@ export interface JudgePolicy {
   keepMinor: boolean
   keepUnverified: boolean
   keepTestGaps?: boolean
+  consistency?: boolean
 }
 
 export const DEFAULT_JUDGE_POLICY: JudgePolicy = { keepMinor: false, keepUnverified: false }
@@ -72,6 +73,7 @@ export interface AppliedDecision {
   routed_to_section?: string
   anchor_basis?: AnchorBasis
   policy_override?: 'test_gap'
+  consistency_veto?: true
   duplicate_of?: string
   invalid_duplicate?: boolean
   expansions?: Array<{ file: string; accepted: boolean; suppressed_by?: string }>
@@ -87,6 +89,7 @@ export interface JudgeAnomalies {
   duplicate_ids: number
   drop_without_evidence: number
   invalid_duplicate?: number
+  consistency_veto?: number
 }
 
 export interface JudgeOptions {
@@ -161,6 +164,12 @@ export function sanitizeBodyWithoutFix(raw: unknown, body: string): string | und
   return s
 }
 const UNVERIFIED_SCORE_CAP = 5
+// A validated keep scored this low contradicts the score's own definition; logged bench decisions at or below it refute their claim.
+const CONSISTENCY_MAX_SCORE = 2
+// resolve() clamps a missing or malformed score to 0, and Number() turns false, [] and blank strings into 0 too, so only a real number or digit string can read as a refutation.
+const numericScore = (s: unknown): boolean => (typeof s === 'number' ? Number.isFinite(s) : typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s.trim()))
+const vetoable = (r: Resolved, d: JudgeDecision): boolean =>
+  r.action === 'keep' && r.reason_category === 'validated' && numericScore(d.score) && r.score! <= CONSISTENCY_MAX_SCORE
 const NEEDS_EVIDENCE: ReadonlySet<ReasonCategory> = new Set(['incorrect', 'already_handled'])
 const SEVERITY_RANK: Record<Severity, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 }
 const DISCLAIMER = '*"This verdict is opinionated and must be validated by a human reviewer."*'
@@ -373,12 +382,22 @@ export function applyJudgeDecisions(candidates: readonly ReviewFinding[], output
       const withoutFix = proposal && options?.codeProposals ? sanitizeBodyWithoutFix(d.body_without_fix, r.body) : undefined
       return { r: proposal ? { ...r, proposal, ...(withoutFix ? { body_without_fix: withoutFix } : {}) } : r, d }
     })
-    const chosen = resolved.find(x => x.r.action === 'drop') ?? resolved[0]
+    const chosen = resolved.find(x => x.r.action === 'drop') ?? (policy.consistency ? resolved.find(x => vetoable(x.r, x.d)) : undefined) ?? resolved[0]
     if (chosen.r.reclassified_from) anomalies.drop_without_evidence++
     return { i, candidate, r: chosen.r, d: chosen.d }
   })
 
   if (options?.quality) demoteInvalidDuplicates(entries, candidates, index, idx, policy, anomalies)
+
+  // After duplicate demotion so a duplicate of a vetoed twin stays dropped instead of being rescued as unverifiable.
+  if (policy.consistency) {
+    anomalies.consistency_veto = 0
+    for (const e of entries) {
+      if (!e || !vetoable(e.r, e.d)) continue
+      e.r = { ...e.r, action: 'drop', final_severity: null, rewritten: false, consistency_veto: true }
+      anomalies.consistency_veto++
+    }
+  }
 
   const decisions: AppliedDecision[] = []
   const kept: KeptFinding[] = []
@@ -600,6 +619,6 @@ export function summarizeDecisions(decisions: readonly AppliedDecision[]): strin
     const sev = d.final_severity && d.final_severity !== d.original_severity ? ` ${d.original_severity}→${d.final_severity}` : ''
     const score = d.score !== null ? ` ${d.score}/10` : ''
     const anchor = d.anchor_source === 'judge' ? ' (anchored by judge)' : d.anchor_source === 'diff' ? ' (anchored from diff)' : d.anchor_source === 'none' ? ' (no usable line)' : ''
-    return `${d.candidate_id} ${reason}${from} → ${d.action}${sev}${score}${anchor}${d.note ? `: ${d.note}` : ''}`
+    return `${d.candidate_id} ${reason}${from} → ${d.action}${sev}${score}${anchor}${d.note ? `: ${d.note}` : ''}${d.consistency_veto ? ' (consistency veto)' : ''}`
   }).join('\n')
 }

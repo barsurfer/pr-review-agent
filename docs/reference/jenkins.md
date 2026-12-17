@@ -399,6 +399,8 @@ Status text in the reference pipeline (`statusText`), always with state `SUCCESS
 | `SKIP` | `Not reviewed: <skip_reason>`, cut to 120 characters |
 | Agent failed / build aborted | `Review failed, see build log` / `Review aborted, see build log` |
 
+The status `url` can be the record's `result_url` (the comment the agent posted), falling back to `BUILD_URL` when it is absent or the run failed; the reference pipeline still uses `BUILD_URL`.
+
 - The hash is the head the agent read (`checked_commit`, else `source_commit`). The status itself is
   posted on the head the job resolved at the start of the locked section, under the same key on every
   run, so each commit carries one status that later runs update.

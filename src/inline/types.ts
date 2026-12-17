@@ -17,12 +17,13 @@ export interface InlineEngine {
   openAnchors?: Array<{ file: string; lines?: string }>
   compact?: boolean
   claimIdsFor?(files?: string[]): string[]
-  confirmFor?(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[] } | undefined
+  outsideIdsFor?(files: string[]): string[]
+  confirmFor?(input: { priorStatus?: PriorStatus[]; noChange?: boolean; candidates: ReadonlyArray<{ title: string; file?: string; lines?: string }>; files?: string[] }): { block: string; ids: string[]; crossFile?: true } | undefined
   noteConfirmations?(ids: readonly string[], entries: readonly Confirmation[] | undefined): void
   record(): InlineRecord
 }
 
-export interface PriorStatus { id: string; status: 'fixed' | 'still_open'; evidence: string }
+export interface PriorStatus { id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string; bundle?: readonly string[] }
 export interface Confirmation { id: string; verdict: 'confirmed' | 'not_fixed' | 'unsure'; evidence: string }
 
 export interface CompactRecord {
@@ -38,15 +39,21 @@ export interface CompactRecord {
   salvaged?: true
   refreshed?: true
   summary?: true
+  summary_url?: string
+  history_event?: { mode: 'events' | 'footer'; status: 'posted' | 'exists' | 'failed' | 'uncertain' | 'not_written' | 'dry_run' | 'unsupported'; target?: 'summary_reply' | 'timeline'; n?: number; id?: string; reason?: 'lookup' | 'refused' | 'error' }
   migrated?: 'v1'
   state_invalid?: string
   cap?: { limit: number; shown: number; parked: string[]; untracked: number }
   trim?: { steps: number[]; retired: string[] }
   fixes?: { rendered: number; fresh: number; carried: number; rejected: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
-  fixed_claims: Array<{ id: string; accepted: boolean; reason: string }>
+  fixed_claims: Array<{ id: string; accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }>
+  cross_file_fixes?: true
+  reply_guard?: { stripped: Array<{ ids: string[]; claim: string; action?: true; text: string }>; outcome: string[]; state_ids: string[]; provisional?: string[] }
+  answer_corrected?: 'edited' | 'failed'
+  regen_skipped?: string[]
   fix_regen?: { status: 'succeeded' | 'failed' | 'refused'; model: string; requested: number; accepted: number; tokens: { input: number; output: number } | null; cost_usd: number | null }
   fixed_confirm?: { status: 'succeeded' | 'failed' | 'refused'; model: string; tokens: { input: number; output: number } | null; cost_usd: number | null }
-  decisions: Array<{ id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string }>
+  decisions: Array<{ id: string; action: string; comment_id: string; matched_by: string; accepted: boolean; reason: string; quote_sentences?: 2 | 3 }>
 }
 
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW'

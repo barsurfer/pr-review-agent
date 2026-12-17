@@ -41,7 +41,7 @@ import { parseAnswerMarker, SUMMARY_HEADER, LEGACY_HEADER_LINE, LEGACY_HEADER_TA
 import { splitAnyState, verify, verifyAny, withState, withStateV2 } from '../state.js'
 import { v1Summary } from './compact-v1.js'
 import { makeFake, httpErr, ME, HEAD, HEAD12, type Fake } from './fake-bitbucket.js'
-import { REVIEW_OUTPUT_SCHEMA, JUDGE_OUTPUT_SCHEMA, BREADTH_OUTPUT_SCHEMA, reviewOutputSchema, judgeOutputSchema } from '../../review/client.js'
+import { REVIEW_OUTPUT_SCHEMA, JUDGE_OUTPUT_SCHEMA, BREADTH_OUTPUT_SCHEMA, reviewOutputSchema, judgeOutputSchema, PRIOR_STATUS_ADDON, PRIOR_STATUS_ADDON_CROSS_FILE, JUDGE_FIXED_CLAIMS, JUDGE_CROSS_FILE_CLAIMS } from '../../review/client.js'
 import { selectInlineEngine } from '../engine.js'
 import { runCompactSummaryReplies } from '../compact-replies.js'
 import { PARTIAL_FILTER_LINE } from '../../review/content-filter.js'
@@ -78,7 +78,7 @@ let judgeFail: Error | undefined
 let confirmUsage: { input_tokens: number; output_tokens: number } = plain
 let lensFound: F[] = []
 let noChangeReply = false
-let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }> = []
 let verdicts: Record<string, string> = {}
 let reply: (schema: any, user: string) => object = () => ({})
 let failSummaryReply: Error | undefined
@@ -157,7 +157,7 @@ const resetWorld = (): void => {
   fake.hooks.diff = DIFF
   fake.hooks.files = FILES
   fake.hooks.commitDiff = () => delta('src/one.ts', 5, FIX_LINE)
-  Object.assign(cfg.review, { inlineReviews: true, inlineLowThreads: false, inlineAgentAccountId: '', inlineHide: [], inlineView: 'compact', promptCache: false, secondLook: false, bundledReview: false, effort: '', todoScan: false })
+  Object.assign(cfg.review, { inlineReviews: true, inlineLowThreads: false, inlineAgentAccountId: '', inlineHide: [], inlineView: 'compact', promptCache: false, secondLook: false, bundledReview: false, effort: '', todoScan: false, compactCrossFileFixes: false })
   Object.assign(cfg.reply, { maxComments: 5, maxFindingReplies: 5 })
   Object.assign(cfg.judge, { model: 'claude-haiku-5-5', suggestedFixes: false })
   Object.assign(cfg.lenses, { enabled: false, list: 'rel', sections: '', everyReview: true })
@@ -485,13 +485,15 @@ describe('developer decisions in the summary thread', () => {
     expect(rowOf('F3').status).toBe('ignored')
   })
 
-  it('an invalid-quote decision with empty text: resend, then the rephrase answer, nothing recorded, d3 logged once', async () => {
+  it('an invalid-quote decision with empty text: resend, then the outcome line, nothing recorded, d3 logged once', async () => {
     await firstReview()
     mention(summary().id, 'F3 stays, by design.')
     replyWith('', [decide('F3', 'something the developer never wrote')])
     await run()
     expect(replyCalls()).toBe(2)
-    expect(answerBodies()).toEqual([expect.stringContaining(REPHRASE)])
+    expect(answerBodies()).toEqual([expect.stringContaining('No decision was recorded for F3; it is still open.')])
+    expect(answerBodies()[0]).toContain('when you mention me with one plain sentence such as "F3 is intended because …".')
+    expect(answerBodies()[0]).not.toContain(REPHRASE)
     expect(answerBodies()[0]).not.toContain('Recorded:')
     expect(rowOf('F3').status).toBe('open')
     expect(record().inline.compact.decisions).toEqual([{ id: 'F3', action: 'ignore', comment_id: expect.any(String), matched_by: 'id', accepted: false, reason: 'd3' }])
@@ -678,6 +680,7 @@ describe('developer decisions in the summary thread', () => {
     await run()
     expect(rowOf('F3').status).toBe('open')
     expect(answerBodies()[0]).not.toContain('Recorded:')
+    expect(answerBodies()[0]).toContain('No decision was recorded for F3; it is still open.')
     expect(record().inline.compact.decisions[0]).toMatchObject({ accepted: false, reason: 'd4' })
   })
 
@@ -688,6 +691,7 @@ describe('developer decisions in the summary thread', () => {
     await run()
     expect(rowOf('F3').status).toBe('open')
     expect(record().inline.compact.decisions[0].reason).toBe('d2')
+    expect(answerBodies()[0]).toContain('A decision was not recorded because the comment does not clearly name the finding; name it by its id, e.g. "F1 is intended because …".')
   })
 
   it('a comment without a mention is not answered and records nothing', async () => {
@@ -1700,5 +1704,387 @@ describe('cap, parking and trims', () => {
     expect(rec.trim.steps).toEqual([7])
     expect(rows().some(f => f.body === 'Lead sentence 19.')).toBe(true)
     expect(rows()).toHaveLength(20)
+  })
+})
+
+describe('fixed across files', () => {
+  const XF = 'if (!isStaffApiUrl(req.url)) {'
+  const crossClaims = (file = 'src/three.ts') => { claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE, evidence_file: file }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }] }
+  const reviewerCalls = () => completeStructured.mock.calls.filter(c => c[2]?.properties?.prior_status)
+  const claimsFixture = async (): Promise<void> => {
+    await firstReview()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/three.ts', 15, FIX_LINE)
+    found = []
+    crossClaims()
+  }
+
+  it('setting on: a fix in another file closes the row after the gates and one claims-only call that sees both files', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await claimsFixture()
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', closed: 2, evidence: `three.ts: ${FIX_LINE}` })
+    expect(summary().body).toContain(` · fixed in review 2: \`three.ts: ${FIX_LINE}\``)
+    expect(rowOf('F2').status).toBe('open')
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', evidence_file: 'src/three.ts' }])
+    expect(record().inline.compact.cross_file_fixes).toBe(true)
+    const [reviewer] = reviewerCalls()
+    expect(reviewer[0].endsWith(PRIOR_STATUS_ADDON_CROSS_FILE)).toBe(true)
+    expect(reviewer[2].properties.prior_status.items.required).toContain('evidence_file')
+    expect(confirmOnlyCalls()).toHaveLength(1)
+    const [system, user] = confirmOnlyCalls()[0]
+    expect(system.endsWith(JUDGE_CROSS_FILE_CLAIMS)).toBe(true)
+    expect(user).toContain('diff --git a/src/one.ts b/src/one.ts')
+    expect(user).toContain('diff --git a/src/three.ts b/src/three.ts')
+    expect(user).toContain('(where the reviewer says the fix is):')
+    expect(user).toContain('No changes since that commit in src/one.ts.')
+    expect(user).toContain('Current code at the finding (unchanged since that commit)')
+  })
+
+  it('setting off with the same claim still sent: g2 as today, no evidence_file anywhere, request equal to today\'s', async () => {
+    await claimsFixture()
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2' }])
+    expect(record().inline.compact).not.toHaveProperty('cross_file_fixes')
+    const [reviewer] = reviewerCalls()
+    expect(reviewer[0].endsWith(PRIOR_STATUS_ADDON)).toBe(true)
+    expect(reviewer[0]).not.toContain('evidence_file')
+    expect(reviewer[2]).toEqual(reviewOutputSchema(false, ['F1', 'F2', 'F3']))
+    expect(confirmOnlyCalls()).toHaveLength(0)
+  })
+
+  it('setting off, a same-file claim: the claims-only system prompt and the block are today\'s', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }, { id: 'F2', status: 'still_open', evidence: '' }]
+    await run()
+    const [system, user] = confirmOnlyCalls()[0]
+    expect(system.endsWith(JUDGE_FIXED_CLAIMS)).toBe(true)
+    expect(system).not.toContain('CROSS-FILE')
+    expect(user).not.toContain('where the reviewer says the fix is')
+    expect(user).toContain("Reviewer's evidence (a changed line): ")
+  })
+
+  it('setting on, a same-file claim with an empty evidence_file: today\'s close, no file prefix, no cross-file rule', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE, evidence_file: '' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', evidence: FIX_LINE })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok' }])
+    expect(confirmOnlyCalls()[0][0]).not.toContain('CROSS-FILE')
+  })
+
+  it('judge unsure or not_fixed on a cross-file claim keeps the row open and logs the file', async () => {
+    cfg.review.compactCrossFileFixes = true
+    for (const [verdict, reason] of [['unsure', 'judge_unsure'], ['not_fixed', 'judge_not_fixed']] as const) {
+      resetWorld()
+      cfg.review.compactCrossFileFixes = true
+      await claimsFixture()
+      verdicts = { F1: verdict }
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason, evidence_file: 'src/three.ts' }])
+    }
+  })
+
+  it('an unresolvable evidence_file is g2 and keeps the raw value in the record', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await claimsFixture()
+    crossClaims('src/nowhere.ts')
+    await run()
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2', evidence_file: 'src/nowhere.ts' }])
+    expect(confirmOnlyCalls()).toHaveLength(0)
+  })
+
+  it('a comment as evidence in another file is g3 with detail comment, nobody is asked', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => delta('src/three.ts', 15, '// fixed by the interceptor now')
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: '// fixed by the interceptor now', evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g3', evidence_file: 'src/three.ts', detail: 'comment' }])
+    expect(confirmOnlyCalls()).toHaveLength(0)
+  })
+
+  it('with candidates the main judge carries the claim and the cross-file rule, and no claims-only call follows', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await claimsFixture()
+    found = [RACE]
+    await run()
+    const piggy = completeStructured.mock.calls.filter(c => c[2]?.properties?.decisions && c[2].properties.fixed_confirmations)
+    expect(piggy).toHaveLength(1)
+    expect(piggy[0][0]).toContain(JUDGE_CROSS_FILE_CLAIMS)
+    expect(piggy[0][1]).toContain('(where the reviewer says the fix is):')
+    expect(confirmOnlyCalls()).toHaveLength(0)
+    expect(rowOf('F1').status).toBe('fixed')
+  })
+
+  it('setting on, a same-file claim naming its own file: the judged claim keeps evidence_file in the record', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE, evidence_file: 'src/one.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', evidence: FIX_LINE })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', evidence_file: 'src/one.ts' }])
+    expect(confirmOnlyCalls()[0][0]).not.toContain('CROSS-FILE')
+  })
+
+  describe('bundles', () => {
+    const files = (system: string): string[] => (system.match(/the diff contains only: (.*?)\. Review only/)?.[1] ?? '').split(', ')
+    let askedFor: string[][] = []
+    let rowAlso: F[] = []
+    // A bundle reviewer can only claim an id its request lists, and cites evidence from its own delta.
+    const bundleMock = (claimFor: (bundleFiles: string[], id: string) => { status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }) => {
+      const original = completeStructured.getMockImplementation()!
+      completeStructured.mockImplementation(async (system: string, user: unknown, schema: any, opts: unknown) => {
+        if (schema?.properties?.summary && system.includes('## BUNDLED REVIEW')) {
+          const own = files(system)
+          const listed: string[] | undefined = schema.properties.prior_status?.items?.properties?.id?.enum
+          askedFor.push(listed ?? [])
+          const status = listed ? listed.map(id => ({ id, ...claimFor(own, id) })) : undefined
+          return { object: { ...object([...found, ...rowAlso].filter(f => own.includes(f.file!))), ...(status ? { prior_status: status } : {}) }, usage: plain }
+        }
+        return original(system, user, schema, opts)
+      })
+    }
+    const bundleReviewers = () => completeStructured.mock.calls.filter(c => c[2]?.properties?.summary && String(c[0]).includes('## BUNDLED REVIEW'))
+    const setup = async (): Promise<void> => {
+      cfg.review.bundledReview = true
+      cfg.anthropic.maxInputTokens = 2600
+      fake.hooks.diff = PATHS.map(p => bulk(p, 120)).join('')
+      found = [POOL, NULLS]
+      await run()
+      push(HEAD_B)
+      fake.hooks.commitDiff = () => delta('src/three.ts', 80, FIX_LINE)
+      found = []
+      rowAlso = []
+      askedFor = []
+      completeStructured.mockClear()
+    }
+    const fixedHere = (bundleFiles: string[], id: string) => (id === 'F1' && bundleFiles.includes('src/three.ts') ? { status: 'fixed' as const, evidence: FIX_LINE, evidence_file: 'src/three.ts' } : { status: 'still_open' as const, evidence: '', evidence_file: '' })
+
+    it('setting on: every bundle is asked about every open row, the claim is gated after all bundles and one claims-only call carries both files', async () => {
+      cfg.review.compactCrossFileFixes = true
+      await setup()
+      bundleMock(fixedHere)
+      await run()
+      const calls = bundleReviewers()
+      expect(calls.length).toBeGreaterThan(1)
+      for (const c of calls) {
+        expect(c[1]).toContain('[F1] HIGH · src/one.ts:5')
+        expect(c[2].properties.prior_status.items.properties.id.enum).toContain('F1')
+      }
+      const withEvidence = calls.find(c => files(c[0]).includes('src/three.ts'))!
+      expect(withEvidence[1].split('## Changes Since Your Last Review')[1]).not.toContain('src/one.ts')
+      expect(completeStructured.mock.calls.filter(c => c[2]?.properties?.decisions && c[2].properties.fixed_confirmations)).toHaveLength(0)
+      expect(confirmOnlyCalls()).toHaveLength(1)
+      expect(confirmOnlyCalls()[0][1]).toContain('diff --git a/src/one.ts b/src/one.ts')
+      expect(confirmOnlyCalls()[0][1]).toContain('diff --git a/src/three.ts b/src/three.ts')
+      expect(rowOf('F1')).toMatchObject({ status: 'fixed', evidence: `three.ts: ${FIX_LINE}` })
+    })
+
+    it('setting off: the other bundle is not asked about F1, and nothing is claimed', async () => {
+      await setup()
+      bundleMock(fixedHere)
+      await run()
+      const withEvidence = bundleReviewers().find(c => files(c[0]).includes('src/three.ts'))!
+      expect(withEvidence[1]).not.toContain('[F1]')
+      expect(withEvidence[2].properties.prior_status?.items.properties.id.enum ?? []).not.toContain('F1')
+      expect(rowOf('F1').status).toBe('open')
+    })
+
+    it('the PR-wide still_open count is the sum over each bundle own rows, setting on or off', async () => {
+      for (const on of [false, true]) {
+        resetWorld()
+        cfg.review.compactCrossFileFixes = on
+        await setup()
+        const original = completeStructured.getMockImplementation()!
+        completeStructured.mockImplementation(async (system: string, user: unknown, schema: any, opts: unknown) => {
+          const r = await original(system, user, schema, opts)
+          const listed: string[] | undefined = schema?.properties?.prior_status?.items?.properties?.id?.enum
+          if (system.includes('## BUNDLED REVIEW') && r.object.summary) {
+            return { ...r, object: { ...r.object, delta_stats: { resolved: 0, still_open: listed?.length ?? 0, new_findings: 0 }, ...(listed ? { prior_status: listed.map(id => ({ id, status: 'still_open', evidence: '', evidence_file: '' })) } : {}) } }
+          }
+          return r
+        })
+        await run()
+        expect(record().delta.still_open, `setting ${on}`).toBe(2)
+      }
+    })
+
+    it('G4 across bundles: the row file\'s bundle re-reports F1 while the other claims it fixed, so it stays open', async () => {
+      cfg.review.compactCrossFileFixes = true
+      await setup()
+      rowAlso = [POOL]
+      bundleMock(fixedHere)
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g4', evidence_file: 'src/three.ts' }])
+    })
+
+    it('G4 across bundles: a re-report the judge dropped still blocks the other bundle claim', async () => {
+      cfg.review.compactCrossFileFixes = true
+      await setup()
+      rowAlso = [POOL]
+      bundleMock(fixedHere)
+      const inner = completeStructured.getMockImplementation()!
+      completeStructured.mockImplementation(async (system: string, user: unknown, schema: any, opts: unknown) => {
+        const r = await inner(system, user, schema, opts)
+        if (schema?.properties?.decisions?.items?.properties?.reason_category) {
+          return { ...r, object: { ...r.object, decisions: r.object.decisions.map((d: object) => ({ ...d, reason_category: 'incorrect', score: 1 })) } }
+        }
+        return r
+      })
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g4', evidence_file: 'src/three.ts' }])
+    })
+
+    it('the PR-wide still_open count never drops below what the bundles own rows report', async () => {
+      cfg.review.compactCrossFileFixes = true
+      await setup()
+      const original = completeStructured.getMockImplementation()!
+      completeStructured.mockImplementation(async (system: string, user: unknown, schema: any, opts: unknown) => {
+        const r = await original(system, user, schema, opts)
+        const listed: string[] | undefined = schema?.properties?.prior_status?.items?.properties?.id?.enum
+        if (system.includes('## BUNDLED REVIEW') && r.object.summary && listed) {
+          // A reviewer that counts only its own file's rows would report 1 here while listing both.
+          return { ...r, object: { ...r.object, delta_stats: { resolved: 0, still_open: 0, new_findings: 0 }, prior_status: listed.map(id => ({ id, status: 'still_open', evidence: '', evidence_file: '' })) } }
+        }
+        return r
+      })
+      await run()
+      expect(record().delta.still_open).toBe(2)
+    })
+
+    it('conflicting bundles: still_open from one and fixed from the other is gated and judged; unsure keeps it open', async () => {
+      cfg.review.compactCrossFileFixes = true
+      await setup()
+      bundleMock(fixedHere)
+      verdicts = { F1: 'unsure' }
+      await run()
+      expect(rowOf('F1').status).toBe('open')
+      expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'judge_unsure', evidence_file: 'src/three.ts' }])
+    })
+  })
+})
+
+describe('answers against a summary that may not land', () => {
+  const answerBodies = (): string[] => answers().map(a => a.body)
+  const FIXED_TEXT = 'F1 was fixed in review 2.'
+  const NOTE = 'the status of F1 from review 2 is not recorded yet'
+
+  const confirmedFixWithQuestion = async (): Promise<void> => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    mention(summary().id, 'why is F2 still open?')
+    reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: FIXED_TEXT, decisions: [] })
+  }
+
+  it('a decision whose answer posted but whose summary edit was refused is folded by the next run, with no second answer', async () => {
+    await firstReview()
+    push(HEAD_B)
+    found = []
+    mention(summary().id, 'F3 is by design.')
+    replyWith('Noted.', [decide('F3', 'F3 is by design.')])
+    const prior = fake.counts.edit
+    fake.hooks.failEdit = n => (n === prior + 1 ? httpErr(400) : undefined)
+    await run().catch(() => undefined)
+    expect(answerBodies()).toHaveLength(1)
+    expect(answerBodies()[0]).toContain('Marked F3 as ignored.')
+    expect(answerBodies()[0]).not.toContain('not recorded yet')
+    expect(rowOf('F3').status).toBe('open')
+    fake.hooks.failEdit = undefined
+    await run()
+    expect(rowOf('F3')).toMatchObject({ status: 'ignored' })
+    expect(answerBodies()).toHaveLength(1)
+  })
+
+  it('a fixed status named in the answer is marked as not recorded when the head moves after the answer posts', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    const prior = fake.counts.edit
+    await run()
+    expect(fake.counts.edit - prior).toBe(1)
+    expect(answerBodies()[0]).toContain(FIXED_TEXT)
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(parseAnswerMarker(answerBodies()[0])).toMatchObject({ target: 'summary' })
+    expect(answerBodies()[0].trimEnd().split('\n').pop()).toMatch(/^\*Answer on summary \| through \d+/)
+    expect(record().inline.compact).toMatchObject({ answer_corrected: 'edited', reply_guard: { provisional: ['F1'] } })
+    expect(rowOf('F1').status).toBe('open')
+  })
+
+  it('a no-op statement about a status this review set is corrected when the summary does not land', async () => {
+    await confirmedFixWithQuestion()
+    mention(summary().id, 'F1 is by design.')
+    replyWith('', [decide('F1', 'F1 is by design.')])
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    await run()
+    expect(answerBodies()[0]).toContain('F1 is already marked fixed (review 2), so there is nothing to ignore.')
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(record().inline.compact.answer_corrected).toBe('edited')
+  })
+
+  it('the outcome-only fallback keeps its correction when the summary does not land', async () => {
+    await confirmedFixWithQuestion()
+    mention(summary().id, 'F1 is by design.')
+    replyWith('', [decide('F1', 'something never written')])
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    await run()
+    expect(answerBodies()[0]).toContain('No decision was recorded for F1')
+    expect(answerBodies()[0]).toContain(NOTE)
+    expect(record().inline.compact.answer_corrected).toBe('edited')
+  })
+
+  it('a correction edit that fails is recorded and does not change the outcome', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.onCreate = kind => { if (kind === 'reply') push(HEAD_C) }
+    const prior = fake.counts.edit
+    fake.hooks.failEdit = n => (n === prior + 1 ? httpErr(400) : undefined)
+    await run()
+    expect(answerBodies()[0]).not.toContain(NOTE)
+    expect(record().inline.outcome).toBe('head_moved_partial')
+    expect(record().inline.compact.answer_corrected).toBe('failed')
+  })
+
+  it('a summary write that lands leaves the answer alone and records no correction', async () => {
+    await confirmedFixWithQuestion()
+    const prior = fake.counts.edit
+    await run()
+    expect(answerBodies()[0]).toContain(FIXED_TEXT)
+    expect(answerBodies()[0]).not.toContain(NOTE)
+    expect(fake.counts.edit - prior).toBe(1)
+    expect(record().inline.compact.answer_corrected).toBeUndefined()
+    expect(rowOf('F1').status).toBe('fixed')
+  })
+
+  it('an unknown outcome of the summary edit leaves the answer alone', async () => {
+    await confirmedFixWithQuestion()
+    fake.hooks.failEdit = () => httpErr(500)
+    await run().catch(() => undefined)
+    expect(answerBodies()[0]).not.toContain(NOTE)
+  })
+
+  it('a withdraw claim is replaced by the real state in the posted answer, and the reply guard is recorded', async () => {
+    await firstReview()
+    mention(summary().id, 'were findings fixed?')
+    reply = (schema: any) => ({ through: schema.properties.through.enum.at(-1), text: 'F2 is addressed here, so I withdraw it. The null check is still missing.', decisions: [] })
+    await run()
+    const a = answerBodies()[0]
+    expect(a).not.toMatch(/withdr/i)
+    expect(a).toContain('The null check is still missing.')
+    expect(a).toContain('F2 is still open. An open finding closes when a later review confirms a fix, or when you mention me with one plain sentence such as "F2 is intended because …".')
+    expect(record().inline.compact.reply_guard).toMatchObject({ stripped: [{ ids: ['F2'], claim: 'withdrawn', action: true }], state_ids: ['F2'], outcome: [] })
   })
 })

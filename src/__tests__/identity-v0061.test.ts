@@ -227,7 +227,7 @@ async function legacy(opts: Options = {}) {
   const adapter = new BitbucketAdapter(API, 'test', 'bot', 'x')
   adapter.setRepoSlug('repo')
   const out = await review(adapter, '100', opts.dryRun ?? false, opts.promptPath, opts.force ?? 'off', false, 'repo')
-  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, ...record } = out as any
+  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, result_url: _r, ...record } = out as any
   const lines = logSpy.mock.calls.map(c => c.join(' '))
   const dryRun = opts.dryRun ? lines.slice(lines.findIndex(l => l.includes('=== DRY RUN'))).join('\n').split('\n=== Usage ===')[0] : undefined
   return { requests, calls: calls(), completes: completes(), record, ...(dryRun === undefined ? {} : { dryRun }) }

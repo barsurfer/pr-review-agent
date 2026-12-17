@@ -71,7 +71,7 @@ const plain = { input_tokens: 100, output_tokens: 50 }
 const object = (findings: F[]): ReviewObject => ({ summary: 'A change.', findings, behavioral_diff: [], production_risk: [], unresolved_questions: [], delta_stats: { resolved: 0, still_open: 1, new_findings: findings.length } })
 
 let found: F[] = []
-let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }> = []
+let claims: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string }> = []
 let decisions: Array<{ id: string; action: 'ignore' | 'reopen'; quote: string; by?: string }> = []
 let onReply: (() => void) | undefined
 let replyText = 'Understood.'
@@ -157,7 +157,7 @@ beforeEach(() => {
   replyText = 'Understood.'
   last = undefined
   delete cfg.reply.mode
-  Object.assign(cfg.review, { inlineReviews: true, inlineAgentAccountId: '', inlineView: 'compact', targetMergeCheck: false })
+  Object.assign(cfg.review, { inlineReviews: true, inlineAgentAccountId: '', inlineView: 'compact', targetMergeCheck: false, compactCrossFileFixes: false })
   Object.assign(cfg.reply, { maxComments: 5, maxFindingReplies: 5 })
   vi.mocked(loadPrompt).mockResolvedValue({ content: 'System prompt here', source: 'repo' } as never)
   vi.mocked(fetchContext).mockResolvedValue([])
@@ -168,6 +168,12 @@ beforeEach(() => {
 afterEach(() => { delete cfg.reply.mode })
 
 describe('compact on Azure DevOps', () => {
+  it('1a: result_url is the summary thread link with a discussionId', async () => {
+    await firstReview()
+    expect(record().result_url).toBe(`https://dev.azure.com/org/proj/_git/repo/pullrequest/7?discussionId=${summaryThread().id}`)
+    expect(record().result_url).toBe(record().inline.compact.summary_url)
+  })
+
   it('1: the first review makes one non-blocking thread with the signed summary and posts no roots', async () => {
     await firstReview()
     expect(fake.threads).toHaveLength(1)
@@ -194,6 +200,34 @@ describe('compact on Azure DevOps', () => {
     expect(rowOf('F2').status).toBe('open')
     expect(verifyAny(body(), BOT_ID)?.state).toEqual({ n: 2, commits: [HEAD12, F2_12] })
     expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok' }])
+  })
+
+  it('2b: a file deleted in the push cannot be cross-file evidence, though Azure marks it only with +++ /dev/null', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    const GONE = sha(6)
+    const { 'src/three.ts': _removed, ...withoutThree } = BASE
+    fake.add(GONE, [F1], withoutThree)
+    push(GONE)
+    claims = [{ id: 'F1', status: 'fixed', evidence: 'three 14', evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1').status).toBe('open')
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: false, reason: 'g2', evidence_file: 'src/three.ts' }])
+  })
+
+  it('2c: a fix in another file closes F1 with COMPACT_CROSS_FILE_FIXES', async () => {
+    cfg.review.compactCrossFileFixes = true
+    await firstReview()
+    const GUARD = 'if (!isStaffApiUrl(req.url)) {'
+    const X = sha(5)
+    fake.add(X, [F1], { ...BASE, 'src/three.ts': lines('three', [14, GUARD]) })
+    push(X)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: GUARD, evidence_file: 'src/three.ts' }, { id: 'F2', status: 'still_open', evidence: '', evidence_file: '' }]
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', evidence: `three.ts: ${GUARD}` })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', evidence_file: 'src/three.ts' }])
+    expect(record().inline.compact.cross_file_fixes).toBe(true)
   })
 
   it('3: an upper-case GUID mention is answered, recorded with its comment id and refreshed; a rerun writes nothing', async () => {
@@ -358,6 +392,34 @@ describe('compact on Azure DevOps', () => {
     found = []
     await run()
     expect(rowOf('F3').status).toBe('ignored')
+  })
+
+  it('13b: a fixed status named in an answer is marked as not recorded when the head moves after the answer posts', async () => {
+    await firstReview()
+    push(F2)
+    found = []
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    mention('why is F2 still open?')
+    replyText = 'F1 was fixed in review 2.'
+    fake.afterWrite = () => { push(F3); fake.afterWrite = undefined }
+    await run()
+    expect(record().inline.outcome).toBe('head_moved_partial')
+    expect(botComments()).toHaveLength(1)
+    expect(botComments()[0].content).toContain('F1 was fixed in review 2.')
+    expect(botComments()[0].content).toContain('the status of F1 from review 2 is not recorded yet')
+    expect(parseAnswerMarker(botComments()[0].content)).toMatchObject({ target: 'summary' })
+    expect(record().inline.compact).toMatchObject({ answer_corrected: 'edited', reply_guard: { provisional: ['F1'] } })
+    expect(rowOf('F1').status).toBe('open')
+  })
+
+  it('13c: a withdraw claim is replaced by the real state', async () => {
+    await firstReview()
+    mention('were findings fixed?')
+    replyText = 'F2 is addressed here, so I withdraw it. The null check is still missing.'
+    await run()
+    const a = botComments()[0].content
+    expect(a).not.toMatch(/withdr/i)
+    expect(a).toContain('F2 is still open. An open finding closes when a later review confirms a fix, or when you mention me with one plain sentence such as "F2 is intended because …".')
   })
 
   describe('14: the 500-comment cap', () => {

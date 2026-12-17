@@ -254,7 +254,7 @@ export interface ReviewContext {
   judgeAnomalies?: JudgeAnomalies
   judgeSanity?: { retried: boolean; degenerate_after_retry: boolean; reasons: string[] }
   judgedFindings?: KeptFinding[]
-  priorStatus?: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string }>
+  priorStatus?: Array<{ id: string; status: 'fixed' | 'still_open'; evidence: string; evidence_file?: string; bundle?: readonly string[] }>
   rereviewLensJudge?: RereviewLensJudge
   lensCandidatesCleared?: boolean
   sectionBlocks?: SectionBlock[]
@@ -317,6 +317,7 @@ export interface ReviewContext {
   mergeNarrowed?: boolean
   deltaBase?: string
   replyLimitNote?: boolean
+  resultUrl?: string
   replyContext?: CommentReply[]
   replyModeWarned?: Set<string>
   replyIdentityIssue?: 'unknown' | 'unsupported'

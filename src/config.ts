@@ -57,6 +57,13 @@ function parseInlineView(value: string): 'threads' | 'compact' {
   return 'threads'
 }
 
+function parseHistoryMode(value: string): 'footer' | 'events' {
+  const v = value.trim().toLowerCase()
+  if (v === 'events') return 'events'
+  if (v !== '' && v !== 'footer') console.warn(`COMPACT_HISTORY=${value.trim()} is not footer or events - using footer`)
+  return 'footer'
+}
+
 function parseInlineHide(value: string): InlineHide[] {
   const wanted = [...new Set(value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean))]
   const unknown = wanted.filter(v => !(INLINE_HIDE_VALUES as readonly string[]).includes(v))
@@ -173,6 +180,8 @@ export const config = {
       keepMinor: optional('ENABLE_JUDGE_KEEP_MINOR', 'false') === 'true',
       keepUnverified: optional('ENABLE_JUDGE_KEEP_UNVERIFIED', 'false') === 'true',
       keepTestGaps: optional('ENABLE_JUDGE_KEEP_TEST_GAPS', 'false') === 'true',
+      // Off by default: drops validated findings the judge itself scored as unlikely.
+      consistency: optional('ENABLE_JUDGE_CONSISTENCY', 'false') === 'true',
     },
     // Off by default: sending the reviewer's file context roughly doubles judge input tokens.
     fileContext: optional('ENABLE_JUDGE_FILE_CONTEXT', 'false') === 'true',
@@ -249,6 +258,8 @@ export const config = {
     inlineHide: parseInlineHide(optional('INLINE_HIDE', '')),
     inlineView: parseInlineView(optional('INLINE_VIEW', '')),
     compactSummary: falseUnlessTrue('COMPACT_SUMMARY'),
+    compactCrossFileFixes: falseUnlessTrue('COMPACT_CROSS_FILE_FIXES'),
+    compactHistory: parseHistoryMode(optional('COMPACT_HISTORY', '')),
     maxFindings: parseInt(optional('MAX_FINDINGS', '0'), 10),   // 0 = unlimited
     splitCheck: optional('ENABLE_SPLIT_CHECK', 'true') !== 'false',
     todoScan: optional('ENABLE_TODO_SCAN', 'true') !== 'false',
