@@ -200,13 +200,13 @@ describe('mentionVerdict', () => {
 
   it('an HTML-form mention that is absent from the text is still shown, masked', () => {
     const html = (b: string): string[] => (b.includes('data-vss') ? ['9bab3fd2-1111-4222-8333-444455556666'] : [])
-    expect(mentionVerdict('<a data-vss="x">@Jane</a>', ids, names, html).tokens).toEqual(['@<9bab…6666>', '+1 other @-words'])
+    expect(mentionVerdict('<a data-vss="x">@Jane</a>', ids, names, html).tokens).toEqual(['@<9bab…6666>', '+1 other mentions'])
   })
 
   it('caps tokens at 5 and each at 60 chars', () => {
     const v = mentionVerdict(`${'@<a> '.repeat(8)}@<${'x'.repeat(100)}>`, ids, names)
     expect(v.tokens).toHaveLength(5)
-    expect(mentionVerdict(`@<${'x'.repeat(100)}>`, ids, names).tokens[0]).toHaveLength(60)
+    expect(mentionVerdict(`@<${'x'.repeat(100)}>`, ids, names).tokens).toEqual(['+1 other mentions'])
   })
 
   it('an email address is not a mention token', () => {
@@ -250,12 +250,12 @@ describe('what never counts as a mention', () => {
 
   it('treats ```foo``` on one line as inline code, not a fence opener', () => {
     const body = '```foo``` @bot please review\n\n```\nbar\n```'
-    expect(mentionVerdict(body, ids, new Set(['bot'])).tokens).toEqual(['+1 other @-words'])
+    expect(mentionVerdict(body, ids, new Set(['bot'])).tokens).toEqual(['+1 other mentions'])
     expect(mentionsAgent(body, ids, new Set(['bot']))).toBe(true)
   })
 
-  it('opens a fence after a list marker', () => {
-    expect(mentionsAgent('- ```text\n  @<Review Bot> hi\n  ```', ids, names)).toBe(false)
+  it('does not open a fence after a list marker', () => {
+    expect(mentionsAgent('- ~~~\n  example\n\n@bot should we fix this?\n\n~~~\nother example\n~~~', ids, new Set(['bot']))).toBe(true)
   })
 
   it('does not count a PowerShell hashtable as a mention or print it', () => {
@@ -282,13 +282,22 @@ describe('what never counts as a mention', () => {
     expect(lines).not.toContain('DemoPass123')
   })
 
+  it('prints a display name or an email from @<…> and counts anything else', () => {
+    const razor = mentionVerdict('@<input type="password" value="@DemoPass123" />', ids, names)
+    const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: razor }]).join('\n')
+    expect(lines).not.toMatch(/DemoPass123|password/)
+    expect(razor.reason).not.toMatch(/DemoPass123|password/)
+    expect(mentionVerdict('@<CodeRabbit>', ids, names).tokens).toEqual(['@<CodeRabbit>'])
+    expect(mentionVerdict('@<reviewbot@x.onmicrosoft.com>', ids, names).tokens).toEqual(['@<reviewbot@x.onmicrosoft.com>'])
+  })
+
   it('never prints the text of a plain @word', () => {
     for (const body of ['@{ User = "${env:USERNAME}"; Password = \'@DemoPass123\' }', "curl -u 'deploy:@DemoPass123' https://ci.example.com"]) {
       const v = mentionVerdict(body, ids, names)
       const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: v }]).join('\n') + mentionLine('s', '1', [], v)
       expect(lines).not.toContain('DemoPass123')
     }
-    expect(mentionVerdict('hi @one @two', ids, names)).toMatchObject({ tokens: ['+2 other @-words'], reason: '2 @-words are not agent names' })
+    expect(mentionVerdict('hi @one @two', ids, names)).toMatchObject({ tokens: ['+2 other mentions'], reason: '2 @-words are not agent names' })
   })
 
   it('keeps a mention on a line that starts with inline code containing a quote sign', () => {

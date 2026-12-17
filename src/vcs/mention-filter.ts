@@ -15,13 +15,14 @@ function isIdShaped(token: string): boolean {
 
 // Templates like @{vm.name} live in code, and a quoted line repeats someone else's words; neither may read as an address.
 // CommonMark fences: open and close only at a line start, a close is a run of the same character at least as long as the opener; an unclosed fence stays visible.
-export function stripFences(body: string): string {
+export function stripFences(body: string, listMarkers = false): string {
+  const opener = new RegExp(`^ {0,3}${listMarkers ? '(?:(?:[-*+]|\\d+[.)])[ \\t]+)?' : ''}(\`{3,}|~{3,})(.*)$`)
   const lines = body.split('\n')
   const out: string[] = []
   let fence: { char: string; len: number; line: number; kept: number } | undefined
   lines.forEach((text, i) => {
     if (!fence) {
-      const open = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(text)
+      const open = opener.exec(text)
       // A backtick fence's info string cannot hold a backtick, which makes a line like ```foo``` inline code.
       if (!open || (open[1][0] === '`' && open[2].includes('`'))) { out.push(text); return }
       fence = { char: open[1][0], len: open[1].length, line: i, kept: out.length }
@@ -85,14 +86,22 @@ function mentionTokens(text: string, foundIds: readonly string[]): string[] {
   const out: string[] = []
   // A @{…} that is not id-shaped is code or data, not a mention, so it is never shown.
   for (const m of text.matchAll(MENTION_TOKEN)) if (isIdShaped(m[1].toLowerCase())) out.push(`@{${maskId(m[1])}}`)
-  for (const m of text.matchAll(ANGLE_MENTION)) out.push(`@<${isIdShaped(m[1].trim().toLowerCase()) ? maskId(m[1].trim()) : m[1]}>`)
-  // A plain @word may be a secret or a path, so only how many there are is shown.
-  const words = [...text.matchAll(WORD_MENTION)].length
+  let hidden = 0
+  for (const m of text.matchAll(ANGLE_MENTION)) {
+    if (isIdShaped(m[1].trim().toLowerCase())) out.push(`@<${maskId(m[1].trim())}>`)
+    else if (looksLikeName(m[1])) out.push(`@<${m[1]}>`)
+    else hidden++
+  }
+  // A plain @word or an @<…> that is not a name may be a secret or markup, so only how many there are is shown.
+  const others = [...text.matchAll(WORD_MENTION)].length + hidden
   // A picker mention in HTML form leaves the id only in an attribute.
   for (const id of foundIds) if (!out.some(t => t.toLowerCase().includes(maskId(id).toLowerCase()))) out.push(`@<${maskId(id)}>`)
-  const shown = out.slice(0, TOKEN_CAP - (words > 0 ? 1 : 0)).map(fragment)
-  return words > 0 ? [...shown, `+${words} other @-words`] : shown
+  const shown = out.slice(0, TOKEN_CAP - (others > 0 ? 1 : 0)).map(fragment)
+  return others > 0 ? [...shown, `+${others} other mentions`] : shown
 }
+
+// Only a display name or an email is safe to print from an @<…>; anything else is markup or a secret.
+const looksLikeName = (raw: string): boolean => /^[\p{L}\p{N} ._-]{1,40}$/u.test(raw.trim()) || /^[^\s@<>"'=/:]+@[^\s@<>"'=/:]+$/.test(raw.trim())
 
 // A @{…} that is not id-shaped is data such as a PowerShell hashtable, so what is inside it is not a mention either.
 function withoutDataBraces(text: string): string {
@@ -122,8 +131,9 @@ export function mentionVerdict(body: string, agentIds: ReadonlySet<string>, agen
     if (name && (mentionsName(lower, '@' + name) || bracketed.includes(name))) return { matched: true, by: 'name', matchedWith: fragment(name), tokens, reason: `name "${fragment(name)}"` }
   }
   const reasons = ids.map(id => `id ${maskId(id)} is not an agent id`)
-  for (const t of bracketed.filter(t => !isIdShaped(t))) reasons.push(fragment(`${t} is not an agent name`))
-  const words = (lower.match(WORD_MENTION) ?? []).length
+  const named = bracketed.filter(t => !isIdShaped(t))
+  for (const t of named.filter(looksLikeName)) reasons.push(fragment(`${t} is not an agent name`))
+  const words = (lower.match(WORD_MENTION) ?? []).length + named.filter(t => !looksLikeName(t)).length
   if (words > 0) reasons.push(words === 1 ? '1 @-word is not an agent name' : `${words} @-words are not agent names`)
   return { matched: false, tokens, reason: reasons.length > 0 ? reasons.slice(0, REASON_CAP).join('; ') : 'no mention token' }
 }

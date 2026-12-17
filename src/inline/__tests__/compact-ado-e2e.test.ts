@@ -679,7 +679,7 @@ describe('compact on Azure DevOps', () => {
       expect(out).toContain('agent ids [9f2c…0000]')
       expect(out).toContain('Mention check: 2 unanswered comment(s) with a mention, 1 addressed to the agent')
       expect(out.match(/Mention check \[/g)).toHaveLength(1)
-      expect(out).toContain('tokens [@<9bab…6666>, +1 other @-words] -> no match (id 9bab…6666 is not an agent id; 1 @-word is not an agent name)')
+      expect(out).toContain('tokens [@<9bab…6666>, +1 other mentions] -> no match (id 9bab…6666 is not an agent id; 1 @-word is not an agent name)')
       expect(out).not.toContain('9bab3fd2')
     })
 

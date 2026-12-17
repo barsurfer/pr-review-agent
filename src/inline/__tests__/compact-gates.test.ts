@@ -145,6 +145,12 @@ describe('G3 reorder and reformat', () => {
     expect(gate(delta, 'sendPayment(user);', { lines: '40-43' }).reason).toBe('g3')
   })
 
+  it('rejects an unchanged line when a far line moved past it within the same hunk', () => {
+    const ctx = ['a2()', 'a3()', 'a4()', 'sendPayment(user);', 'a6()', 'a7()', 'a8()']
+    const delta = section('src/config.ts', `@@ -1,8 +1,8 @@\n-const debug = false;\n${ctx.map(l => ` ${l}`).join('\n')}\n+const debug = false;`)
+    expect(gate(delta, 'sendPayment(user);', { lines: '5' }).reason).toBe('g3')
+  })
+
   it('rejects a line removed at the finding and re-added far away in another hunk', () => {
     const delta = section('src/config.ts', '@@ -42,1 +42,0 @@\n-const risky = cfg.timeout\n@@ -82,0 +81,1 @@\n+const risky = cfg.timeout')
     expect(gate(delta, 'const risky = cfg.timeout').reason).toBe('g3')

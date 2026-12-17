@@ -118,7 +118,7 @@ function sectionHunks(section: string): HunkLine[][] {
 }
 
 // Only lines that occur exactly once on each side are compared, so an appended or duplicated line cannot fake or hide a swap.
-function reorderPositions(hunk: HunkLine[], quote: string): Array<{ o: number; n: number }> {
+function reorderPositions(hunk: HunkLine[], quote: string, inWindow: (o: number, n: number) => boolean): Array<{ o: number; n: number }> {
   // Blank and comment lines, block comments included, move freely with their code, so they say nothing about order.
   const codeOf = (side: HunkLine[]): HunkLine[] => {
     // Block-comment membership is read over the whole side, so comment lines kept as context count too.
@@ -135,9 +135,10 @@ function reorderPositions(hunk: HunkLine[], quote: string): Array<{ o: number; n
   const newSide = codeOf(hunk.filter(l => l.kind !== '-'))
   const tally = (ls: HunkLine[]): Map<string, number> => ls.reduce((m, l) => m.set(l.text, (m.get(l.text) ?? 0) + 1), new Map<string, number>())
   const [co, cn] = [tally(oldSide), tally(newSide)]
-  const common = (ls: HunkLine[]): HunkLine[] => {
-    return ls.filter(l => co.get(l.text) === 1 && cn.get(l.text) === 1)
-  }
+  const posOf = (ls: HunkLine[], key: 'o' | 'n'): Map<string, number> => new Map(ls.map(l => [l.text, l[key]]))
+  const [po, pn] = [posOf(oldSide, 'o'), posOf(newSide, 'n')]
+  // A line that moved to or from far outside the finding says nothing about the order around it.
+  const common = (ls: HunkLine[]): HunkLine[] => ls.filter(l => co.get(l.text) === 1 && cn.get(l.text) === 1 && inWindow(po.get(l.text)!, pn.get(l.text)!))
   const [oldC, newC] = [common(oldSide), common(newSide)]
   const at = (ls: HunkLine[]): number[] => ls.flatMap((l, i) => (l.text === quote ? [i] : []))
   const before = (ls: HunkLine[], i: number): string => ls.slice(0, i).map(l => l.text).sort().join('\n')
@@ -283,7 +284,7 @@ export function gateClaims(input: GateInput): GateResult[] {
       const newTo = mapped?.end ?? range.end
       const near = (v: number, from: number, to: number): boolean => v >= from - NEAR_FIX && v <= to + NEAR_FIX
       const nearLine = (l: HunkLine): boolean => (l.kind === '-' ? near(l.o, range.start, range.end) : near(l.n, newFrom, newTo))
-      const reordered = (h: HunkLine[]): boolean => reorderPositions(h, quote).some(p => near(p.o, range.start, range.end) && near(p.n, newFrom, newTo))
+      const reordered = (h: HunkLine[]): boolean => reorderPositions(h, quote, (o, n) => near(o, range.start, range.end) && near(n, newFrom, newTo)).length > 0
       // Only a reorder done right at the finding is a fix with the same text on both sides.
       if (reformatted && !quoted.some(reordered)) return fail('g3')
       const hit = quoted.some(reordered) || hunks.some(h => h.some(l => l.kind !== ' ' && l.text === quote && nearLine(l)))

@@ -72,7 +72,7 @@ const LEADING_MENTIONS = /^(\s*(?:@<[^<>\n]*>|@\{[^{}\n]*\}|@\S+)[,:;]?)+/gm
 const HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi
 
 // Quoted lines and fenced code are other people's words or examples, so they can neither name a finding nor carry a decision.
-const ownWords = (body: string): string => stripFences(body.replace(/\r\n?/g, '\n').replace(HTML_MENTION, ' ').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' '))
+const ownWords = (body: string): string => stripFences(body.replace(/\r\n?/g, '\n').replace(HTML_MENTION, ' ').split('\n').filter(l => !l.trimStart().startsWith('>')).join('\n').replace(/```[\s\S]*?```/g, ' '), true)
 
 const norm = (s: string): string => s.replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim()
 
