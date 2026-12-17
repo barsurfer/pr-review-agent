@@ -21977,9 +21977,9 @@ var init_file_store = __esm({
           }
         }
         resolveUnderRoot(relPath) {
-          const norm3 = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-          const parts = norm3.split("/").filter((p) => p !== "" && p !== ".");
-          if (path.posix.isAbsolute(norm3) || parts.includes("..")) {
+          const norm4 = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+          const parts = norm4.split("/").filter((p) => p !== "" && p !== ".");
+          if (path.posix.isAbsolute(norm4) || parts.includes("..")) {
             throw new FileStoreError(FileStoreError.ESCAPES_ROOT, relPath);
           }
           return parts.length === 0 ? this.rootPath : path.join(this.rootPath, ...parts);
@@ -42692,6 +42692,8 @@ function createVcsClients(base, label, opts2 = {}) {
     optional: optional2,
     foundFile: lookupRetry ? withRetry(logged, label, sleep2, FOUND_FILE_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS) : optional2,
     mergeCheck: withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
+    // The since-found re-check's reads must not spend the budget the summary write needs.
+    sinceFound: withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
     // Best-effort lookup with its own instance, so repeated 429s on it never spend the required or lookup budgets.
     identity: withRetry(logged, label, sleep2, OPTIONAL_RETRY_BUDGET_MS, OPTIONAL_RETRY_DELAYS_MS),
     redirect: redirectLogged && withRetry(redirectLogged, label, sleep2),
@@ -42739,6 +42741,7 @@ var BitbucketAdapter = class {
   foundFileClient;
   // Own small budgets, so the optional target-merge check never spends the retry budget of required calls or of the instructions lookup.
   mergeCheckClient;
+  sinceFoundClient;
   mergeCheckRedirectClient;
   identityClient;
   workspace;
@@ -42765,6 +42768,7 @@ var BitbucketAdapter = class {
     this.foundFileClient = clients.foundFile;
     this.redirectClient = clients.redirect;
     this.mergeCheckClient = clients.mergeCheck;
+    this.sinceFoundClient = clients.sinceFound;
     this.identityClient = clients.identity;
     this.mergeCheckRedirectClient = clients.mergeCheckRedirect;
   }
@@ -42839,8 +42843,14 @@ var BitbucketAdapter = class {
     return files;
   }
   async getFileContent(filePath, ref) {
+    return this.readFile(this.client, filePath, ref);
+  }
+  async getFileContentOptional(filePath, ref) {
+    return this.readFile(this.sinceFoundClient, filePath, ref);
+  }
+  async readFile(client, filePath, ref) {
     const repoSlug = this.getRepoSlug();
-    const { data } = await this.client.get(
+    const { data } = await client.get(
       `/repositories/${this.workspace}/${repoSlug}/src/${ref}/${filePath}`,
       { responseType: "text" }
     );
@@ -43137,6 +43147,18 @@ var BitbucketAdapter = class {
     const { data } = await this.mergeCheckClient.get(`/repositories/${this.workspace}/${repoSlug}/commit/${commit}`);
     return (data.parents ?? []).map((p) => String(p.hash));
   }
+  // The merge base of an ancestor is the ancestor itself; any other hash means the prefix is not reachable from head.
+  async ancestorCommit(prefix, head2) {
+    const repoSlug = this.getRepoSlug();
+    try {
+      const { data } = await this.sinceFoundClient.get(`/repositories/${this.workspace}/${repoSlug}/merge-base/${prefix}..${head2}`);
+      const hash = typeof data?.hash === "string" ? data.hash : "";
+      return hash.startsWith(prefix) ? hash : null;
+    } catch (err) {
+      if (axios_default.isAxiosError(err) && err.response?.status === 404) return null;
+      throw err;
+    }
+  }
   // repo slug is passed in at call sites via CLI — store it after construction
   repoSlug = "";
   setRepoSlug(slug) {
@@ -43161,6 +43183,9 @@ var BitbucketAdapter = class {
 };
 
 // src/vcs/azure.ts
+init_define_STACK_PROMPTS();
+
+// src/vcs/unified-patch.ts
 init_define_STACK_PROMPTS();
 
 // node_modules/diff/libesm/index.js
@@ -43537,8 +43562,29 @@ function splitLines(text) {
   return result;
 }
 
+// src/vcs/unified-patch.ts
+var PatchBoundError = class extends Error {
+};
+function buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent, ids, bound) {
+  const aPath = oldPath ?? newPath;
+  const bPath = newPath ?? oldPath;
+  const patch = bound ? structuredPatch(aPath, bPath, oldContent, newContent, "", "", bound) : structuredPatch(aPath, bPath, oldContent, newContent, "", "");
+  if (!patch) throw new PatchBoundError("diff exceeded its bound");
+  if (patch.hunks.length === 0) return "";
+  const lines = [`diff --git a/${aPath} b/${bPath}`];
+  if (ids) lines.push(`index ${ids.from}..${ids.to}`);
+  lines.push(`--- ${oldPath ? `a/${oldPath}` : "/dev/null"}`);
+  lines.push(`+++ ${newPath ? `b/${newPath}` : "/dev/null"}`);
+  for (const h of patch.hunks) {
+    lines.push(`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`);
+    for (const l of h.lines) lines.push(l);
+  }
+  return lines.join("\n") + "\n";
+}
+
 // src/vcs/azure.ts
 var MAX_DIFF_FILE_CHARS = 4e5;
+var SINCE_FOUND_TIMEOUT_MS = 3e4;
 var DIFF_PAGE_SIZE = 1e3;
 var MAX_DIFF_PAGES = 50;
 var DiffPageCapError = class extends Error {
@@ -43587,6 +43633,7 @@ var AzureDevOpsAdapter = class {
     this.optionalClient = lookupRetry ? clients.optional : withCallLog(base, "azure");
     this.foundFileClient = lookupRetry ? clients.foundFile : this.optionalClient;
     this.mergeCheckClient = clients.mergeCheck;
+    this.sinceFoundClient = clients.sinceFound;
     this.identityClient = clients.identity;
     console.warn("Azure DevOps adapter is experimental (WIP) \u2014 validated live on cloud Services (reviews + reply flow); on-prem Server is unverified.");
   }
@@ -43600,6 +43647,7 @@ var AzureDevOpsAdapter = class {
   optionalClient;
   foundFileClient;
   mergeCheckClient;
+  sinceFoundClient;
   identityClient;
   authHeader;
   repoSlug = "";
@@ -43658,15 +43706,22 @@ var AzureDevOpsAdapter = class {
     return changes.map((c) => ({ path: c.path, status: mapStatus(c.changeType) }));
   }
   async getFileContent(filePath, ref) {
+    return this.readFile(this.client, filePath, ref);
+  }
+  async getFileContentOptional(filePath, ref) {
+    return this.readFile(this.sinceFoundClient, filePath, ref, SINCE_FOUND_TIMEOUT_MS);
+  }
+  async readFile(client, filePath, ref, timeout) {
     const repo = this.getRepoSlug();
-    const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
+    const { data } = await client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
       params: {
         path: withLeadingSlash(filePath),
         "versionDescriptor.version": ref,
         "versionDescriptor.versionType": "commit"
       },
       headers: { Accept: "text/plain" },
-      responseType: "text"
+      responseType: "text",
+      ...timeout ? { timeout } : {}
     });
     return data;
   }
@@ -43931,19 +43986,30 @@ var AzureDevOpsAdapter = class {
     this.resolved.set(ref, full);
     return full;
   }
-  async lookupCommit(ref, reachableFrom, via) {
+  async recentCommits(reachableFrom, via, timeout) {
     const repo = this.getRepoSlug();
     const { data } = await via.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
         "searchCriteria.itemVersion.version": reachableFrom,
         "searchCriteria.itemVersion.versionType": "commit",
         "searchCriteria.$top": 200
-      }
+      },
+      ...timeout ? { timeout } : {}
     });
-    const matches2 = (data.value ?? []).filter((c) => typeof c.commitId === "string" && c.commitId.startsWith(ref));
+    return data.value ?? [];
+  }
+  // Only the newest 200 commits are searched and the PR iterations are not, so a rebased-away commit reads as unreachable.
+  async ancestorCommit(prefix, head2) {
+    const matches2 = (await this.recentCommits(head2, this.sinceFoundClient, SINCE_FOUND_TIMEOUT_MS)).filter((c) => typeof c.commitId === "string" && c.commitId.startsWith(prefix));
+    if (matches2.length > 1) throw new Error(`abbreviated commit ${prefix} matches ${matches2.length} commits`);
+    return matches2.length === 1 ? matches2[0].commitId : null;
+  }
+  async lookupCommit(ref, reachableFrom, via) {
+    const recent = await this.recentCommits(reachableFrom, via);
+    const matches2 = recent.filter((c) => typeof c.commitId === "string" && c.commitId.startsWith(ref));
     if (matches2.length > 1) throw new Error(`abbreviated commit ${ref} matches ${matches2.length} commits`);
     if (matches2.length === 1) return matches2[0].commitId;
-    const notFound = `cannot resolve abbreviated commit ${ref} within the ${(data.value ?? []).length} most recent commits`;
+    const notFound = `cannot resolve abbreviated commit ${ref} within the ${recent.length} most recent commits`;
     if (!this.prId) throw new Error(notFound);
     let iterationHead;
     try {
@@ -44152,21 +44218,6 @@ function azureTargetMergeCheck(baseUrl, explicit) {
   } catch {
     return false;
   }
-}
-function buildUnifiedFilePatch(oldPath, newPath, oldContent, newContent, ids) {
-  const aPath = oldPath ?? newPath;
-  const bPath = newPath ?? oldPath;
-  const patch = structuredPatch(aPath, bPath, oldContent, newContent, "", "");
-  if (patch.hunks.length === 0) return "";
-  const lines = [`diff --git a/${aPath} b/${bPath}`];
-  if (ids) lines.push(`index ${ids.from}..${ids.to}`);
-  lines.push(`--- ${oldPath ? `a/${oldPath}` : "/dev/null"}`);
-  lines.push(`+++ ${newPath ? `b/${newPath}` : "/dev/null"}`);
-  for (const h of patch.hunks) {
-    lines.push(`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`);
-    for (const l of h.lines) lines.push(l);
-  }
-  return lines.join("\n") + "\n";
 }
 
 // src/vcs/github.ts
@@ -46933,8 +46984,8 @@ function quoteFile(candidate, d, idx) {
   const keys = [...idx.byFile.keys()];
   for (const raw of [candidate.file, d.anchor_file, filePrefix(d.anchor_quote), filePrefix(d.evidence)]) {
     if (!raw) continue;
-    const norm3 = normalizeFindingPath(String(raw), keys);
-    if (idx.byFile.has(norm3)) return norm3;
+    const norm4 = normalizeFindingPath(String(raw), keys);
+    if (idx.byFile.has(norm4)) return norm4;
   }
   return void 0;
 }
@@ -49649,7 +49700,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs6.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.76";
+    if (true) return "0.0.77";
     return "unknown";
   }
 }
@@ -49661,7 +49712,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "cf52a7e";
+    if (true) return "eec4e12";
     return "unknown";
   }
 }
@@ -53089,6 +53140,27 @@ function gateClaims(input) {
     return { id: c.id, reason: "ok", evidence: c.evidence, file: file.newPath, section, ...named };
   });
 }
+function notInDelta(claim, row, deltaDiff, deltaBase, prDiff) {
+  if (!row || !isOpen(row) || !row.file || !parseLineRange(row.lines) || row.base !== deltaBase) return void 0;
+  const quote2 = gutterless(claim.evidence);
+  if (quote2.length < MIN_EVIDENCE) return void 0;
+  const dm = parseDeltaMap(deltaDiff);
+  const sections2 = splitDiffByFile(deltaDiff);
+  const changed = (path4) => {
+    const s = sections2.get(path4);
+    return s !== void 0 && deltaLines(s).some((l) => l.text === quote2);
+  };
+  const rowPath = dm.get(row.file)?.newPath ?? row.file;
+  const raw = claim.evidence_file?.trim() ?? "";
+  let cross = false;
+  if (raw) {
+    const evPath = resolveEvidencePath(raw, dm, sections2) ?? (prDiff ? resolveEvidencePath(raw, dm, splitDiffByFile(prDiff)) : void 0);
+    if (!evPath) return void 0;
+    cross = evPath !== rowPath;
+    if (cross && changed(evPath)) return void 0;
+  }
+  return !cross && changed(rowPath) ? void 0 : { cross };
+}
 var CONTEXT_PAD = 8;
 var CONTEXT_MAX_LINES = 40;
 var CONTEXT_MAX_CHARS = 4e3;
@@ -53153,6 +53225,124 @@ function confirmBlock(accepted) {
     ].join("\n");
   });
   return ["## Fixed Claims to Confirm", "Open findings from earlier reviews that the reviewer says the latest changes fixed. They are not candidates.", ...parts].join("\n");
+}
+
+// src/inline/since-found.ts
+init_define_STACK_PROMPTS();
+var WIDEN_CAP = 5;
+var MAX_SIDE_CHARS = 4e5;
+var MAX_EXCERPT_CHARS = 2e4;
+var EXCERPT_PAD = 8;
+var spanOf = (m) => m?.line === void 0 ? void 0 : { start: m.line, end: m.end ?? m.line };
+var rangeText = (w) => w.end > w.start ? `${w.start}-${w.end}` : String(w.start);
+var norm2 = (t) => t.replace(/\s+/g, " ").trim();
+function invertSection(patch) {
+  const out = [];
+  let inHunk = false;
+  let from;
+  const bare = (p) => p.replace(/^[ab]\//, "");
+  const side = (p, prefix) => p === "/dev/null" ? p : `${prefix}${bare(p)}`;
+  for (const raw of patch.split("\n")) {
+    const h = /^@@ -(\d+(?:,\d+)?) \+(\d+(?:,\d+)?) @@/.exec(raw);
+    if (h) {
+      inHunk = true;
+      out.push(`@@ -${h[2]} +${h[1]} @@`);
+      continue;
+    }
+    if (inHunk) {
+      out.push(raw.startsWith("+") ? `-${raw.slice(1)}` : raw.startsWith("-") ? `+${raw.slice(1)}` : raw);
+      continue;
+    }
+    const g = /^diff --git a\/(.+?) b\/(.+)$/.exec(raw);
+    if (g) out.push(`diff --git a/${g[2]} b/${g[1]}`);
+    else if (raw.startsWith("--- ")) from = raw.slice(4);
+    else if (raw.startsWith("+++ ")) out.push(`--- ${side(raw.slice(4), "a/")}`, `+++ ${side(from ?? "/dev/null", "b/")}`);
+    else out.push(raw);
+  }
+  return out.join("\n");
+}
+function sinceFoundWindows(deltaMap, row, patch, headPath, headLines) {
+  const m = row.file ? mapLine(deltaMap, row.file, row.lines) : null;
+  const head2 = spanOf(m);
+  if (!m || !head2) return "ambiguous_map";
+  if (head2.start < 1 || head2.start > head2.end || head2.end > headLines || head2.end - head2.start > 2 * CONTEXT_MAX_LINES) return "ambiguous_map";
+  const found = spanOf(mapLine(parseDeltaMap(invertSection(patch)), headPath, rangeText(head2)));
+  if (!found || found.start > found.end) return "ambiguous_map";
+  const back = spanOf(mapLine(parseDeltaMap(patch), row.file, rangeText(found)));
+  if (!back || Math.abs(back.start - head2.start) > NEAR_FIX || Math.abs(back.end - head2.end) > NEAR_FIX) return "ambiguous_map";
+  return { head: { ...head2, g: m.g }, found };
+}
+function sinceFoundGate(row, evidence, patch, found, candidates) {
+  const opened = row.opened;
+  return gateClaims({ claims: [{ id: row.id, evidence }], rows: /* @__PURE__ */ new Map([[row.id, { ...row, base: opened, lines: rangeText(found) }]]), deltaDiff: patch, deltaBase: opened, candidates })[0];
+}
+function reportedAtHead(row, loc2, candidates) {
+  return candidates.some((c) => matches({ entry: entryOf(row), loc: { ...loc2, mapped: true } }, c, "open"));
+}
+function stillPresent(patch, evidence, head2, headContent) {
+  const quote2 = gutterless(evidence);
+  const hits = deltaLines(patch).filter((l) => l.text === quote2);
+  const lines = headContent.split(/\r?\n/);
+  const added = hits.filter((l) => l.sign === "+");
+  if (added.length > 0) return added.some((l) => l.no >= head2.start - NEAR_FIX && l.no <= head2.end + NEAR_FIX && norm2(lines[l.no - 1] ?? "") === quote2);
+  const near = lines.slice(Math.max(0, head2.start - 1 - NEAR_FIX), head2.end + NEAR_FIX).some((t) => norm2(t) === quote2);
+  return hits.some((l) => l.sign === "-") ? !near : near;
+}
+function sinceFoundExcerpt(patch, found, head2) {
+  const lines = patch.replace(/\n$/, "").split("\n");
+  const first = lines.findIndex((l) => l.startsWith("@@"));
+  if (first < 0) return void 0;
+  const hunks = [];
+  for (const l of lines.slice(first)) {
+    if (l.startsWith("@@")) hunks.push([]);
+    hunks[hunks.length - 1].push(l);
+  }
+  const hits = (from, len, w) => from <= w.end + EXCERPT_PAD && from + Math.max(len, 1) - 1 >= w.start - EXCERPT_PAD;
+  const near = hunks.filter((h) => {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h[0]);
+    return !!m && (hits(Number(m[1]), m[2] === void 0 ? 1 : Number(m[2]), found) || hits(Number(m[3]), m[4] === void 0 ? 1 : Number(m[4]), head2));
+  });
+  const text = [...lines.slice(0, first), ...(near.length > 0 ? near : hunks).flat()].join("\n");
+  return text.length > MAX_EXCERPT_CHARS ? void 0 : text;
+}
+function currentCode(content, head2) {
+  const lines = content.split(/\r?\n/);
+  const at = (n) => `${n} ${lines[n - 1]}`;
+  const picked = /* @__PURE__ */ new Set();
+  let chars = 0;
+  const take = (n) => {
+    if (n < 1 || n > lines.length || picked.has(n)) return true;
+    if (picked.size >= CONTEXT_MAX_LINES || chars + at(n).length + 1 > CONTEXT_MAX_CHARS) return false;
+    picked.add(n);
+    chars += at(n).length + 1;
+    return true;
+  };
+  for (let n = head2.start; n <= head2.end; n++) if (!take(n)) return void 0;
+  for (let d = 1; d <= CONTEXT_PAD; d++) if (!take(head2.start - d) || !take(head2.end + d)) break;
+  return [...picked].sort((a, b) => a - b).map(at).join("\n");
+}
+function sinceFoundBlock(items) {
+  const parts = items.map(({ row, evidence, found, head: head2, excerpt, code }) => [
+    `### ${row.id} \xB7 ${row.severity} \xB7 ${where2(row).replace(/ · $/, "")} (as of ${found.slice(0, 7)})`,
+    `${sanitizeTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
+    `Reviewer's evidence (a changed line): \`${evidence.replace(/`/g, "'")}\``,
+    `Changes since the finding was raised (${found.slice(0, 7)}..${head2.slice(0, 7)}):`,
+    diffFence(excerpt),
+    "Current code at the finding, line number then code:",
+    diffFence(code)
+  ].join("\n"));
+  return ["## Fixed Claims to Confirm", "Open findings from earlier reviews that the reviewer says changes since the finding was raised fixed. They are not candidates.", ...parts].join("\n");
+}
+function checkSinceFound(a) {
+  const w = sinceFoundWindows(a.deltaMap, a.row, a.patch, a.headPath, a.headContent.replace(/\r?\n$/, "").split(/\r?\n/).length);
+  if (w === "ambiguous_map") return { status: w };
+  const gated = sinceFoundGate(a.row, a.evidence, a.patch, w.found, a.candidates);
+  if (gated.reason !== "ok") return { status: gated.reason === "g1" ? "g2" : gated.reason };
+  if (reportedAtHead(a.row, { file: a.headPath, line: w.head.start, g: w.head.g }, a.candidates)) return { status: "g4" };
+  if (!stillPresent(a.patch, a.evidence, w.head, a.headContent)) return { status: "not_present" };
+  const excerpt = sinceFoundExcerpt(a.patch, w.found, w.head);
+  const code = currentCode(a.headContent, w.head);
+  return excerpt === void 0 || code === void 0 ? { status: "too_large" } : { status: "ok", excerpt, code };
 }
 
 // src/inline/compact-replies.ts
@@ -53426,12 +53616,12 @@ ${args.diff}
 var LEADING_MENTIONS = /^(\s*(?:@<[^<>\n]*>|@\{[^{}\n]*\}|@\S+)[,:;]?)+/gm;
 var HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi;
 var ownWords = (body) => stripFences(body.replace(/\r\n?/g, "\n").replace(HTML_MENTION, " ").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " "), true);
-var norm2 = (s) => s.replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+var norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 var MAX_QUOTE_SENTENCES = 3;
-var paragraphPieces = (body) => ownWords(body).split(/\n[ \t]*\n/).map((p) => p.replace(LEADING_MENTIONS, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean)).filter((p) => p.length > 0);
+var paragraphPieces = (body) => ownWords(body).split(/\n[ \t]*\n/).map((p) => p.replace(LEADING_MENTIONS, " ").split("\n").flatMap((line) => norm3(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean)).filter((p) => p.length > 0);
 function matchQuote(body, quote2) {
   const bare = (s) => s.replace(/[.!?;]+$/, "").toLowerCase();
-  const same = (s) => norm2(s).toLowerCase() === quote2.toLowerCase() || bare(norm2(s)) === bare(quote2);
+  const same = (s) => norm3(s).toLowerCase() === quote2.toLowerCase() || bare(norm3(s)) === bare(quote2);
   const paragraphs = paragraphPieces(body);
   for (const count2 of [1, 2, 3]) {
     if (count2 > MAX_QUOTE_SENTENCES) break;
@@ -53503,7 +53693,7 @@ function gateDecisions(a) {
     }
     const text = ownWords(q.body).replace(/@<[0-9a-f-]{36}>/gi, " ");
     const named = new Set([...text.matchAll(NAMED_RE)].map((m) => `F${m[1]}`));
-    const quote2 = typeof r.quote === "string" ? norm2(r.quote) : "";
+    const quote2 = typeof r.quote === "string" ? norm3(r.quote) : "";
     const parentId = a.view.comments.find((c) => c.id === q.id)?.parentId;
     const parent = parentId ? a.view.comments.find((c) => c.id === parentId) : void 0;
     const context = parent && a.isAgent(parent.id) ? new Set([...parent.body.matchAll(NAMED_RE)].map((m) => `F${m[1]}`)) : /* @__PURE__ */ new Set();
@@ -53512,7 +53702,7 @@ function gateDecisions(a) {
       const eligible = f.id === id || fitsAction(f, act);
       return (fileHit(s, f.file, a.findings) && (eligible || f.file !== row.file) ? 1 : 0) + (eligible && titleHit(s, f.title) ? 1 : 0);
     };
-    const paired = new Set(a.raw.filter((x) => x.action === entry.action && typeof x.quote === "string" && norm2(x.quote) === quote2).map((x) => x.id));
+    const paired = new Set(a.raw.filter((x) => x.action === entry.action && typeof x.quote === "string" && norm3(x.quote) === quote2).map((x) => x.id));
     const rival = (s) => Math.max(0, ...a.findings.filter((f) => f.id !== id && !paired.has(f.id)).map((f) => score(s, f)));
     const elsewhere = (s) => {
       const r2 = rival(s);
@@ -53817,6 +54007,8 @@ var REGEN_TOTAL_CHARS = 12e4;
 var TARGET_MERGE_LABEL = "target branch merged in \xB7 not re-reviewed";
 var NO_CHANGES_LABEL = "no reviewable changes \xB7 not re-reviewed";
 var NOTHING_LABEL = "reviewed \xB7 nothing to report";
+var WIDEN_DEADLINE_MS = 6e4;
+var PATCH_BOUND = { timeout: 2e3, maxEditLength: 4e3 };
 var UNCONFIRMED_CLAIM = /* @__PURE__ */ new Set(["g1", "g2", "g3", "judge_unsure", "judge_missing"]);
 var lineString = (m) => m.line === void 0 ? void 0 : m.end !== void 0 && m.end > m.line ? `${m.line}-${m.end}` : String(m.line);
 function rangeString(lines) {
@@ -53860,6 +54052,10 @@ var Engine = class {
   renders = /* @__PURE__ */ new Map();
   claims = /* @__PURE__ */ new Map();
   claimLog = /* @__PURE__ */ new Map();
+  widenable = /* @__PURE__ */ new Map();
+  widenMeta = /* @__PURE__ */ new Map();
+  sinceFound = /* @__PURE__ */ new Map();
+  sawBundle = false;
   prDiff;
   rawCandidates = [];
   record() {
@@ -53898,6 +54094,7 @@ var Engine = class {
   }
   confirmFor(input) {
     if (!this.cs) return void 0;
+    if (input.files) this.sawBundle = true;
     if (config.review.compactCrossFileFixes) this.rawCandidates.push(...input.candidates);
     if (!input.priorStatus) return void 0;
     const here = (p) => !config.review.compactCrossFileFixes || !input.files || !this.reachesOutside(p, input.files);
@@ -54566,6 +54763,11 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     for (const r of results) {
       this.claimLog.set(r.id, { accepted: false, reason: r.reason, ...r.evidenceFile ? { evidence_file: r.evidenceFile } : {}, ...r.detail ? { detail: r.detail } : {} });
       if (r.evidenceFile && r.evidenceFile !== rows.get(r.id)?.file) console.log(`  Fixed claim ${r.id}: evidence in another file (${r.evidenceFile}) - ${r.reason}${r.detail ? ` (${r.detail})` : ""}`);
+      if ((r.reason === "g2" || r.reason === "g3") && !r.detail && cs.claimsOk && !noChange) {
+        const claim = claims.find((c) => c.id === r.id);
+        const wide = claim && notInDelta(claim, rows.get(r.id), cs.deltaDiff, cs.deltaBase, this.prDiff);
+        if (wide) this.widenable.set(r.id, { claim: { id: claim.id, evidence: claim.evidence, ...claim.evidence_file ? { evidence_file: claim.evidence_file } : {} }, reason: r.reason, cross: wide.cross });
+      }
       if (r.reason === "ok") this.claims.set(r.id, { row: rows.get(r.id), evidence: r.evidence, section: r.section, path: r.file, ...r.evidenceFile ? { evidenceFile: r.evidenceFile } : {}, ...r.evidenceSection !== void 0 ? { evidencePath: r.evidenceFile, evidenceSection: r.evidenceSection, ...r.rowContext ? { rowContext: r.rowContext } : {} } : {} });
     }
   }
@@ -54576,9 +54778,9 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
   async resolveClaims(ctx, n) {
     const cs = this.cs;
     const rec = this.rec.compact;
+    const reported = [...this.rawCandidates, ...ctx.reviewObject?.findings ?? [], ...ctx.breadthFindings ?? [], ...ctx.secondLookFindings ?? [], ...(ctx.lensRuns ?? []).flatMap((r) => r.findings)];
     if (ctx.priorStatus && cs.claimsOk) {
       const fresh = ctx.priorStatus.filter((p, i, all3) => p.status === "fixed" && !this.claimLog.has(p.id) && all3.findIndex((q) => q.id === p.id && q.status === "fixed") === i);
-      const reported = [...this.rawCandidates, ...ctx.reviewObject?.findings ?? [], ...ctx.breadthFindings ?? [], ...ctx.secondLookFindings ?? [], ...(ctx.lensRuns ?? []).flatMap((r) => r.findings)];
       if (fresh.length > 0) this.gate(fresh, reported, ctx.reviewObject?.no_change === true);
     }
     const pending = [...this.claims.entries()].filter(([, c]) => c.verdict === void 0);
@@ -54609,6 +54811,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
         for (const [, c] of pending) c.verdict = "missing";
       }
     }
+    await this.widenClaims(ctx, reported);
     for (const [id, c] of this.claims) {
       const ok = c.verdict === "confirmed";
       this.claimLog.set(id, { accepted: ok, reason: ok ? "ok" : c.verdict === "not_fixed" ? "judge_not_fixed" : c.verdict === "unsure" ? "judge_unsure" : "judge_missing", ...c.evidenceFile ? { evidence_file: c.evidenceFile } : {} });
@@ -54618,7 +54821,144 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
         if (c.evidencePath) console.log(`  ${id} closed as fixed by a change in ${c.evidencePath.split("/").pop()}`);
       }
     }
-    rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v }));
+    rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v, ...this.widenMeta.get(id) }));
+  }
+  noteWiden(row, slot, status, log = true, why) {
+    this.widenMeta.set(row.id, { window: status === "ok" ? "since_found" : "delta", widen: { status, ...row.opened ? { found: row.opened } : {}, delta_reason: slot.reason } });
+    if (log) console.log(`  Fixed claim ${row.id}: not in the delta (${slot.reason}) - since-found ${row.opened?.slice(0, 7) ?? "unknown"}..${this.s.head.slice(0, 7)} in ${row.file}: ${status}${why ? ` (${why})` : ""}`);
+  }
+  widenGuard(row, slot, bundled, deltaMap) {
+    if (!config.judge.model) return "no_judge";
+    if (bundled) return "bundled";
+    if (slot.cross) return "cross_file";
+    if (row.status === "reopened") return "reopened";
+    if (!isOpen(row)) return "not_open";
+    const head2 = row.file ? mapLine(deltaMap, row.file, row.lines) : null;
+    if (!head2 || head2.line === void 0) return "ambiguous_map";
+    if (isPathExcluded(row.file, config.diffExcludePatterns) || isPathExcluded(head2.file, config.diffExcludePatterns)) return "excluded";
+    if (!row.opened) return "no_found_commit";
+    if (row.opened === this.cs.deltaBase) return "same_window";
+    if (!this.adapter.ancestorCommit) return "unsupported";
+    return void 0;
+  }
+  // The last-push delta cannot show a fix that an earlier push made, so a rejected claim is re-gated on the found..head change.
+  async widenClaims(ctx, reported) {
+    const cs = this.cs;
+    const rows = cs.findings.filter((f) => this.widenable.has(f.id)).sort(byRank);
+    if (rows.length === 0) return;
+    const rec = this.rec.compact;
+    const stats = { eligible: rows.length, tried: 0, gate_ok: 0, confirmed: 0, capped: 0 };
+    const deltaMap = parseDeltaMap(cs.deltaDiff);
+    const bundled = !!ctx.bundleCount || this.sawBundle;
+    const known = [.../* @__PURE__ */ new Set([...(ctx.changedFiles ?? []).map((f) => f.path), ...rows.flatMap((r) => r.file ? [r.file] : [])])];
+    const seen = [...reported, ...ctx.judgedFindings ?? []].map((c) => ({ title: c.title, ...c.file ? { file: normalizeFindingPath(c.file, known) } : {}, ...c.lines ? { lines: c.lines } : {} }));
+    const viable = [];
+    for (const row of rows) {
+      const slot = this.widenable.get(row.id);
+      const early = this.widenGuard(row, slot, bundled, deltaMap);
+      if (early) this.noteWiden(row, slot, early);
+      else viable.push(row);
+    }
+    const ancestors = /* @__PURE__ */ new Map();
+    const sides = /* @__PURE__ */ new Map();
+    const readRaw = (path4, ref) => this.adapter.getFileContentOptional ? this.adapter.getFileContentOptional(path4, ref) : this.adapter.getFileContent(path4, ref);
+    const read = (path4, ref) => {
+      const key = `${path4}@${ref}`;
+      if (!sides.has(key)) sides.set(key, load(path4, ref));
+      return sides.get(key);
+    };
+    const load = async (path4, ref) => {
+      try {
+        return { text: await readRaw(path4, ref) };
+      } catch (err) {
+        if (err?.response?.status === 404) return "missing";
+        throw err;
+      }
+    };
+    const attempt = async (row, slot) => {
+      const opened = row.opened;
+      if (!ancestors.has(opened)) ancestors.set(opened, this.adapter.ancestorCommit(opened, this.s.head));
+      const full = await ancestors.get(opened);
+      if (full === null) return "found_unreachable";
+      const base = cs.deltaBase;
+      if (!ancestors.has(base)) ancestors.set(base, this.adapter.ancestorCommit(base, this.s.head));
+      if (await ancestors.get(base) === null) return "base_unreachable";
+      const headPath = mapLine(deltaMap, row.file, row.lines).file;
+      const old = await read(row.file, full);
+      if (old === "missing") return "no_file_at_found";
+      const cur = await read(headPath, this.s.head);
+      if (cur === "missing") return "no_file_at_head";
+      if (old.text.length > MAX_SIDE_CHARS || cur.text.length > MAX_SIDE_CHARS) return "too_large";
+      if (old.text.includes("\0") || cur.text.includes("\0")) return "binary";
+      let patch;
+      try {
+        patch = buildUnifiedFilePatch(row.file, headPath, old.text, cur.text, void 0, PATCH_BOUND);
+      } catch (err) {
+        if (err instanceof PatchBoundError) return "too_large";
+        throw err;
+      }
+      if (!patch) return "g2";
+      const checked = checkSinceFound({ deltaMap, row, evidence: slot.claim.evidence, patch, headPath, headContent: cur.text, candidates: seen });
+      if (checked.status !== "ok") return checked.status;
+      this.claims.set(row.id, { row, evidence: slot.claim.evidence, section: "", path: headPath });
+      this.sinceFound.set(row.id, { row, evidence: slot.claim.evidence, found: opened, head: this.s.head, excerpt: checked.excerpt, code: checked.code });
+      return "ok";
+    };
+    const startedAt = Date.now();
+    const late = [];
+    for (const row of viable.slice(0, WIDEN_CAP)) {
+      if (Date.now() - startedAt > WIDEN_DEADLINE_MS) {
+        late.push(row);
+        this.noteWiden(row, this.widenable.get(row.id), "deadline", false);
+        continue;
+      }
+      stats.tried++;
+      let status;
+      let why;
+      try {
+        status = await attempt(row, this.widenable.get(row.id));
+      } catch (err) {
+        status = "fetch_failed";
+        why = String(err?.message ?? err).replace(/\s+/g, " ").slice(0, 120);
+      }
+      this.noteWiden(row, this.widenable.get(row.id), status, true, why);
+    }
+    if (late.length > 0) console.log(`  Since-found re-check passed its ${WIDEN_DEADLINE_MS / 1e3}s deadline: ${late.map((r) => r.id).join(", ")} not checked`);
+    const capped = viable.slice(WIDEN_CAP);
+    stats.capped = capped.length;
+    for (const row of capped) this.noteWiden(row, this.widenable.get(row.id), "capped", false);
+    if (capped.length > 0) console.log(`  Since-found re-check capped at ${WIDEN_CAP}: ${capped.map((r) => r.id).join(", ")} not checked`);
+    const ids = [...this.sinceFound.keys()];
+    stats.gate_ok = ids.length;
+    if (ids.length > 0) await this.confirmSinceFound(ctx, ids);
+    stats.confirmed = ids.filter((id) => this.claims.get(id)?.verdict === "confirmed").length;
+    rec.fixed_widen = stats;
+  }
+  async confirmSinceFound(ctx, ids) {
+    const rec = this.rec.compact;
+    const model = config.judge.model;
+    const sections2 = splitDiffByFile(ctx.filteredDiff ?? "");
+    const diff = [...new Set(ids.map((id) => this.claims.get(id).path))].map((p) => sections2.get(p) ?? "").join("");
+    try {
+      const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: sinceFoundBlock(ids.map((id) => this.sinceFound.get(id))), ids: [...ids] }, config.review.lineNumbers);
+      addUsage(ctx, r.usage);
+      (ctx.remainderRequests ??= []).push({ usage: r.usage, model });
+      for (const id of ids) this.claims.get(id).verdict = r.confirmations.find((e) => e.id === id)?.verdict ?? "missing";
+      rec.fixed_confirm_since_found = { status: "succeeded", model, claims: ids.length, tokens: { input: r.usage.input_tokens, output: r.usage.output_tokens }, cost_usd: this.callCost(r.usage, model) };
+    } catch (err) {
+      const refused2 = err instanceof ContentFilterError;
+      if (refused2) refuseCall(ctx, "fixed_confirm_since_found", err, model);
+      else {
+        const spent = err.usage;
+        if (spent) {
+          addUsage(ctx, spent);
+          (ctx.remainderRequests ??= []).push({ usage: spent, model });
+        }
+      }
+      rec.fixed_confirm_since_found = { status: refused2 ? "refused" : "failed", model, claims: ids.length, tokens: null, cost_usd: null };
+      console.warn(`  Since-found fixed-claim confirmation ${refused2 ? "declined by the content filter" : `failed (${err?.message})`} - nothing is closed`);
+      for (const id of ids) this.claims.get(id).verdict = "missing";
+    }
   }
   callCost(u, model) {
     return u.cost_usd ?? (u.attempts ? estimateAttemptsCost(u.attempts, model) : estimateCost({ input: u.input_tokens, output: u.output_tokens, cache_read: u.cache_read_input_tokens ?? 0, cache_write: u.cache_creation_input_tokens ?? 0 }, model));
