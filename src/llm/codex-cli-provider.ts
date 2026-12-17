@@ -1,7 +1,8 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
+import { runNetworkCanary, type CanaryResult } from './codex-cli-canary.js'
 import { DeadlineAbortError, missingRequired, requireText, sumAttempts } from './shared.js'
 import type { LLMProvider, LLMUsage, LLMOptions, UserPart } from './shared.js'
 
@@ -12,6 +13,7 @@ export interface CodexCliOptions {
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
   killTree?: (child: ChildProcess) => void
+  canaryHome?: string
 }
 
 // Codex's shell tools can read their env, so only what Codex needs to start and find its login reaches it; VCS tokens and API keys never do.
@@ -23,6 +25,7 @@ const CHILD_ENV = new Set([
 ])
 // User config adds plugins and MCP servers and the built-in apps server adds the ChatGPT account's tools, all outside the sandbox; web search can open the reviewed PR's page, and a PR-authored AGENTS.md would become instructions.
 const LOCKDOWN_ARGS = ['--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'features.apps=false']
+const SANDBOX_MODE = 'read-only'
 // Under -s read-only the elevated and unelevated Windows sandboxes still let node fetch reach the internet; only MXC blocks egress, and an explicit mxc fails instead of falling back.
 const WINDOWS_SANDBOX_ARGS = ['-c', 'windows.sandbox="mxc"']
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh']
@@ -30,6 +33,13 @@ const DEFAULT_TIMEOUT_SECONDS = 1200
 // Codex's websocket to the model can hang for ~18 min until the server resets it, with no idle detection of its own; normal gaps between --json events stay under 30s.
 const DEFAULT_IDLE_SECONDS = 300
 const STDERR_TAIL_CHARS = 2000
+// createProvider() builds a new provider per model call, so the verdict is cached per process (failures included) to keep one run on one verdict.
+const canaryMemo = new Map<string, Promise<CanaryResult>>()
+
+export function resetNetworkCanaryCache(): void {
+  canaryMemo.clear()
+}
+
 let debugSeq = 0
 
 class CodexStallError extends Error {
@@ -126,12 +136,14 @@ export class CodexCliProvider implements LLMProvider {
   private readonly platform: NodeJS.Platform
   private readonly env: NodeJS.ProcessEnv
   private readonly killTreeFn: (child: ChildProcess) => void
+  private readonly canaryHome: string | undefined
 
   constructor(options: CodexCliOptions = {}) {
     this.spawnFn = options.spawn ?? nodeSpawn
     this.platform = options.platform ?? process.platform
     this.env = options.env ?? process.env
     this.killTreeFn = options.killTree ?? (child => this.killTree(child))
+    this.canaryHome = options.canaryHome
   }
 
   async complete(system: string, user: string, opts: LLMOptions): Promise<{ text: string; usage: LLMUsage }> {
@@ -156,7 +168,12 @@ export class CodexCliProvider implements LLMProvider {
   private async exec(system: string, user: string | UserPart[], strictSchema: Schema | undefined, opts: LLMOptions): Promise<{ text: string; usage: LLMUsage }> {
     const effort = codexEffort(opts.effort)
     if (opts.signal?.aborted) throw new DeadlineAbortError(`Model call aborted before it started (${opts.model})`)
-    const repoDir = (this.env.CLI_REPO_DIR ?? '').trim()
+    let diffOnly = false
+    if ((this.env.CLI_NETWORK_CANARY ?? '').trim().toLowerCase() === 'true') {
+      diffOnly = await this.networkCanary()
+      if (opts.signal?.aborted) throw new DeadlineAbortError(`Model call aborted before it started (${opts.model})`)
+    }
+    const repoDir = diffOnly ? '' : (this.env.CLI_REPO_DIR ?? '').trim()
     if (repoDir && !(existsSync(repoDir) && statSync(repoDir).isDirectory())) throw new Error(`CLI_REPO_DIR "${repoDir}" is not a directory`)
     const prompt = `# Instructions\n\n${system}${repoDir ? `\n\n${REPO_ACCESS_ADDON}` : ''}\n\n# Input\n\n${flatten(user)}\n`
     try {
@@ -181,7 +198,7 @@ export class CodexCliProvider implements LLMProvider {
       const emptyDir = join(dir, 'cwd')
       mkdirSync(emptyDir)
       const lastMessage = join(dir, 'last-message.txt')
-      const args = ['exec', '-s', 'read-only', ...(this.platform === 'win32' ? WINDOWS_SANDBOX_ARGS : []), ...LOCKDOWN_ARGS, '-C', repoDir || emptyDir, '-m', opts.model]
+      const args = ['exec', '-s', SANDBOX_MODE, ...(this.platform === 'win32' ? WINDOWS_SANDBOX_ARGS : []), ...LOCKDOWN_ARGS, '-C', repoDir || emptyDir, '-m', opts.model]
       if (strictSchema) {
         const schemaFile = join(dir, 'schema.json')
         writeFileSync(schemaFile, JSON.stringify(strictSchema))
@@ -204,6 +221,38 @@ export class CodexCliProvider implements LLMProvider {
     } finally {
       try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch { /* a still-dying child can hold the dir; the OS temp sweep gets it */ }
     }
+  }
+
+  private defaultCanaryHome(): string {
+    const base = this.platform === 'win32' ? (this.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')) : join(this.env.HOME || homedir(), '.cache')
+    return join(base, 'pr-review-agent', 'codex-canary-home')
+  }
+
+  private async networkCanary(): Promise<boolean> {
+    const command = (this.env.CODEX_CLI_PATH ?? '').trim() || 'codex'
+    const key = `${this.platform}\0${command}`
+    let pending = canaryMemo.get(key)
+    if (!pending) {
+      pending = runNetworkCanary({
+        command,
+        platform: this.platform,
+        env: this.childEnv(false),
+        sandboxArgs: ['-c', `sandbox_mode="${SANDBOX_MODE}"`, ...(this.platform === 'win32' ? WINDOWS_SANDBOX_ARGS : [])],
+        spawn: this.spawnFn,
+        killTree: this.killTreeFn,
+        home: this.canaryHome ?? this.defaultCanaryHome(),
+      }).then(result => {
+        const line = `codex-cli network canary: ${result.verdict} (${result.detail}) in ${result.ms} ms, ${result.version}`
+        if (result.verdict === 'blocked') console.log(`  ${line}${this.platform === 'darwin' ? '; the exec code-mode path is not covered' : ''}`)
+        else if (result.verdict === 'unavailable') console.warn(`  ${line}; running diff-only with no repo access`)
+        return result
+      })
+      canaryMemo.set(key, pending)
+    }
+    const result = await pending
+    if (result.verdict === 'leak') throw new Error(`codex-cli network canary: ${result.detail}`)
+    if (result.verdict === 'inconclusive') throw new Error(`codex-cli network canary inconclusive, refusing to call the model: ${result.detail}`)
+    return result.verdict === 'unavailable'
   }
 
   private debugBase(model: string): string | undefined {
