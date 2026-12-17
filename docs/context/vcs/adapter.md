@@ -19,12 +19,12 @@ interface VCSAdapter {
   getFileContent(filePath: string, ref: string): Promise<string>
   getChangedFiles(prId: string): Promise<ChangedFile[]>
   getRepoFileContent(filePath: string, ref?: string, opts?: { found?: boolean }): Promise<string | null>  // for .agent-review-instructions.md; found = a symlink target (Bitbucket: own retry budget)
-  postComment(prId: string, body: string): Promise<void>
+  postComment(prId: string, body: string): Promise<{ url: string } | void>  // url of the posted comment, for the usage record's result_url
   getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]>
 
   // Comment replies
   getRepliesToReviewComments(prId: string, reviewCommentIds: string[], includeAnswered?: boolean): Promise<ReplyResult>  // ReplyResult = { replies: CommentReply[]; agentReplyCount: number }
-  postReply(prId: string, parentId: string, body: string): Promise<void>
+  postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void>  // same; Bitbucket links.html.href (id-built fallback), Azure thread link from the POST id or the parent thread, GitHub html_url; no url when the response lacks one
   filterAddressedToAgent?(replies: CommentReply[], agentIds: ReadonlySet<string>): Promise<CommentReply[]>  // optional capability — Bitbucket only
 
   // Commit diff (for delta diff pre-check)

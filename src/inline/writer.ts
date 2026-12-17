@@ -52,6 +52,7 @@ export interface WriteResult extends RootsResult {
   summary: 'created' | 'edited' | 'not_written'
   headRecorded: boolean
   summaryRoot?: { id: string; url: string; body: string }
+  answerUrl?: string
   answerCorrected?: 'edited' | 'failed'
   newState?: SummaryState
   headMovedAt?: string
@@ -207,12 +208,14 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     const uncertainTargets = new Set<string>()
     let postedId = ''
     let postedEditId = ''
+    let postedUrl = ''
     const post = async (t: MarkedThread, body: string, target: string): Promise<'ok' | 'refused' | 'uncertain' | 'identity_mismatch'> => {
       try {
         const posted = await adapter.postThreadComment(prId, t.root.id, body)
         touched = true
         postedId = posted.id
         postedEditId = posted.editId ?? posted.id
+        postedUrl = posted.url
         return trusted(posted.authorIds) ? 'ok' : 'identity_mismatch'
       } catch (err: unknown) {
         console.warn(`  Reply on ${target} ${refused(err) ? 'refused' : 'outcome unknown, not resent'} (${msg(err)})`)
@@ -247,6 +250,7 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
       if (r === 'identity_mismatch') return stop(r)
       if (r === 'ok') {
         res.answers.posted++
+        res.answerUrl ||= postedUrl
         if (a.target === 'summary') { res.answers.summaryPosted++; (res.postedAnswers ??= []).push({ through: a.through, commentId: postedId }) }
         if (a.fallbackText) provisional.push({ answer: a, commentId: postedEditId })
       }

@@ -12,7 +12,7 @@ import type { RenderedFinding } from '../review/formatter.js'
 import { normalizeFindingPath, parseLineRange } from '../review/findings-output.js'
 import { countChangedLines, filterDiff } from '../review/parsers.js'
 import { State, type OutcomeSink, type ReviewContext } from '../review/types.js'
-import { estimateAttemptsCost, estimateCost, getBuildCommit } from '../review/usage.js'
+import { estimateAttemptsCost, estimateCost, getBuildCommit, noteResult } from '../review/usage.js'
 import type { AgentIdentity, MarkedThread, ProbeRoot, VCSAdapter } from '../vcs/adapter.js'
 import { carryNarrative, cleanAndGuard, composeSummary, fixPart, rootBody, type Guarded } from './compose.js'
 import { resolveIdentity, isTrusted, parseAccountIds, type IdentityResult } from './identity.js'
@@ -60,6 +60,11 @@ const isInlineOrLegacyMarked = (body: string): boolean => isInlineMarked(body) |
 const hidden = (what: InlineHide): boolean => config.review.inlineHide.includes(what)
 
 const forced = (ctx: ReviewContext): boolean => ctx.force === 'clean' || ctx.force === 're-review'
+
+const noteUrls = (ctx: ReviewContext, res: WriteResult): void => {
+  noteResult(ctx, 'answer', res.answerUrl ? { url: res.answerUrl } : undefined)
+  noteResult(ctx, 'review', res.summaryRoot)
+}
 
 const SEVERITY_ORDER: Record<string, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 }
 const NO_CHANGE_PLAIN = '### Summary\nNo reviewable changes since the last review; the earlier review stands.'
@@ -708,9 +713,11 @@ class Engine implements InlineEngine {
         summary: s.reg.summary, entries: s.reg.entries, markHeadChecked: () => deps.markHeadChecked(ctx), answerMeta: { model: this.compact || hidden('model') ? undefined : config.reply.model || config.anthropic.model, build: this.buildId() }, ...parts,
       })
       if (res.summaryRoot && this.rec.compact) this.rec.compact.summary_url = res.summaryRoot.url
+      noteUrls(ctx, res)
       return res
     } catch (err: unknown) {
       if (err instanceof InlineWriteError) {
+        noteUrls(ctx, err.result)
         this.noteWrite(err.result, parts.mode === 'replies')
         this.rec.outcome = err.result.outcome
         this.finished = true

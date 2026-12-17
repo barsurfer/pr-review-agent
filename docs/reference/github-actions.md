@@ -172,6 +172,10 @@ per-PR key works too. Three ways to find this run's line:
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 ```
 
+- **Link a status to the result.** A job that posts its own commit status can set `target_url` from
+  `result_url` in this run's record (`jq -r '.result_url // empty'`), falling back to the run URL.
+  The agent posts no statuses.
+
 ## Checked-commit store
 
 The agent reports the head it genuinely checked as `checked_commit`, and a later run given it as

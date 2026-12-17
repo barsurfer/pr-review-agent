@@ -20,6 +20,11 @@ const COMPARE_TIMEOUT_MS = 120_000
 // GitHub's /files list (and getChangedFiles) silently truncates here, so a complete diff is impossible past it
 const MAX_CHANGED_FILES = 3000
 
+const htmlUrl = (res: { data?: { html_url?: unknown } } | undefined): { url: string } | void => {
+  const url = res?.data?.html_url
+  if (typeof url === 'string' && url) return { url }
+}
+
 export class GitHubAdapter implements VCSAdapter {
   private readonly client: AxiosInstance
   private readonly lookupClient: AxiosInstance
@@ -138,8 +143,8 @@ export class GitHubAdapter implements VCSAdapter {
     }
   }
 
-  async postComment(prId: string, body: string): Promise<void> {
-    await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body })
+  async postComment(prId: string, body: string): Promise<{ url: string } | void> {
+    return htmlUrl(await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body }))
   }
 
   async getPreviousReviewComments(prId: string): Promise<ReviewComment[]> {
@@ -209,8 +214,8 @@ export class GitHubAdapter implements VCSAdapter {
     return this.agentLogins.size > 0 ? { ids: [], names: [...this.agentLogins] } : null
   }
 
-  async postReply(prId: string, _parentId: string, body: string): Promise<void> {
-    await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body })
+  async postReply(prId: string, _parentId: string, body: string): Promise<{ url: string } | void> {
+    return htmlUrl(await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body }))
   }
 
   async getCommitDiff(fromCommit: string, toCommit: string): Promise<string> {

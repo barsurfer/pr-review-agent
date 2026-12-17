@@ -62,7 +62,7 @@ export interface VCSAdapter {
   getChangedFiles(prId: string): Promise<ChangedFile[]>
   /** Fetch a file from the repo at a given ref (branch/commit). Returns null if not found. */
   getRepoFileContent(filePath: string, ref?: string, opts?: { found?: boolean }): Promise<string | null>
-  postComment(prId: string, body: string): Promise<void>
+  postComment(prId: string, body: string): Promise<{ url: string } | void>
   /** Fetch previous review comments posted by this agent on the PR; probe sees every top-level comment of the same listing. */
   getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]>
   /** Fetch human replies to the agent's review comments.
@@ -70,7 +70,7 @@ export interface VCSAdapter {
    *  When false (default), returns only unanswered replies (for the reply flow). */
   getRepliesToReviewComments(prId: string, reviewCommentIds: string[], includeAnswered?: boolean): Promise<ReplyResult>
   /** Post a threaded reply to an existing comment. */
-  postReply(prId: string, parentId: string, body: string): Promise<void>
+  postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void>
   /** Keep only replies addressed to the agent, dropping ones @-directed solely elsewhere. Valid only
    *  right after getRepliesToReviewComments, where the agent id-set is derived. Omit if unsupported. */
   filterAddressedToAgent?(replies: CommentReply[], agentIds: ReadonlySet<string>): Promise<CommentReply[]>

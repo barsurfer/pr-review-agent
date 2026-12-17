@@ -294,6 +294,20 @@ describe('postComment / postReply', () => {
   })
 })
 
+describe('postComment / postReply return html_url', () => {
+  it('returns the comment url for both', async () => {
+    clientMock.post.mockResolvedValue({ data: { html_url: 'https://github.com/org/repo/pull/7#issuecomment-5' } })
+    const adapter = makeAdapter()
+    expect(await adapter.postComment('7', 'review')).toEqual({ url: 'https://github.com/org/repo/pull/7#issuecomment-5' })
+    expect(await adapter.postReply('7', '99', 'answer')).toEqual({ url: 'https://github.com/org/repo/pull/7#issuecomment-5' })
+  })
+
+  it('returns no url when the response has none', async () => {
+    clientMock.post.mockResolvedValue({ data: {} })
+    expect(await makeAdapter().postComment('7', 'review')).toBeUndefined()
+  })
+})
+
 describe('getPreviousReviewComments', () => {
   it('returns only comments carrying the real review footer, across pages', async () => {
     clientMock.get

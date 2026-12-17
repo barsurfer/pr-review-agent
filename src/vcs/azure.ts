@@ -219,12 +219,14 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     }
   }
 
-  async postComment(prId: string, body: string): Promise<void> {
+  async postComment(prId: string, body: string): Promise<{ url: string } | void> {
     const repo = this.getRepoSlug()
     // No thread status: only active/pending threads block the comment-resolution policy, and the review must never gate a merge.
-    await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+    const res = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
       comments: [{ parentCommentId: 0, content: body, commentType: 1 }],
     })
+    const id = res?.data?.id
+    if (id !== undefined && id !== null) return { url: this.threadUrl(prId, id) }
   }
 
   async getPreviousReviewComments(prId: string, probe?: (root: ProbeRoot) => void): Promise<ReviewComment[]> {
@@ -286,13 +288,14 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return { replies: humanReplies.filter(r => r.createdOn > latestAgentReply), agentReplyCount }
   }
 
-  async postReply(prId: string, parentId: string, body: string): Promise<void> {
+  async postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void> {
     const repo = this.getRepoSlug()
     const [threadId, commentId] = parentId.split(':')
     await this.client.post(
       `/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`,
       { content: body, parentCommentId: Number(commentId), commentType: 1 }
     )
+    if (threadId) return { url: this.threadUrl(prId, threadId) }
   }
 
   async getAgentIdentity(): Promise<AgentIdentity> {

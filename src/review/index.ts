@@ -29,7 +29,7 @@ import { runBundledReview, addUsage, recordPassCall, refuseCall, inlineActive, i
 import { CONTENT_FILTER_NOTICE, CONTENT_FILTER_SKIP_REASON, REPLY_DECLINED_TEXT, isContentFilterNotice, noteContentFilter } from './content-filter.js'
 import { composeSuggestedFixes, COMMENT_BUDGET } from './suggested-fix.js'
 import { orderPosted } from './posted-order.js'
-import { buildUsageRecord, logUsageRecord, getBuildCommit, getJobUrl, estimateAttemptsCost } from './usage.js'
+import { buildUsageRecord, logUsageRecord, getBuildCommit, getJobUrl, estimateAttemptsCost, noteResult } from './usage.js'
 import { recordTokenCall, tokenSummaryLine } from './token-metrics.js'
 import { ignoredCommentAuthor } from './trigger.js'
 import { headMatches } from './checked-commit.js'
@@ -888,7 +888,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
             console.log(decline)
           } else {
             try {
-              await ctx.adapter.postReply(ctx.prId, ctx.replies![ctx.replies!.length - 1].parentId, decline)
+              noteResult(ctx, 'answer', await ctx.adapter.postReply(ctx.prId, ctx.replies![ctx.replies!.length - 1].parentId, decline))
               answered = true
             } catch (postErr: unknown) {
               console.warn(`  Decline reply not posted (${errorText(postErr)})`)
@@ -925,7 +925,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         console.log('\n=== End of reply ===\n')
       } else {
         const targetParentId = ctx.replies![ctx.replies!.length - 1].parentId
-        await ctx.adapter.postReply(ctx.prId, targetParentId, replyBody)
+        noteResult(ctx, 'answer', await ctx.adapter.postReply(ctx.prId, targetParentId, replyBody))
         console.log('Done. Reply posted to PR.\n')
       }
       ctx.action = 'REPLY'
@@ -1791,7 +1791,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
           }
         }
         console.log('Posting review comment...')
-        await ctx.adapter.postComment(ctx.prId, comment)
+        noteResult(ctx, 'review', await ctx.adapter.postComment(ctx.prId, comment))
         markSectionsPosted(ctx)
         markHeadChecked(ctx)
         console.log('Done. Review posted to PR.\n')
@@ -1821,7 +1821,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
           return State.SKIP
         }
       }
-      await ctx.adapter.postComment(ctx.prId, comment)
+      noteResult(ctx, 'review', await ctx.adapter.postComment(ctx.prId, comment))
       markHeadChecked(ctx)
       console.log('  Content-filter notice posted.')
       return State.SKIP

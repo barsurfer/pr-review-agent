@@ -168,6 +168,12 @@ beforeEach(() => {
 afterEach(() => { delete cfg.reply.mode })
 
 describe('compact on Azure DevOps', () => {
+  it('1a: result_url is the summary thread link with a discussionId', async () => {
+    await firstReview()
+    expect(record().result_url).toBe(`https://dev.azure.com/org/proj/_git/repo/pullrequest/7?discussionId=${summaryThread().id}`)
+    expect(record().result_url).toBe(record().inline.compact.summary_url)
+  })
+
   it('1: the first review makes one non-blocking thread with the signed summary and posts no roots', async () => {
     await firstReview()
     expect(fake.threads).toHaveLength(1)

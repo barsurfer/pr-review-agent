@@ -168,12 +168,18 @@ export class BitbucketAdapter implements VCSAdapter {
     }
   }
 
-  async postComment(prId: string, body: string): Promise<void> {
-    const repoSlug = this.getRepoSlug()
-    await this.client.post(
-      `/repositories/${this.workspace}/${repoSlug}/pullrequests/${prId}/comments`,
+  async postComment(prId: string, body: string): Promise<{ url: string } | void> {
+    return this.postedUrl(prId, await this.client.post(
+      `/repositories/${this.workspace}/${this.getRepoSlug()}/pullrequests/${prId}/comments`,
       { content: { raw: body } }
-    )
+    ))
+  }
+
+  private postedUrl(prId: string, res: { data?: any } | undefined): { url: string } | void {
+    const data = res?.data
+    if (data?.id === undefined || data.id === null) return
+    const prLink = data.pullrequest?.links?.html?.href ?? `https://bitbucket.org/${this.workspace}/${this.getRepoSlug()}/pull-requests/${prId}`
+    return { url: data.links?.html?.href ?? `${prLink}#comment-${data.id}` }
   }
 
   // All PR comments, paginated, with deleted tombstones dropped so no flow treats them as real.
@@ -286,12 +292,11 @@ export class BitbucketAdapter implements VCSAdapter {
     return { replies: humanReplies.filter(r => r.createdOn > latestAgentReply), agentReplyCount }
   }
 
-  async postReply(prId: string, parentId: string, body: string): Promise<void> {
-    const repoSlug = this.getRepoSlug()
-    await this.client.post(
-      `/repositories/${this.workspace}/${repoSlug}/pullrequests/${prId}/comments`,
+  async postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void> {
+    return this.postedUrl(prId, await this.client.post(
+      `/repositories/${this.workspace}/${this.getRepoSlug()}/pullrequests/${prId}/comments`,
       { parent: { id: Number(parentId) }, content: { raw: body } }
-    )
+    ))
   }
 
   // Both id forms, so the identity check matches whichever one the setting or /user carries.

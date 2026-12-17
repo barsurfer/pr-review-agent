@@ -555,6 +555,32 @@ describe('postComment / postReply request shapes', () => {
   })
 })
 
+describe('postComment / postReply return the thread url', () => {
+  it('postComment links the new thread from the response id', async () => {
+    clientMock.post.mockResolvedValue({ data: { id: 31 } })
+    const r = await makeAdapter().postComment('42', 'review')
+    expect(r).toEqual({ url: expect.stringMatching(/\/pullrequest\/42\?discussionId=31$/) })
+  })
+
+  it('postComment returns no url without a thread id', async () => {
+    clientMock.post.mockResolvedValue({ data: {} })
+    expect(await makeAdapter().postComment('42', 'review')).toBeUndefined()
+  })
+
+  it('encodes org, project and repo in the url', async () => {
+    clientMock.post.mockResolvedValue({ data: { id: 3 } })
+    const a = new AzureDevOpsAdapter('https://dev.azure.com', 'my org', 'my proj', 'pat')
+    a.setRepoSlug('my repo')
+    expect(await a.postComment('42', 'review')).toEqual({ url: 'https://dev.azure.com/my%20org/my%20proj/_git/my%20repo/pullrequest/42?discussionId=3' })
+  })
+
+  it('postReply links the parent thread', async () => {
+    clientMock.post.mockResolvedValue({ data: {} })
+    const r = await makeAdapter().postReply('42', '10:5', 'answer')
+    expect(r).toEqual({ url: expect.stringMatching(/\/pullrequest\/42\?discussionId=10$/) })
+  })
+})
+
 describe('getRepliesToReviewComments — authorId', () => {
   const withAuthor = (author: object) => ({ ...comment(2, 'q', '2026-07-01T11:00:00Z', 'Ann', 1), author })
   const fetchReply = async (author: object) => {
