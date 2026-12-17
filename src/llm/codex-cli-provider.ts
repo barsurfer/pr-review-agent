@@ -21,8 +21,8 @@ const CHILD_ENV = new Set([
   'USERNAME', 'USER', 'LANG', 'LC_ALL', 'SHELL', 'CODEX_HOME', 'RUST_LOG',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
 ])
-// User config adds plugins and MCP servers that run outside the sandbox, web search can open the reviewed PR's page, and a PR-authored AGENTS.md would become instructions.
-const LOCKDOWN_ARGS = ['--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0']
+// User config adds plugins and MCP servers and the built-in apps server adds the ChatGPT account's tools, all outside the sandbox; web search can open the reviewed PR's page, and a PR-authored AGENTS.md would become instructions.
+const LOCKDOWN_ARGS = ['--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'features.apps=false']
 // Under -s read-only the elevated and unelevated Windows sandboxes still let node fetch reach the internet; only MXC blocks egress, and an explicit mxc fails instead of falling back.
 const WINDOWS_SANDBOX_ARGS = ['-c', 'windows.sandbox="mxc"']
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh']
