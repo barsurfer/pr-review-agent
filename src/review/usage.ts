@@ -137,6 +137,7 @@ export interface UsageRecord {
   checked_commit?: string
   dedup_source?: 'checked_commit' | 'target_merge'
   reply_limit_note?: true
+  result_url?: string
   reply_mode?: 'on' | 'mention' | 'off'
   content_filter?: ContentFilterRecord[]
   inline?: InlineRecord
@@ -339,6 +340,11 @@ export function getJenkinsMeta(): { job: string; build: string; url: string } | 
   const url = process.env.BUILD_URL ?? ''
   if (!job && !build && !url) return null
   return { job, build, url }
+}
+
+export function noteResult(ctx: ReviewContext, kind: 'review' | 'answer', posted: { url: string } | void): void {
+  if (ctx.dryRun || !posted?.url) return
+  if (kind === 'review' || !ctx.resultUrl) ctx.resultUrl = posted.url
 }
 
 /** CI job URL for linking the footer's "Review #N" / "Reply by" to the build that posted it.
@@ -613,6 +619,7 @@ export function buildUsageRecord(
     ...(ctx.headChecked && !error && isCheckedCommitHash(ctx.prInfo!.sourceCommit) ? { checked_commit: ctx.prInfo!.sourceCommit } : {}),
     ...(ctx.dedupHit ? { dedup_source: ctx.dedupHit } : {}),
     ...(ctx.replyLimitNote ? { reply_limit_note: true as const } : {}),
+    ...(ctx.resultUrl ? { result_url: ctx.resultUrl } : {}),
     ...(config.reply.mode ? { reply_mode: config.reply.mode } : {}),
     ...(ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {}),
     ...(config.review.inlineReviews || ctx.inline !== undefined ? { inline: inlineRecord(ctx) } : {}),

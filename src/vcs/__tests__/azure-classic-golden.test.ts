@@ -98,7 +98,7 @@ async function run(opts: { dryRun?: boolean } = {}): Promise<void> {
   const from = completeStructured.mock.calls.length
   const textAt = complete.mock.calls.length
   const out = await review(adapter, '7', opts.dryRun ?? false, undefined, 'off', false, 'repo') as unknown as Record<string, unknown>
-  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, ...record } = out
+  const { timestamp: _t, duration_ms: _d, agent_version: _v, agent_commit: _c, result_url: _r, ...record } = out
   steps.push(JSON.parse(scrub(JSON.stringify({ calls: structuredFrom(from), text: textFrom(textAt), record }))))
 }
 

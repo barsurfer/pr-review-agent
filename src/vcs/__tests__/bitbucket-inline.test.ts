@@ -59,6 +59,25 @@ describe('creates', () => {
   })
 })
 
+describe('postComment / postReply return the comment url', () => {
+  it('prefers links.html.href', async () => {
+    clientMock.post.mockResolvedValue({ data: { id: 21, links: { html: { href: 'https://bitbucket.org/ws/repo/pull-requests/7/_/diff#comment-21' } } } })
+    const a = makeAdapter()
+    expect(await a.postComment('7', 'x')).toEqual({ url: 'https://bitbucket.org/ws/repo/pull-requests/7/_/diff#comment-21' })
+    expect(await a.postReply('7', '5', 'r')).toEqual({ url: 'https://bitbucket.org/ws/repo/pull-requests/7/_/diff#comment-21' })
+  })
+
+  it('builds the url from the id without links', async () => {
+    clientMock.post.mockResolvedValue({ data: { id: 22 } })
+    expect(await makeAdapter().postComment('7', 'x')).toEqual({ url: 'https://bitbucket.org/ws/repo/pull-requests/7#comment-22' })
+  })
+
+  it('returns no url without an id', async () => {
+    clientMock.post.mockResolvedValue({ data: {} })
+    expect(await makeAdapter().postReply('7', '5', 'r')).toBeUndefined()
+  })
+})
+
 describe('editComment and getAgentIdentity', () => {
   it('PUTs the new body to the comment', async () => {
     clientMock.put.mockResolvedValue({ data: {} })

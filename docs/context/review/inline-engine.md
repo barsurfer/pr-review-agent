@@ -167,7 +167,7 @@ A refused reviewer or judge call (see [skip-logic.md](skip-logic.md) section 5b)
 
 ## Usage record
 
-With the flag on, or on a run that continued an existing inline summary or handed back from the probe, the record has an `inline` key (outcome, identity source, summary check, thread/answer counts, reply usage). Reply-model usage is priced at `REPLY_MODEL` and summed into `cost_usd`. Details: [../../reference/usage-logging.md](../../reference/usage-logging.md).
+With the flag on, or on a run that continued an existing inline summary or handed back from the probe, the record has an `inline` key (outcome, identity source, summary check, thread/answer counts, reply usage). Reply-model usage is priced at `REPLY_MODEL` and summed into `cost_usd`. The top-level `result_url` is the summary link: a create uses `PostedComment.url`, an edit uses the listed root URL (`WriteResult.summaryRoot`). The first answer link (`answerUrl`) applies when the run only answered, or when the summary write failed or was uncertain after answers. Both views; kept after a landed write. Details: [../../reference/usage-logging.md](../../reference/usage-logging.md).
 
 ## Accepted risks
 

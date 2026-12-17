@@ -139,6 +139,12 @@ describe('events mode on Bitbucket', () => {
     expect(last!.inline.compact.summary_url).toBe(`https://x/c/${summary().id}`)
   })
 
+  it('E1a: the event never becomes the result url', async () => {
+    await run()
+    expect(last!.result_url).toBe(`https://x/c/${summary().id}`)
+    expect(last!.result_url).not.toBe(`https://x/c/${events()[0].id}`)
+  })
+
   it('E1b: footer mode posts nothing and keeps the history line', async () => {
     mode('footer')
     await run()
