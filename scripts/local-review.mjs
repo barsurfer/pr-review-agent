@@ -85,6 +85,7 @@ export function buildAgentEnv({ values, repo, outDir, inputs, source = process.e
     VCS_PROVIDER: 'reviewbench',
     LLM_PROVIDER: 'codex-cli',
     CLI_REPO_DIR: resolve(repo),
+    CLI_NETWORK_CANARY: String(!values['no-canary']),
     REVIEW_MODEL: reviewModel(values, source),
     JUDGE_MODEL: judgeModel(values, source),
     MODEL_CONTEXT_TOKENS: '1000000',
@@ -123,9 +124,10 @@ export function buildAgentEnv({ values, repo, outDir, inputs, source = process.e
   return env
 }
 
-export function renderFindings(report, { baseRef, head }) {
+export function renderFindings(report, { baseRef, head, diffOnly = false }) {
   const findings = report?.findings ?? []
   const lines = [`# Local review: ${baseRef}..${head.slice(0, 12)}`, '']
+  if (diffOnly) lines.push('Sandbox unavailable: the model could not open repo files; it saw the diff and changed-file context only.', '')
   if (!findings.length) return [...lines, 'No findings.', ''].join('\n')
   lines.push(`${findings.length} finding${findings.length === 1 ? '' : 's'}`, '')
   findings.forEach((f, i) => {
@@ -183,6 +185,7 @@ export async function main(argv = process.argv.slice(2)) {
       lenses: { type: 'string' },
       out: { type: 'string' },
       debug: { type: 'boolean', default: false },
+      'no-canary': { type: 'boolean', default: false },
     },
   })
   assertModels(values)
@@ -210,7 +213,7 @@ export async function main(argv = process.argv.slice(2)) {
       console.error(`Review skipped: ${record.skip_reason}`)
       return 0
     }
-    process.stdout.write(renderFindings(readFindings(join(outDir, 'findings.json')), { baseRef: inputs.baseRef, head: inputs.pr.head }) + '\n')
+    process.stdout.write(renderFindings(readFindings(join(outDir, 'findings.json')), { baseRef: inputs.baseRef, head: inputs.pr.head, diffOnly: /^ {2}codex-cli network canary: unavailable \(/m.test(log) }) + '\n')
     return 0
   } finally {
     rmSync(emptyCwd, { recursive: true, force: true })

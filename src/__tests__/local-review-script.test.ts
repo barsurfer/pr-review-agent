@@ -147,6 +147,21 @@ describe('buildAgentEnv', () => {
   })
 })
 
+describe('network canary wiring', () => {
+  it('turns the canary on unless --no-canary, whatever the shell says', () => {
+    const inputs = script.prepareInputs({ repo, outDir: join(root, 'out-canary') })
+    const build = (values: Record<string, unknown>) => script.buildAgentEnv({ values, repo, outDir: join(root, 'out-canary'), inputs, source: { PATH: '/bin', CLI_NETWORK_CANARY: 'false' } })
+    expect(build({ model: 'm', 'judge-model': 'j' }).CLI_NETWORK_CANARY).toBe('true')
+    expect(build({ model: 'm', 'judge-model': 'j', 'no-canary': true }).CLI_NETWORK_CANARY).toBe('false')
+  })
+
+  it('says so in the output header when the review was diff-only', () => {
+    const meta = { baseRef: 'main', head: 'abcdef0123456789' }
+    expect(script.renderFindings({ findings: [] }, { ...meta, diffOnly: true } as never)).toContain('could not open repo files')
+    expect(script.renderFindings({ findings: [] }, meta)).not.toContain('could not open repo files')
+  })
+})
+
 describe('renderFindings', () => {
   it('renders findings and the empty case', () => {
     const meta = { baseRef: 'main', head: 'abcdef0123456789' }
