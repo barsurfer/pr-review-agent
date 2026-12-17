@@ -21,7 +21,7 @@ export function stripFences(body: string): string {
   let fence: { char: string; len: number; line: number; kept: number } | undefined
   lines.forEach((text, i) => {
     if (!fence) {
-      const open = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(text)
+      const open = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(text)
       // A backtick fence's info string cannot hold a backtick, which makes a line like ```foo``` inline code.
       if (!open || (open[1][0] === '`' && open[2].includes('`'))) { out.push(text); return }
       fence = { char: open[1][0], len: open[1].length, line: i, kept: out.length }
@@ -36,7 +36,8 @@ export function stripFences(body: string): string {
 
 export function stripQuoted(body: string): string {
   // Windows line endings must not hide a fence or a quote, and an inline span never crosses a line.
-  return stripFences(body.replace(/\r\n?/g, '\n')).replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, ' ').replace(/^[ \t]*>.*$/gm, ' ')
+  // A quoted line is decided on its original text, and an inline span leaves a placeholder so a line that started with code is not mistaken for a quote.
+  return stripFences(body.replace(/\r\n?/g, '\n')).replace(/^[ \t]*>.*$/gm, ' ').replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, ' code ')
 }
 
 export interface DropDecision {
@@ -85,10 +86,12 @@ function mentionTokens(text: string, foundIds: readonly string[]): string[] {
   // A @{…} that is not id-shaped is code or data, not a mention, so it is never shown.
   for (const m of text.matchAll(MENTION_TOKEN)) if (isIdShaped(m[1].toLowerCase())) out.push(`@{${maskId(m[1])}}`)
   for (const m of text.matchAll(ANGLE_MENTION)) out.push(`@<${isIdShaped(m[1].trim().toLowerCase()) ? maskId(m[1].trim()) : m[1]}>`)
-  for (const m of text.matchAll(WORD_MENTION)) out.push(m[0].replace(/[.-]+$/, ''))
+  // A plain @word may be a secret or a path, so only how many there are is shown.
+  const words = [...text.matchAll(WORD_MENTION)].length
   // A picker mention in HTML form leaves the id only in an attribute.
   for (const id of foundIds) if (!out.some(t => t.toLowerCase().includes(maskId(id).toLowerCase()))) out.push(`@<${maskId(id)}>`)
-  return out.slice(0, TOKEN_CAP).map(fragment)
+  const shown = out.slice(0, TOKEN_CAP - (words > 0 ? 1 : 0)).map(fragment)
+  return words > 0 ? [...shown, `+${words} other @-words`] : shown
 }
 
 // A @{…} that is not id-shaped is data such as a PowerShell hashtable, so what is inside it is not a mention either.
@@ -119,7 +122,9 @@ export function mentionVerdict(body: string, agentIds: ReadonlySet<string>, agen
     if (name && (mentionsName(lower, '@' + name) || bracketed.includes(name))) return { matched: true, by: 'name', matchedWith: fragment(name), tokens, reason: `name "${fragment(name)}"` }
   }
   const reasons = ids.map(id => `id ${maskId(id)} is not an agent id`)
-  for (const t of [...bracketed.filter(t => !isIdShaped(t)), ...(lower.match(WORD_MENTION) ?? [])]) reasons.push(fragment(`${t.replace(/[.-]+$/, '')} is not an agent name`))
+  for (const t of bracketed.filter(t => !isIdShaped(t))) reasons.push(fragment(`${t} is not an agent name`))
+  const words = (lower.match(WORD_MENTION) ?? []).length
+  if (words > 0) reasons.push(words === 1 ? '1 @-word is not an agent name' : `${words} @-words are not agent names`)
   return { matched: false, tokens, reason: reasons.length > 0 ? reasons.slice(0, REASON_CAP).join('; ') : 'no mention token' }
 }
 

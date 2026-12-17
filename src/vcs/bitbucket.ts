@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
-import { decideDirectedElsewhere, mentionsAgent } from './mention-filter.js'
+import { decideDirectedElsewhere, mentionsAgent, maskId } from './mention-filter.js'
 import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity, PostedComment, MarkedComment, MarkedThread, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, ReviewEventLookupError } from './adapter.js'
 import { bitbucketEventText, parseEventText, sameEvent } from './review-event.js'
@@ -440,7 +440,7 @@ export class BitbucketAdapter implements VCSAdapter {
     for (const r of replies) {
       const decision = decideDirectedElsewhere(r.body, ids, this.agentNames)
       if (decision.drop) {
-        console.log(`  Dropping reply ${r.id} by ${r.author} — @-directed elsewhere (matched @{${decision.matchedToken}})`)
+        console.log(`  Dropping reply ${r.id} by ${r.author} — @-directed elsewhere (matched @{${maskId((decision.matchedToken ?? '').toLowerCase())}})`)
         continue
       }
       kept.push(r)

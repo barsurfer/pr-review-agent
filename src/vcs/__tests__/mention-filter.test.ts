@@ -195,16 +195,16 @@ describe('mentionVerdict', () => {
   })
 
   it('an unknown name says so', () => {
-    expect(mentionVerdict('@<Someone> and @other', ids, names, syntax).reason).toBe('someone is not an agent name; @other is not an agent name')
+    expect(mentionVerdict('@<Someone> and @other', ids, names, syntax).reason).toBe('someone is not an agent name; 1 @-word is not an agent name')
   })
 
   it('an HTML-form mention that is absent from the text is still shown, masked', () => {
     const html = (b: string): string[] => (b.includes('data-vss') ? ['9bab3fd2-1111-4222-8333-444455556666'] : [])
-    expect(mentionVerdict('<a data-vss="x">@Jane</a>', ids, names, html).tokens).toEqual(['@Jane', '@<9bab…6666>'])
+    expect(mentionVerdict('<a data-vss="x">@Jane</a>', ids, names, html).tokens).toEqual(['@<9bab…6666>', '+1 other @-words'])
   })
 
   it('caps tokens at 5 and each at 60 chars', () => {
-    const v = mentionVerdict(`${'@a '.repeat(8)}@<${'x'.repeat(100)}>`, ids, names)
+    const v = mentionVerdict(`${'@<a> '.repeat(8)}@<${'x'.repeat(100)}>`, ids, names)
     expect(v.tokens).toHaveLength(5)
     expect(mentionVerdict(`@<${'x'.repeat(100)}>`, ids, names).tokens[0]).toHaveLength(60)
   })
@@ -250,7 +250,7 @@ describe('what never counts as a mention', () => {
 
   it('treats ```foo``` on one line as inline code, not a fence opener', () => {
     const body = '```foo``` @bot please review\n\n```\nbar\n```'
-    expect(mentionVerdict(body, ids, new Set(['bot'])).tokens).toEqual(['@bot'])
+    expect(mentionVerdict(body, ids, new Set(['bot'])).tokens).toEqual(['+1 other @-words'])
     expect(mentionsAgent(body, ids, new Set(['bot']))).toBe(true)
   })
 
@@ -280,6 +280,23 @@ describe('what never counts as a mention', () => {
     expect(v).toMatchObject({ matched: false, tokens: [], reason: 'no mention token' })
     const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: v }]).join('\n')
     expect(lines).not.toContain('DemoPass123')
+  })
+
+  it('never prints the text of a plain @word', () => {
+    for (const body of ['@{ User = "${env:USERNAME}"; Password = \'@DemoPass123\' }', "curl -u 'deploy:@DemoPass123' https://ci.example.com"]) {
+      const v = mentionVerdict(body, ids, names)
+      const lines = mentionSummaryLines([{ scope: 's', commentId: '1', seq: 1, createdOn: '2026-01-01T00:00:00Z', authorIds: [], verdict: v }]).join('\n') + mentionLine('s', '1', [], v)
+      expect(lines).not.toContain('DemoPass123')
+    }
+    expect(mentionVerdict('hi @one @two', ids, names)).toMatchObject({ tokens: ['+2 other @-words'], reason: '2 @-words are not agent names' })
+  })
+
+  it('keeps a mention on a line that starts with inline code containing a quote sign', () => {
+    expect(mentionsAgent('`count` > 0 here. @bot should this be >= 0?', ids, new Set(['bot']))).toBe(true)
+  })
+
+  it('does not treat a four-space indented tilde line as a fence', () => {
+    expect(mentionsAgent('    ~~~\n    example 1\n\n@bot is this correct?\n\n    ~~~\n    example 2', ids, new Set(['bot']))).toBe(true)
   })
 
   it('reads a spaced @<guid> and both quote styles of the HTML mention', () => {
@@ -324,7 +341,7 @@ describe('log safety', () => {
   })
 
   it('caps a reason fragment at 60 characters and the reasons at three', () => {
-    const v = mentionVerdict(`@<${'y'.repeat(200)}> @a @b @c @d`, ids, new Set())
+    const v = mentionVerdict(`@<${'y'.repeat(200)}> @<a> @<b> @<c>`, ids, new Set())
     expect(v.reason.split('; ')).toHaveLength(3)
     expect(v.reason.split('; ').every(r => r.length <= 60)).toBe(true)
   })
