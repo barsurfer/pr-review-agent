@@ -15,7 +15,7 @@ import { State, type OutcomeSink, type ReviewContext } from '../review/types.js'
 import { estimateAttemptsCost, estimateCost, getBuildCommit, noteResult } from '../review/usage.js'
 import type { AgentIdentity, MarkedThread, ProbeRoot, VCSAdapter } from '../vcs/adapter.js'
 import { carryNarrative, cleanAndGuard, composeSummary, fixPart, rootBody, type Guarded } from './compose.js'
-import { resolveIdentity, isTrusted, parseAccountIds, type IdentityResult } from './identity.js'
+import { resolveIdentity, isTrusted, parseAccountIds, agentNames, type IdentityResult } from './identity.js'
 import { codeSince, createDeltaMapper, mapEntries, matches, parseDeltaMap, type DeltaMapper, type Mapped } from './match.js'
 import { planRun, type PlanFinding, type RunPlan } from './plan.js'
 import { buildRegistry, inlineShape, inlineSignal, isInlineMarked, type Registry } from './registry.js'
@@ -37,7 +37,7 @@ import { runFixConfirm, runFixRegen, type FixConfirmation } from '../review/clie
 import { sanitizeBodyWithoutFix } from '../review/judge-decisions.js'
 import { splitDiffByFile } from '../review/bundler.js'
 import { ContentFilterError } from '../llm/shared.js'
-import { mentionsAgent, hasMentionShapedId } from '../vcs/mention-filter.js'
+import { mentionVerdict, identityLine, logMention, hasMentionShapedId } from '../vcs/mention-filter.js'
 import { replyModeFor } from '../review/reply-mode.js'
 import { refuseCall } from '../review/bundled.js'
 
@@ -393,7 +393,7 @@ class Engine implements InlineEngine {
     const completed = afterNotice ? parseHistory(valid.comment.body).filter(l => !l.endsWith(` · ${NOTICE_HISTORY_TEXT}`)).length : state.n
     const summaryOnly: Listed[] = (rows?.summaryOnly ?? []).map(r => ({ severity: r.severity, title: r.title, gist: r.body ?? '', ...(r.file ? { file: r.file } : {}), ...(r.lines ? { lines: r.lines } : {}) }))
     this.s = {
-      identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
+      identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: agentNames(identity.ids, identity.names, threads) },
       ...(sel.kind === 'found' ? { summaryRootId: sel.comment.id } : {}),
       history: valid ? parseHistory(valid.comment.body) : [],
       carry: { ...(valid && !afterNotice ? { plain: carryNarrative(valid.comment.body) ?? undefined } : {}), summaryOnly: rows?.summaryOnly ?? [], sections: valid && !afterNotice ? parseSectionBlocks(valid.comment.body) : [] },
@@ -666,6 +666,7 @@ class Engine implements InlineEngine {
     const cs = this.cs
     const mode = replyModeFor(cs ? 'compact' : 'threads', config.reply.mode)
     if (mode === 'off') return { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] }
+    if (mode === 'mention') this.logMentionIdentity(cs ? s.threads.find(t => t.root.id === s.summaryRootId)?.root.authorIds ?? [] : undefined)
     // The summary budget grows with every completed review, so a long-lived PR never locks its developers out.
     const maxSummary = cs && config.reply.maxComments > 0 ? config.reply.maxComments * Math.max(1, s.completed) : config.reply.maxComments
     const plan = await planReplies({
@@ -834,7 +835,7 @@ class Engine implements InlineEngine {
     parsed.ledger.seen = fold.seen
 
     this.s = {
-      identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: identity.names },
+      identity, reg, threads, state, head, head12, who: { ids: identity.ids, names: agentNames(identity.ids, identity.names, threads) },
       ...(summaryRootId ? { summaryRootId } : {}), history: found ? parseCompactHistory(body) : [], carry: { summaryOnly: [], sections: [] }, afterNotice, completed,
     }
     this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor('compact', config.reply.mode), parsed.findings.length > 0)), deltaDiff: '', deltaBase: state.commits[state.commits.length - 1] ?? '', lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? 'all' : 'none', fixRejected: 0, loadedStatus: new Map(parsed.findings.map(f => [f.id, f.status])), ...(config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {}) }
@@ -846,9 +847,9 @@ class Engine implements InlineEngine {
     if (this.history.mode === 'events' && this.s.history.length > 0) console.log(`  Review history: ${this.s.history.length} footer line(s) dropped (COMPACT_HISTORY=events)`)
     if (ctx.dryRun && replyModeFor('compact', config.reply.mode) === 'mention') {
       const ids = new Set(identity.ids)
-      const names = new Set(identity.names)
+      const names = new Set(agentNames(identity.ids, identity.names, threads))
       for (const c of threads.find(t => t.root.id === summaryRootId)?.comments ?? []) {
-        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionsAgent(c.body, ids, names, this.mentionSyntax()) ? 'yes' : 'no'}`)
+        if (!isTrusted(identity.ids, c.authorIds)) console.log(`  Mention check: comment ${c.id} mentions the agent: ${mentionVerdict(c.body, ids, names, this.mentionSyntax()).matched ? 'yes' : 'no'}`)
       }
     }
 
@@ -889,6 +890,13 @@ class Engine implements InlineEngine {
 
   private mentionSyntax(): ((body: string) => string[]) | undefined {
     return this.adapter.mentionedIds ? b => this.adapter.mentionedIds!(b) : undefined
+  }
+
+  private logMentionIdentity(postedBy?: readonly string[]): void {
+    const { identity, who } = this.s!
+    const lookup = config.vcsProvider === 'azure' ? 'connectionData' : 'adapter lookup'
+    const source = identity.status === 'api' ? `${lookup}${identity.previous?.length ? ' + AGENT_ACCOUNT_ID (previous ids)' : ''}` : 'AGENT_ACCOUNT_ID'
+    logMention(identityLine(identity.ids, who.names, source, postedBy))
   }
 
   private warnMentionIds(view: 'Compact' | 'Threads', identity: OkIdentity): void {

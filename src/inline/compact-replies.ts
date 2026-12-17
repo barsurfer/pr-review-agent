@@ -66,6 +66,8 @@ export function compactSummaryRepliesRequest(args: CallArgs & { view: ThreadView
 }
 
 // An Azure picker mention is an HTML anchor whose label (@Review Bot) would otherwise lead the sentence and break the quote match.
+// A picker mention of a multi-word name is @<Review Bot>, which \S+ would cut at the first space; a punctuation mark right after a mention goes with it.
+const LEADING_MENTIONS = /^(\s*(?:@<[^<>\n]*>|@\{[^{}\n]*\}|@\S+)[,:;]?)+/gm
 const HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi
 
 // Quoted lines and fenced code are other people's words or examples, so they can neither name a finding nor carry a decision.
@@ -75,7 +77,7 @@ const norm = (s: string): string => s.replace(/[‘’]/g, "'").replace(/\s+/g, 
 
 // Each sentence keeps its terminator so the question-mark veto still sees it; a dot inside a file name or a number is no boundary.
 export function sentences(body: string): string[] {
-  return ownWords(body).replace(/^(\s*@\S+)+/gm, ' ').split('\n').flatMap(line => norm(line).split(/(?<=[.!?;])\s+/)).map(s => s.trim()).filter(Boolean)
+  return ownWords(body).replace(LEADING_MENTIONS, ' ').split('\n').flatMap(line => norm(line).split(/(?<=[.!?;])\s+/)).map(s => s.trim()).filter(Boolean)
 }
 
 // A sentence split at ";" or by a hard wrap is still one statement; longer runs are not one decision.
@@ -83,7 +85,7 @@ const MAX_QUOTE_SENTENCES = 3
 
 // A run never crosses a blank line, so paragraphs are split before the leading mentions are stripped.
 const paragraphPieces = (body: string): string[][] => ownWords(body).split(/\n[ \t]*\n/)
-  .map(p => p.replace(/^(\s*@\S+)+/gm, ' ').split('\n').flatMap(line => norm(line).split(/(?<=[.!?;])\s+/)).map(s => s.trim()).filter(Boolean))
+  .map(p => p.replace(LEADING_MENTIONS, ' ').split('\n').flatMap(line => norm(line).split(/(?<=[.!?;])\s+/)).map(s => s.trim()).filter(Boolean))
   .filter(p => p.length > 0)
 
 interface QuoteMatch { sentence: string; count: 1 | 2 | 3; before: string[] }

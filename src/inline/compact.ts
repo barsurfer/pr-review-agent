@@ -98,6 +98,47 @@ function deltaLines(section: string): DeltaLine[] {
   return out
 }
 
+interface HunkLine { kind: ' ' | '+' | '-'; text: string; o: number; n: number }
+
+function sectionHunks(section: string): HunkLine[][] {
+  const hunks: HunkLine[][] = []
+  let cur: HunkLine[] | undefined
+  let o = 0
+  let n = 0
+  for (const raw of section.split('\n')) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw)
+    if (h) { o = Number(h[1]); n = Number(h[2]); cur = []; hunks.push(cur); continue }
+    if (!cur || raw.startsWith('\\')) continue
+    const kind = raw.startsWith('-') ? '-' : raw.startsWith('+') ? '+' : ' '
+    cur.push({ kind, text: raw.slice(1).replace(/\s+/g, ' ').trim(), o, n })
+    if (kind !== '+') o++
+    if (kind !== '-') n++
+  }
+  return hunks
+}
+
+// Joined and collapsed, not stripped, so a change inside a string literal such as "Bearer" to "Bearer " stays a change.
+const isLayoutOnly = (hunk: HunkLine[]): boolean => {
+  const side = (keep: (l: HunkLine) => boolean): string => hunk.filter(keep).map(l => l.text).join(' ').replace(/\s+/g, ' ').trim()
+  return side(l => l.kind !== '+') === side(l => l.kind !== '-')
+}
+
+// Only lines that occur exactly once on each side are compared, so an appended or duplicated line cannot fake or hide a swap.
+function reorderPositions(hunk: HunkLine[], quote: string): Array<{ o: number; n: number }> {
+  const oldSide = hunk.filter(l => l.kind !== '+')
+  const newSide = hunk.filter(l => l.kind !== '-')
+  const tally = (ls: HunkLine[]): Map<string, number> => ls.reduce((m, l) => m.set(l.text, (m.get(l.text) ?? 0) + 1), new Map<string, number>())
+  const [co, cn] = [tally(oldSide), tally(newSide)]
+  const common = (ls: HunkLine[]): HunkLine[] => {
+    return ls.filter(l => co.get(l.text) === 1 && cn.get(l.text) === 1)
+  }
+  const [oldC, newC] = [common(oldSide), common(newSide)]
+  const at = (ls: HunkLine[]): number[] => ls.flatMap((l, i) => (l.text === quote ? [i] : []))
+  const before = (ls: HunkLine[], i: number): string => ls.slice(0, i).map(l => l.text).sort().join('\n')
+  const [oi, ni] = [at(oldC), at(newC)]
+  return oi.flatMap((i, t) => (before(oldC, i) !== before(newC, ni[t]) ? [{ o: oldC[i].o, n: newC[ni[t]].n }] : []))
+}
+
 export type GateReason = 'g1' | 'g2' | 'g3' | 'g4' | 'ok'
 export interface GateResult { id: string; reason: GateReason; evidence: string; file?: string; section?: string; evidenceFile?: string; evidenceSection?: string; rowContext?: string; detail?: 'comment' | 'moved' }
 
@@ -215,9 +256,12 @@ export function gateClaims(input: GateInput): GateResult[] {
     // The judge cannot confirm a fix without the finding's code in front of it.
     if (cross && input.prDiff !== undefined && !rowContext) return fail('g2')
     const lines = deltaLines(cross ? evidenceSection! : section!)
-    // The same text removed and added is a reformat, not a fix.
-    if (lines.some(l => l.sign === '-' && l.text === quote) && lines.some(l => l.sign === '+' && l.text === quote)) return fail('g3')
+    const hunks = sectionHunks(cross ? evidenceSection! : section!)
+    const quoted = hunks.filter(h => h.some(l => l.text === quote))
     if (cross) {
+      // A hunk that only changes layout is a reformat; the same text removed and added is one too.
+      if (quoted.length > 0 && quoted.every(isLayoutOnly)) return fail('g3')
+      if (lines.some(l => l.sign === '-' && l.text === quote) && lines.some(l => l.sign === '+' && l.text === quote)) return fail('g3')
       const same = lines.filter(l => l.text === quote)
       if (same.length === 0) return fail('g3')
       // The same line leaving one place and arriving in another is a move, not a fix.
@@ -229,11 +273,20 @@ export function gateClaims(input: GateInput): GateResult[] {
       const inBlock = blockCommentLines(evidenceSection!)
       if (unmoved.every(l => inBlock[l.sign].has(l.no))) return fail('g3', 'comment')
     } else {
-      const hit = lines.some(l => {
-        if (l.text !== quote) return false
-        const [from, to] = l.sign === '-' ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end]
-        return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX
-      })
+      const newFrom = mapped?.line ?? range.start
+      const newTo = mapped?.end ?? range.end
+      const near = (v: number, from: number, to: number): boolean => v >= from - NEAR_FIX && v <= to + NEAR_FIX
+      const nearLine = (l: HunkLine): boolean => (l.kind === '-' ? near(l.o, range.start, range.end) : near(l.n, newFrom, newTo))
+      const reordered = (h: HunkLine[]): boolean => reorderPositions(h, quote).some(p => near(p.o, range.start, range.end) && near(p.n, newFrom, newTo))
+      // Only hunks near the finding count, so an unrelated reindent elsewhere cannot veto a fix.
+      const nearHunks = quoted.filter(h => h.some(l => l.text === quote && nearLine(l)))
+      if (nearHunks.length > 0 && nearHunks.every(isLayoutOnly)) return fail('g3')
+      // Text removed and added anywhere is a reformat or a move, not a fix, unless it is a reorder done right at the finding; a layout-only hunk is judged above.
+      const moving = hunks.filter(h => !isLayoutOnly(h))
+      const removed = moving.some(h => h.some(l => l.kind === '-' && l.text === quote))
+      const added = moving.some(h => h.some(l => l.kind === '+' && l.text === quote))
+      if (removed && added && nearHunks.length > 0 && !nearHunks.some(reordered)) return fail('g3')
+      const hit = quoted.some(reordered) || hunks.some(h => h.some(l => l.kind !== ' ' && l.text === quote && nearLine(l)))
       if (!hit) return fail('g3')
     }
     const loc = mapped ? { file: mapped.file, ...(mapped.line !== undefined ? { line: mapped.line } : {}), g: mapped.g, mapped: true } : { file: row.file, line: range.start, g: 0, mapped: false }

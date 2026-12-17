@@ -74,6 +74,73 @@ describe('G2 and G3', () => {
   })
 })
 
+describe('G3 reorder and reformat', () => {
+  const rows = { lines: '9-10' }
+  const filter = '.filter { it.isNotEmpty() }'
+  const map = '.map { it.trim() }'
+  const filterMoved = section('src/config.ts', `@@ -8,3 +8,3 @@\n labels\n-    ${filter}\n     ${map}\n+    ${filter}`)
+  const mapMoved = section('src/config.ts', `@@ -8,3 +8,3 @@\n labels\n+    ${map}\n     ${filter}\n-    ${map}`)
+
+  it('accepts a swap of two lines whichever line is quoted', () => {
+    for (const delta of [filterMoved, mapMoved]) for (const ev of [filter, map]) expect(gate(delta, ev, rows).reason).toBe('ok')
+  })
+
+  it('rejects an indentation-only change', () => {
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,1 @@\n-  const guard = check(cfg)\n+    const guard = check(cfg)'), 'const guard = check(cfg)').reason).toBe('g3')
+  })
+
+  it('rejects one line re-wrapped into two', () => {
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,2 @@\n-const guard = check(cfg, opts)\n+const guard = check(cfg,\n+  opts)'), 'opts)').reason).toBe('g3')
+  })
+
+  it('accepts a swap that also appends a new line, for a swapped line quoted as context', () => {
+    const delta = section('src/config.ts', `@@ -8,3 +8,4 @@\n labels\n-    ${filter}\n     ${map}\n+    ${filter}\n+    .distinct()`)
+    expect(gate(delta, map, rows).reason).toBe('ok')
+    expect(gate(delta, filter, rows).reason).toBe('ok')
+  })
+
+  it('accepts a change of whitespace inside a literal', () => {
+    const delta = section('src/config.ts', '@@ -42,1 +42,1 @@\n-const prefix = "Bearer"\n+const prefix = "Bearer "')
+    expect(gate(delta, 'const prefix = "Bearer "').reason).toBe('ok')
+  })
+
+  it('rejects a reindented quoted line whose neighbour was edited', () => {
+    const delta = section('src/config.ts', '@@ -42,2 +42,2 @@\n-  const guard = check(cfg)\n-  const other = old()\n+    const guard = check(cfg)\n+    const other = fresh()')
+    expect(gate(delta, 'const guard = check(cfg)').reason).toBe('g3')
+  })
+
+  it('does not let a layout hunk far from the finding veto a real fix', () => {
+    const delta = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS\n@@ -142,1 +142,1 @@\n-  if (!cfg) return DEFAULTS\n+    if (!cfg) return DEFAULTS')
+    expect(gate(delta, 'if (!cfg) return DEFAULTS').reason).toBe('ok')
+  })
+
+  it('rejects an unchanged line above a swap of two other lines', () => {
+    const delta = section('src/config.ts', '@@ -40,3 +40,3 @@\n sendPayment(user)\n-log(a)\n log(b)\n+log(a)')
+    expect(gate(delta, 'sendPayment(user)', { lines: '40-41' }).reason).toBe('g3')
+  })
+
+  it('rejects a block moved away from the finding in one hunk', () => {
+    const block = ['one()', 'two()', 'three()']
+    const gap = ['g1()', 'g2()', 'g3()', 'g4()', 'g5()', 'g6()', 'g7()', 'g8()']
+    const delta = section('src/config.ts', `@@ -40,11 +40,11 @@\n${block.map(l => `-${l}`).join('\n')}\n${gap.map(l => ` ${l}`).join('\n')}\n${block.map(l => `+${l}`).join('\n')}`)
+    expect(gate(delta, 'two()', { lines: '40-42' }).reason).toBe('g3')
+  })
+
+  it('rejects an unchanged line above a swap when a duplicate line is inserted above it', () => {
+    const delta = section('src/config.ts', '@@ -40,2 +40,3 @@\n+log(a);\n sendPayment(user);\n log(a);')
+    expect(gate(delta, 'sendPayment(user);', { lines: '40-41' }).reason).toBe('g3')
+  })
+
+  it('rejects a line removed at the finding and re-added far away in another hunk', () => {
+    const delta = section('src/config.ts', '@@ -42,1 +42,0 @@\n-const risky = cfg.timeout\n@@ -82,0 +81,1 @@\n+const risky = cfg.timeout')
+    expect(gate(delta, 'const risky = cfg.timeout').reason).toBe('g3')
+  })
+
+  it('rejects an indentation-only change and a rejoined line even with a far hunk', () => {
+    expect(gate(section('src/config.ts', '@@ -42,1 +42,1 @@\n-  const guard = check(cfg)\n+    const guard = check(cfg)\n@@ -142,1 +142,1 @@\n-old\n+new'), 'const guard = check(cfg)').reason).toBe('g3')
+  })
+})
+
 describe('G4', () => {
   const fix = section('src/config.ts', '@@ -42,1 +42,1 @@\n-old\n+if (!cfg) return DEFAULTS')
   it('rejects a claim the same run also reported again', () => {
@@ -201,6 +268,19 @@ describe('D1 to D6', () => {
   it('D1: the comment must be a pending question at or before through', () => {
     expect(run([decide({ id: 'F3', comment_id: '99', quote: 'F3 stays.' })], 'F3 stays.').log[0].reason).toBe('d1')
     expect(run([decide({ id: 'F77', quote: 'F3 stays.' })], 'F3 stays.').log[0].reason).toBe('d1')
+  })
+
+  it('records a decision whose leading mention is a multi-word picker name', () => {
+    const out = run([decide({ id: 'F3', quote: 'F3 is by design.' })], '@<Review Bot> F3 is by design.')
+    expect(out.applied).toEqual([{ id: 'F3', action: 'ignored', by: 'Jane Doe', commentId: '10', quote: 'F3 is by design.' }])
+  })
+
+  it.each([
+    ['an Azure id mention', '@<8c8523bc-6e12-62d0-b2cd-df7128c29d15>, F3 is by design.'],
+    ['a Bitbucket id mention', '@{557058:abc1234-def}: F3 is by design.'],
+    ['a multi-word name mention', '@<Review Bot>: F3 is by design.'],
+  ])('records an ignore when %s is followed by punctuation', (_n, text) => {
+    expect(run([decide({ id: 'F3', quote: 'F3 is by design.' })], text).applied).toHaveLength(1)
   })
 
   it('D2: an id the comment does not name, or names another, is rejected', () => {

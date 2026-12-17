@@ -105,6 +105,7 @@ function respond(): void {
 
 const logSpy = vi.spyOn(console, 'log')
 const warnSpy = vi.spyOn(console, 'warn')
+const infoSpy = vi.spyOn(console, 'info')
 
 let fake: FakeAzure
 let last: Record<string, any> | undefined
@@ -162,6 +163,7 @@ beforeEach(() => {
   vi.mocked(loadPrompt).mockResolvedValue({ content: 'System prompt here', source: 'repo' } as never)
   vi.mocked(fetchContext).mockResolvedValue([])
   logSpy.mockImplementation(() => {})
+  infoSpy.mockImplementation(() => {})
   warnSpy.mockImplementation(() => {})
   world()
 })
@@ -546,6 +548,56 @@ describe('compact on Azure DevOps', () => {
     expect(out).toContain('Mention check: comment 3 mentions the agent: no')
   })
 
+  it('18b: a real replies-only run logs the identity, one count line and the newest verdict', async () => {
+    await firstReview()
+    const foreign = '9bab3fd2-1111-4222-8333-444455556666'
+    fake.addComment(summaryThread().id, '@<Review Bot> F3 is fixed!')
+    mention('F3 is by design.')
+    const other = fake.addComment(summaryThread().id, `@<${foreign}> F3 is fixed!`).id
+    plainReply('no mention here')
+    infoSpy.mockClear()
+    await run()
+    expect(record().inline.outcome).not.toBe('written')
+    const out = infoSpy.mock.calls.map(c => c.join(' ')).filter(l => l.includes('Mention'))
+    expect(out).toHaveLength(3)
+    expect(out[0]).toBe('  Mention identity: agent ids [9f2c…0000], names ["review bot"] from connectionData; summary posted by 9f2c…0000')
+    expect(out[1]).toBe('  Mention check: 3 unanswered comment(s) with a mention, 2 addressed to the agent')
+    expect(out[2]).toBe(`  Mention check [summary thread ${summaryThread().id}:1] comment ${other} by ${HUMAN_ID.slice(0, 4)}…${HUMAN_ID.slice(-4)}: tokens [@<9bab…6666>] -> no match (id 9bab…6666 is not an agent id)`)
+    expect(out.join('\n')).not.toContain(foreign)
+    expect(out.join('\n')).not.toContain(BOT_ID)
+  })
+
+  it('18c: a comment that only names the agent, with no id anywhere, is answered and covered', async () => {
+    await firstReview()
+    const named = fake.addComment(summaryThread().id, '@<Review Bot> F1 is fixed?').id
+    infoSpy.mockClear()
+    await run()
+    const answers = botComments().filter(c => parseAnswerMarker(c.content)?.target === 'summary')
+    expect(answers).toHaveLength(1)
+    expect(parseAnswerMarker(answers[0].content)?.through).toBe(String(named))
+    const out = infoSpy.mock.calls.map(c => c.join(' ')).filter(l => l.includes('Mention'))
+    expect(out).toHaveLength(3)
+    expect(out[1]).toBe('  Mention check: 1 unanswered comment(s) with a mention, 1 addressed to the agent')
+    expect(out[2]).toContain(`comment ${named} by `)
+    expect(out[2]).toContain('tokens [@<Review Bot>] -> match: name "review bot"')
+  })
+
+  describe('18d: a bot whose connectionData name is an email but whose comments carry a display name', () => {
+    it.each(['@<CodeRabbit> F3 is fixed!', '@<coderabbit> F3 is fixed!'])('answers %s by name', async text => {
+      fake.bot = { id: BOT_ID, displayName: 'CodeRabbit' }
+      fake.connectionName = 'codebot@example.com'
+      await firstReview()
+      const named = fake.addComment(summaryThread().id, text).id
+      infoSpy.mockClear()
+      await run()
+      const answers = botComments().filter(c => parseAnswerMarker(c.content)?.target === 'summary')
+      expect(answers).toHaveLength(1)
+      expect(parseAnswerMarker(answers[0].content)?.through).toBe(String(named))
+      const out = infoSpy.mock.calls.map(c => c.join(' ')).filter(l => l.includes('Mention'))
+      expect(out[2]).toContain('-> match: name "coderabbit"')
+    })
+  })
+
   it('19: a summary recreated after an answer posted in the same run restarts seen at 0', async () => {
     await firstReview()
     for (let i = 0; i < 5; i++) plainReply(`chatter ${i}`)
@@ -614,6 +666,21 @@ describe('compact on Azure DevOps', () => {
       fake.addComment(1, 'a plain remark')
       await run()
       expect(replies()).toBe(1)
+    })
+
+    it('logs the identity once, one count line and the newest verdict', async () => {
+      await classic()
+      fake.addComment(1, `@<${BOT_ID.toUpperCase()}> why is this a problem?`)
+      fake.addComment(1, '@<9bab3fd2-1111-4222-8333-444455556666> and @someone else')
+      infoSpy.mockClear()
+      await run()
+      const out = infoSpy.mock.calls.map(c => c.join(' ')).filter(l => l.includes('Mention')).join('\n')
+      expect(out.match(/Mention identity: /g)).toHaveLength(1)
+      expect(out).toContain('agent ids [9f2c…0000]')
+      expect(out).toContain('Mention check: 2 unanswered comment(s) with a mention, 1 addressed to the agent')
+      expect(out.match(/Mention check \[/g)).toHaveLength(1)
+      expect(out).toContain('tokens [@<9bab…6666>, @someone] -> no match (id 9bab…6666 is not an agent id; @someone is not an agent name)')
+      expect(out).not.toContain('9bab3fd2')
     })
 
     it('reads the older HTML mention form', async () => {

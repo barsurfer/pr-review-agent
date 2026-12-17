@@ -2,6 +2,7 @@ import { sumAttempts, ContentFilterError, type LLMUsage } from '../llm/shared.js
 import type { MarkedThread } from '../vcs/adapter.js'
 import { isTrusted } from './identity.js'
 import { parseRootMarker } from './markers.js'
+import { logMentionSummary, type MentionObservation } from '../vcs/mention-filter.js'
 import { decide, selectBatch, targetOf, threadView, type ThreadView } from './replies.js'
 import type { CodeSince } from './match.js'
 import { runFindingReplies, runSummaryReplies, type CallArgs, type ValidAnswer } from './replies-call.js'
@@ -49,6 +50,7 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
   const plan: ReplyPlan = { answers: [], notes: [], threads: 0, deferredCap: 0, summaryAnswered: false, callFailed: false, declined: [] }
   const views: ThreadView[] = []
   const open = new Set<string>()
+  const observed: MentionObservation[] = []
   for (const t of input.threads) {
     const target = targetOf(t, input.summaryRootId)
     if (!target) continue
@@ -61,10 +63,12 @@ export async function planReplies(input: ReplyPlanInput): Promise<ReplyPlan> {
       plan.threadFull = true
       continue
     }
-    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax)
+    const view = threadView(t, target, input.who, input.skipDirected, input.mentionOnly, input.syntax, observed)
     views.push(view)
     if (!t.resolved) open.add(target)
   }
+
+  if (input.mentionOnly) logMentionSummary(observed)
 
   const answerable: ThreadView[] = []
   let summaryView: ThreadView | undefined

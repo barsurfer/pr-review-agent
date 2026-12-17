@@ -19,6 +19,7 @@ import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError, ReviewEventLookupError } from './adapter.js'
 import { createVcsClients, withCallLog } from './http-retry.js'
+import { stripQuoted } from './mention-filter.js'
 import { AZURE_EVENT_KEYS, azureEventText, parseEventText, sameEvent } from './review-event.js'
 
 // Skip content-diffing files past this size — huge blobs blow up the diff and the
@@ -37,8 +38,8 @@ const COMMENT_CAP = 500
 const rawSize = new WeakMap<object, { count: number; max: number }>()
 
 const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, 'gi')
-const MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, 'gi')
+const MENTION_MARKDOWN = new RegExp(String.raw`@<\s*(${GUID})\s*>`, 'gi')
+const MENTION_HTML = new RegExp(String.raw`data-vss-mention=["']version:\d+(?:\.\d+)?,(${GUID})["']`, 'gi')
 
 const isTextComment = (c: any): boolean => c.commentType === undefined || c.commentType === 'text' || c.commentType === 1
 const lowerId = (id: unknown): string[] => (typeof id === 'string' && id ? [id.toLowerCase()] : [])
@@ -422,7 +423,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   }
 
   mentionedIds(body: string): string[] {
-    const text = body.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ')
+    const text = stripQuoted(body)
     const ids = new Set<string>()
     for (const re of [MENTION_MARKDOWN, MENTION_HTML]) for (const m of text.matchAll(re)) ids.add(m[1].toLowerCase())
     return [...ids]

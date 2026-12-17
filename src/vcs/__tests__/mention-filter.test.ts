@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decideDirectedElsewhere, mentionsAgent, hasMentionShapedId } from '../mention-filter.js'
+import { decideDirectedElsewhere, mentionsAgent, hasMentionShapedId, maskId, mentionVerdict, mentionLine, identityLine, mentionSummaryLines, type MentionObservation } from '../mention-filter.js'
 
 // Live PR 82: agent "HeyTech" is NNN:uuid; Fernando (a dev) is legacy 24-hex.
 const AGENT_ID = '712020:1257b717-eb9e-4c24-905e-59185f811af3'
@@ -124,5 +124,187 @@ describe('hasMentionShapedId', () => {
     [[], false],
   ])('%j -> %s', (ids, expected) => {
     expect(hasMentionShapedId(ids)).toBe(expected)
+  })
+})
+
+describe('maskId', () => {
+  it.each([
+    ['9bab3fd2-1111-4222-8333-444455556666', '9bab…6666'],
+    ['123456789', '1234…6789'],
+    ['12345678', '12345678'],
+    ['bot', 'bot'],
+    ['', ''],
+  ])('%j -> %j', (id, masked) => {
+    expect(maskId(id)).toBe(masked)
+  })
+})
+
+describe('mentionsAgent - @<name>', () => {
+  const names = new Set(['coderabbit'])
+  const ids = new Set(['8c8523bc-6e12-62d0-b2cd-df7128c29d15'])
+
+  it('matches @<CodeRabbit> against a bot named coderabbit', () => {
+    expect(mentionsAgent('@<CodeRabbit> F3 is fixed!', ids, names)).toBe(true)
+  })
+
+  it('matches upper case and padded brackets', () => {
+    expect(mentionsAgent('@<CODERABBIT> hi', ids, names)).toBe(true)
+    expect(mentionsAgent('@< coderabbit > hi', ids, names)).toBe(true)
+  })
+
+  it('still matches the plain @name and keeps its word boundaries', () => {
+    expect(mentionsAgent('thanks @coderabbit', ids, names)).toBe(true)
+    expect(mentionsAgent('thanks @coderabbitx', ids, names)).toBe(false)
+  })
+
+  it('does not match a foreign @<guid>', () => {
+    expect(mentionsAgent('@<9bab3fd2-1111-4222-8333-444455556666> F3 is fixed!', ids, names)).toBe(false)
+  })
+
+  it('does not match @<Reviewbot> when the bot name is an email: nobody types the full address', () => {
+    expect(mentionsAgent('@<Reviewbot> hi', ids, new Set(['reviewbot@example.onmicrosoft.com']))).toBe(false)
+  })
+
+  it('does not match a name that only starts inside the brackets', () => {
+    expect(mentionsAgent('@<coderabbit-bot> hi', ids, names)).toBe(false)
+  })
+})
+
+describe('mentionVerdict', () => {
+  const ids = new Set(['8c8523bc-6e12-62d0-b2cd-df7128c29d15'])
+  const names = new Set(['coderabbit'])
+  const syntax = (b: string): string[] => [...b.matchAll(/@<([0-9a-f-]{36})>/gi)].map(m => m[1].toLowerCase())
+
+  it('by id', () => {
+    const v = mentionVerdict('@<8C8523BC-6E12-62D0-B2CD-DF7128C29D15> hi', ids, names, syntax)
+    expect(v).toMatchObject({ matched: true, by: 'id', matchedWith: '8c85…9d15', tokens: ['@<8C85…9D15>'] })
+  })
+
+  it('by name', () => {
+    expect(mentionVerdict('@<CodeRabbit> hi', ids, names, syntax)).toMatchObject({ matched: true, by: 'name', matchedWith: 'coderabbit', tokens: ['@<CodeRabbit>'] })
+  })
+
+  it('no mention token', () => {
+    expect(mentionVerdict('F3 is fixed', ids, names, syntax)).toMatchObject({ matched: false, tokens: [], reason: 'no mention token' })
+  })
+
+  it('a foreign guid names the masked id and never prints it whole', () => {
+    const v = mentionVerdict('@<9bab3fd2-1111-4222-8333-444455556666> hi', ids, names, syntax)
+    expect(v.reason).toBe('id 9bab…6666 is not an agent id')
+    expect(JSON.stringify(v)).not.toContain('9bab3fd2')
+  })
+
+  it('an unknown name says so', () => {
+    expect(mentionVerdict('@<Someone> and @other', ids, names, syntax).reason).toBe('someone is not an agent name; @other is not an agent name')
+  })
+
+  it('an HTML-form mention that is absent from the text is still shown, masked', () => {
+    const html = (b: string): string[] => (b.includes('data-vss') ? ['9bab3fd2-1111-4222-8333-444455556666'] : [])
+    expect(mentionVerdict('<a data-vss="x">@Jane</a>', ids, names, html).tokens).toEqual(['@Jane', '@<9bab…6666>'])
+  })
+
+  it('caps tokens at 5 and each at 60 chars', () => {
+    const v = mentionVerdict(`${'@a '.repeat(8)}@<${'x'.repeat(100)}>`, ids, names)
+    expect(v.tokens).toHaveLength(5)
+    expect(mentionVerdict(`@<${'x'.repeat(100)}>`, ids, names).tokens[0]).toHaveLength(60)
+  })
+
+  it('an email address is not a mention token', () => {
+    expect(mentionVerdict('mail alice@dev.co', ids, names).tokens).toEqual([])
+  })
+
+  it('mentionLine puts the verdict in one line without the body', () => {
+    const v = mentionVerdict('@<9bab3fd2-1111-4222-8333-444455556666> secret text', ids, names, syntax)
+    const line = mentionLine('summary thread 12', '5', ['3a1b77c2-1111-4111-8111-000000000001'], v)
+    expect(line).toBe('  Mention check [summary thread 12] comment 5 by 3a1b…0001: tokens [@<9bab…6666>] -> no match (id 9bab…6666 is not an agent id)')
+  })
+})
+
+describe('what never counts as a mention', () => {
+  const ids = new Set(['8c8523bc-6e12-62d0-b2cd-df7128c29d15'])
+  const names = new Set(['review bot'])
+  const azure = (b: string): string[] => [...b.matchAll(/@<\s*([0-9a-f-]{36})\s*>|data-vss-mention=["']version:[\d.]+,([0-9a-f-]{36})["']/gi)].map(m => (m[1] ?? m[2]).toLowerCase())
+
+  it('ignores fenced code, inline code and quoted lines', () => {
+    expect(mentionsAgent('```\n@<review bot> hi\n```', ids, names)).toBe(false)
+    expect(mentionsAgent('see `@review bot` here', ids, new Set(['review']))).toBe(false)
+    expect(mentionsAgent('> @<Review Bot> F3 is fixed!\nthanks', ids, names)).toBe(false)
+    expect(mentionsAgent('  > @<8c8523bc-6e12-62d0-b2cd-df7128c29d15> hi', ids, names, azure)).toBe(false)
+    expect(mentionsAgent('reply\n@<Review Bot> F3 is fixed!', ids, names)).toBe(true)
+  })
+
+  it('treats multi-backtick inline code and tilde fences as code', () => {
+    expect(mentionsAgent('see ``@<Review Bot> hi`` there', ids, names)).toBe(false)
+    expect(mentionsAgent('~~~\n@<Review Bot> hi\n~~~', ids, names)).toBe(false)
+    expect(mentionsAgent('``@<8c8523bc-6e12-62d0-b2cd-df7128c29d15>``', ids, names, azure)).toBe(false)
+    expect(mentionsAgent('`a` @<Review Bot> hi', ids, names)).toBe(true)
+  })
+
+  it('reads a spaced @<guid> and both quote styles of the HTML mention', () => {
+    expect(mentionsAgent('@< 8c8523bc-6e12-62d0-b2cd-df7128c29d15 > hi', ids, names, azure)).toBe(true)
+    expect(mentionsAgent("<a href=\"#\" data-vss-mention='version:2.0,8c8523bc-6e12-62d0-b2cd-df7128c29d15'>@x</a>", ids, names, azure)).toBe(true)
+  })
+
+  it('does not take the label of a foreign HTML mention as a name', () => {
+    const body = '<a href="#" data-vss-mention="version:2.0,9bab3fd2-1111-4222-8333-444455556666">@Review Bot</a> hi'
+    expect(mentionsAgent(body, ids, names, azure)).toBe(false)
+  })
+
+  it('compares Bitbucket ids case-insensitively', () => {
+    expect(mentionsAgent('@{5B0A1C2D3E4F5A6B7C8D9E0F} hi', new Set(['5b0a1c2d3e4f5a6b7c8d9e0f']), new Set())).toBe(true)
+    expect(mentionsAgent('@{5b0a1c2d3e4f5a6b7c8d9e0f} hi', new Set(['5B0A1C2D3E4F5A6B7C8D9E0F']), new Set())).toBe(true)
+  })
+
+  it('lets a dot followed by a letter continue the name but not a sentence end', () => {
+    const dev = new Set(['dev'])
+    expect(mentionsAgent('thanks @dev.ops', ids, dev)).toBe(false)
+    expect(mentionsAgent('thanks @dev.', ids, dev)).toBe(true)
+    expect(mentionsAgent('thanks @dev. Next', ids, dev)).toBe(true)
+  })
+})
+
+describe('log safety', () => {
+  const ids = new Set(['8c8523bc-6e12-62d0-b2cd-df7128c29d15'])
+  const guid = '9bab3fd2-1111-4222-8333-444455556666'
+
+  it('masks every id in the finished lines, even in names and scopes', () => {
+    const line = identityLine([guid], [`bot ${guid}`, 'x@712020:' + guid, '5b0a1c2d3e4f5a6b7c8d9e0f'], `lookup ${guid}`)
+    expect(line).not.toContain('9bab3fd2')
+    expect(line).not.toContain('5b0a1c2d3e4f5a6b7c8d9e0f')
+    expect(line).toContain('agent ids [9bab…6666]')
+  })
+
+  it('defuses control characters and CI log commands in tokens and reasons', () => {
+    const v = mentionVerdict('@<##vso[task.complete]\u0007x\ny> and @##[error]z', ids, new Set())
+    const line = mentionLine('summary thread 1', '2', [], v)
+    expect(line).not.toMatch(/##vso\[|##\[|[\u0000-\u001f]/)
+    expect(line.split('\n')).toHaveLength(1)
+  })
+
+  it('caps a reason fragment at 60 characters and the reasons at three', () => {
+    const v = mentionVerdict(`@<${'y'.repeat(200)}> @a @b @c @d`, ids, new Set())
+    expect(v.reason.split('; ')).toHaveLength(3)
+    expect(v.reason.split('; ').every(r => r.length <= 60)).toBe(true)
+  })
+
+  it('lists an HTML-form id even when the body contains the id text', () => {
+    const html = (b: string): string[] => [...b.matchAll(/version:2.0,([0-9a-f-]{36})/g)].map(m => m[1])
+    const v = mentionVerdict(`<a data-vss-mention="version:2.0,${guid}">@x</a> ${guid}`, ids, new Set(), html)
+    expect(v.tokens).toEqual(['@<9bab…6666>'])
+  })
+})
+
+describe('mentionSummaryLines', () => {
+  const obs = (commentId: string, seq: number, createdOn: string, body: string): MentionObservation => ({ scope: 'summary thread 1', commentId, seq, createdOn, authorIds: [], verdict: mentionVerdict(body, new Set(), new Set(['bot'])) })
+
+  it('prints the count and the newest comment that has a mention', () => {
+    const lines = mentionSummaryLines([obs('1', 1, '2026-01-01T00:00:00Z', '@bot a'), obs('2', 2, '2026-01-02T00:00:00Z', '@other b'), obs('3', 3, '2026-01-03T00:00:00Z', 'no mention')])
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toBe('  Mention check: 2 unanswered comment(s) with a mention, 1 addressed to the agent')
+    expect(lines[1]).toContain('comment 2 ')
+  })
+
+  it('prints only the count line when nothing mentions anyone', () => {
+    expect(mentionSummaryLines([obs('3', 3, '2026-01-03T00:00:00Z', 'plain')])).toEqual(['  Mention check: 0 unanswered comment(s) with a mention, 0 addressed to the agent'])
   })
 })
