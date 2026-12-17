@@ -1002,6 +1002,49 @@ describe('J_TGAP keep low_value test gaps (end-to-end)', () => {
   })
 })
 
+describe('J_CONS consistency veto (end-to-end)', () => {
+  const SHAKY: JudgeOutput = { ...JUDGED, decisions: JUDGED.decisions.map(d => d.candidate_id === 'c1' ? { ...d, score: 2 } : d) }
+  const usageRecord = () => {
+    const out = logSpy.mock.calls.map(c => c.join(' ')).find(l => l.startsWith('\n=== Usage ==='))!
+    return JSON.parse(out.slice(out.indexOf('{')))
+  }
+  const run = async (labels: Record<string, string>) => {
+    completeStructured.mockReset()
+    mockModel(REVIEW, SHAKY)
+    logSpy.mockClear()
+    const env = { ...fixture(), ...labels }
+    await runBenchmark(env)
+    const { timestamp: _t, duration_ms: _d, ...record } = usageRecord()
+    return {
+      on: cfg.judge.policy.consistency, record, calls: JSON.stringify(completeStructured.mock.calls),
+      line: logSpy.mock.calls.map(c => c.join(' ')).find(l => l.startsWith('Benchmark settings:'))!,
+    }
+  }
+
+  it('RB_CONFIG_J_CONS=1 enables it, echoes j_cons=1 and vetoes the low-score validated decision; the model calls are unchanged', async () => {
+    const absent = await run({})
+    const one = await run({ RB_CONFIG_J_CONS: '1' })
+
+    expect(one.on).toBe(true)
+    expect(one.line).toBe(`${absent.line} j_cons=1`)
+    expect(one.calls).toBe(absent.calls)
+    expect(one.record.judge_decisions[1]).toMatchObject({ action: 'drop', final_severity: null, consistency_veto: true })
+    expect(one.record.judge_anomalies.consistency_veto).toBe(1)
+    expect(one.record.judge_policy.consistency).toBe(true)
+    expect(absent.record.judge_decisions[1]).toMatchObject({ action: 'keep' })
+  })
+
+  it('RB_CONFIG_J_CONS=0 leaves the settings line, provider calls and record unchanged', async () => {
+    const absent = await run({})
+    const zero = await run({ RB_CONFIG_J_CONS: '0' })
+
+    expect(zero.on).toBe(false)
+    expect([zero.line, zero.calls, JSON.stringify(zero.record)]).toEqual([absent.line, absent.calls, JSON.stringify(absent.record)])
+    expect(absent.line).not.toContain('j_cons')
+    expect(JSON.stringify(absent.record)).not.toMatch(/consistency/)
+  })
+})
+
 describe('XROWS counterpart rows (end-to-end)', () => {
   const XDIFF = DIFF + [
     'diff --git a/src/cache.ts b/src/cache.ts',

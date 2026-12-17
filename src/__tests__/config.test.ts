@@ -327,9 +327,15 @@ describe('recall-lever flags', () => {
     expect((await load({ ENABLE_JUDGE_PROPOSALS: '1' })).judge.proposals).toBe(false)
   })
 
+  it('ENABLE_JUDGE_CONSISTENCY defaults off, turns on only from the exact string true, and leaves the other policy flags alone', async () => {
+    expect((await load({})).judge.policy.consistency).toBe(false)
+    expect((await load({ ENABLE_JUDGE_CONSISTENCY: 'true' })).judge.policy).toEqual({ keepMinor: false, keepUnverified: false, keepTestGaps: false, consistency: true })
+    expect((await load({ ENABLE_JUDGE_CONSISTENCY: '1' })).judge.policy.consistency).toBe(false)
+  })
+
   it('ENABLE_JUDGE_KEEP_TEST_GAPS defaults off, turns on only from the exact string true, and leaves the other policy flags alone', async () => {
     expect((await load({})).judge.policy.keepTestGaps).toBe(false)
-    expect((await load({ ENABLE_JUDGE_KEEP_TEST_GAPS: 'true' })).judge.policy).toEqual({ keepMinor: false, keepUnverified: false, keepTestGaps: true })
+    expect((await load({ ENABLE_JUDGE_KEEP_TEST_GAPS: 'true' })).judge.policy).toEqual({ keepMinor: false, keepUnverified: false, keepTestGaps: true, consistency: false })
     expect((await load({ ENABLE_JUDGE_KEEP_TEST_GAPS: '1' })).judge.policy.keepTestGaps).toBe(false)
   })
 
