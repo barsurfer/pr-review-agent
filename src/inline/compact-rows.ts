@@ -84,11 +84,26 @@ const EVIDENCE_MAX = 160
 const REASON_MAX = 120
 const NAME_MAX = 40
 
-export const oneLine = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
-const cut = (t: string, max: number): string => (t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t)
+// U+200B is dropped so a signed Bitbucket body never carries it; Azure adds its defang after cleaning.
+export const oneLine = (t: string): string => t.replace(/\u200b/g, '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+// A cut inside a surrogate pair would leave a lone half that renders as a replacement character.
+const head = (t: string, n: number): string => (/[\ud800-\udbff]/.test(t[n - 1] ?? '') ? t.slice(0, n - 1) : t.slice(0, n))
+const cut = (t: string, max: number): string => (t.length > max ? head(t, max - 1).trimEnd() + '…' : t)
 
 export const cleanName = (n: string): string => cut(oneLine(n).replace(/[*|`[\]()<>_·]/g, ''), NAME_MAX).trim() || 'a developer'
-export const cleanReason = (t: string): string => cut(oneLine(t).replace(/[`*_[\]<>|"]/g, ''), REASON_MAX).trim()
+// Azure `@<id>` and Bitbucket `@{id}` notify the person again; a stripped opener can expose another, so repeat to a fixed point.
+const noMention = (t: string): string => {
+  let prev: string
+  do { prev = t; t = t.replace(/@<+([^<>]*)>/g, '@$1').replace(/@\{+([^{}]*)\}/g, '@$1') } while (t !== prev)
+  return t.replace(/@[<{]+/g, '@')
+}
+// A space after `<` breaks the Markdown autolink and automail patterns without a signed U+200B, which Bitbucket might drop.
+const noAutolink = (t: string): string => t.replace(/<(?=[a-z][a-z0-9+.-]*:|[^\s<>]*@[^\s<>]*>)/gi, '< ')
+// RECORDED_RE reads the quote as [^"]*; the input is capped first to bound the mention and autolink scans.
+export const cleanReason = (t: string): string => cut(noAutolink(noMention(head(oneLine(t), REASON_MAX * 4))).replace(/"/g, "'"), REASON_MAX).trim()
+// Backslash escapes are the one literal form Python-Markdown, Azure DevOps and CommonMark all accept.
+export const reasonMarkdown = (t: string): string => cleanReason(t).replace(/[\\`*_[\]]/g, '\\$&')
+export const readReason = (t: string): string => t.replace(/\u200b/g, '').replace(/\\([\\`*_[\]])/g, '$1')
 const cleanEvidence = (t: string): string => cut(oneLine(t).replace(/`/g, ''), EVIDENCE_MAX)
 // A run of three or more fence characters could open a block in the viewer or hide a later row from the parser.
 const cleanBody = (t: string): string => sentenceCut(oneLine(t).replace(/`{3,}|~{3,}/g, '`'), BODY_MAX)
@@ -131,7 +146,7 @@ export function openBlock(f: Finding, s: RowStyle): string {
 export function closedRow(f: Finding, s: RowStyle): string {
   const where = f.file ? ` · \`${locText(f)}\`` : ''
   const detail = f.status === 'fixed' && f.evidence ? `: \`${s.clean(cleanEvidence(f.evidence))}\``
-    : f.status === 'ignored' && f.reason ? `: "${s.clean(cleanReason(f.reason))}"` : ''
+    : f.status === 'ignored' && f.reason ? `: "${s.clean(reasonMarkdown(f.reason))}"` : ''
   return `- ${f.id} · ${sevTitle(f, s)}${where} · found in review ${f.found}${statusText(f, s)}${detail}`
 }
 
@@ -223,7 +238,7 @@ export function parseCompactRow(line: string, detail?: string): Finding | null {
   const text = detail?.startsWith('  ') && !detail.startsWith('   ') ? detail.slice(2).trimEnd() : ''
   if (text) {
     if (status === 'fixed') { const e = /^Evidence: `(.*)`$/.exec(text); if (e) f.evidence = e[1] }
-    else if (status === 'ignored') { const r = /^Reason: "(.*)"$/.exec(text); if (r) f.reason = r[1] }
+    else if (status === 'ignored') { const r = /^Reason: "(.*)"$/.exec(text); if (r) f.reason = readReason(r[1]) }
     else if (status === 'open' || status === 'reopened') f.body = text
   }
   return f
@@ -333,7 +348,7 @@ export function parseCompactBody(body: string): ParsedCompact {
     if (c) {
       const f = placed(c[1], c[2], c[3], c[5], c[4])
       if (c[6]) { f.status = c[6] === 'fixed' ? 'fixed' : 'removed'; f.closed = Number(c[7]); if (c[8]) f.evidence = c[8] }
-      else { f.status = 'ignored'; f.by = c[9]; f.closed = Number(c[10]); if (c[11]) f.reason = c[11] }
+      else { f.status = 'ignored'; f.by = c[9]; f.closed = Number(c[10]); if (c[11]) f.reason = readReason(c[11]) }
       found.push(f)
       return
     }
@@ -432,7 +447,7 @@ const RECORDED_RE = new RegExp(String.raw`^\*Recorded: (${FID}) · .* · (ignore
 
 export function recordedLine(f: Pick<Finding, 'id' | 'title' | 'file' | 'lines'>, d: Omit<RecordedDecision, 'id'>): string {
   const where = f.file ? ` (\`${locText(f as Finding)}\`)` : ''
-  return `*Recorded: ${f.id} · ${sanitizeTitle(f.title ?? '').replace(/\s·\s/g, ' ')}${where} · ${d.action} by ${cleanName(d.by)} · comment ${d.commentId} · "${cleanReason(d.quote)}"*`
+  return `*Recorded: ${f.id} · ${sanitizeTitle(f.title ?? '').replace(/\s·\s/g, ' ')}${where} · ${d.action} by ${cleanName(d.by)} · comment ${d.commentId} · "${defangHtml(reasonMarkdown(d.quote))}"*`
 }
 
 // Only the contiguous block above the answer marker counts, so a Recorded-looking line inside the model's text is never read.
@@ -445,7 +460,7 @@ export function parseRecorded(answerBody: string): RecordedDecision[] {
     if (t === '') continue
     const m = RECORDED_RE.exec(t)
     if (!m) break
-    out.unshift({ id: m[1], action: m[2] as 'ignored' | 'reopened', by: m[3], commentId: m[4], quote: m[5] })
+    out.unshift({ id: m[1], action: m[2] as 'ignored' | 'reopened', by: m[3], commentId: m[4], quote: readReason(m[5]) })
   }
   return out
 }
