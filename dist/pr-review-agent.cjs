@@ -13450,8 +13450,8 @@ var require_populate = __commonJS({
     "use strict";
     init_define_STACK_PROMPTS();
     module2.exports = function(dst, src) {
-      Object.keys(src).forEach(function(prop) {
-        dst[prop] = dst[prop] || src[prop];
+      Object.keys(src).forEach(function(prop2) {
+        dst[prop2] = dst[prop2] || src[prop2];
       });
       return dst;
     };
@@ -13577,9 +13577,9 @@ var require_form_data = __commonJS({
         populate(headers, options.header);
       }
       var header2;
-      for (var prop in headers) {
-        if (hasOwn2(headers, prop)) {
-          header2 = headers[prop];
+      for (var prop2 in headers) {
+        if (hasOwn2(headers, prop2)) {
+          header2 = headers[prop2];
           if (header2 == null) {
             continue;
           }
@@ -13587,7 +13587,7 @@ var require_form_data = __commonJS({
             header2 = [header2];
           }
           if (header2.length) {
-            contents += prop + ": " + header2.join("; ") + FormData3.LINE_BREAK;
+            contents += prop2 + ": " + header2.join("; ") + FormData3.LINE_BREAK;
           }
         }
       }
@@ -14352,7 +14352,7 @@ var require_node = __commonJS({
     exports2.inspectOpts = Object.keys(process.env).filter((key) => {
       return /^debug_/i.test(key);
     }).reduce((obj, key) => {
-      const prop = key.substring(6).toLowerCase().replace(/_([a-z])/g, (_, k) => {
+      const prop2 = key.substring(6).toLowerCase().replace(/_([a-z])/g, (_, k) => {
         return k.toUpperCase();
       });
       let val = process.env[key];
@@ -14365,7 +14365,7 @@ var require_node = __commonJS({
       } else {
         val = Number(val);
       }
-      obj[prop] = val;
+      obj[prop2] = val;
       return obj;
     }, {});
     function useColors() {
@@ -18103,9 +18103,9 @@ function makeFile(fileBits, fileName, options) {
   checkFileSupport();
   return new File(fileBits, fileName ?? "", options);
 }
-function getName(value, stripPath) {
+function getName(value, stripPath2) {
   const val = typeof value === "object" && value !== null && ("name" in value && value.name && String(value.name) || "url" in value && value.url && String(value.url) || "filename" in value && value.filename && String(value.filename) || "path" in value && value.path && String(value.path)) || "";
-  return stripPath ? val.split(/[\\/]/).pop() || void 0 : val;
+  return stripPath2 ? val.split(/[\\/]/).pop() || void 0 : val;
 }
 function supportsFormData(fetchObject) {
   const fetch2 = typeof fetchObject === "function" ? fetchObject : fetchObject.fetch;
@@ -18180,7 +18180,7 @@ var init_uploads = __esm({
       } else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
         throw new TypeError(`Received ${value.constructor.name} for "${key}"; to upload raw bytes, wrap them with \`await toFile(bytes, 'filename')\``);
       } else if (typeof value === "object") {
-        await Promise.all(Object.entries(value).map(([name, prop]) => addFormValue(form, `${key}[${name}]`, prop, stripFilenames)));
+        await Promise.all(Object.entries(value).map(([name, prop2]) => addFormValue(form, `${key}[${name}]`, prop2, stripFilenames)));
       } else {
         throw new TypeError(`Invalid value given to form, expected a string, number, boolean, object, Array, File or Blob but got ${value} instead`);
       }
@@ -36305,6 +36305,12 @@ function parseInlineView(value) {
   if (v !== "" && v !== "threads") console.warn(`INLINE_VIEW=${value.trim()} is not threads or compact - using threads`);
   return "threads";
 }
+function parseHistoryMode(value) {
+  const v = value.trim().toLowerCase();
+  if (v === "events") return "events";
+  if (v !== "" && v !== "footer") console.warn(`COMPACT_HISTORY=${value.trim()} is not footer or events - using footer`);
+  return "footer";
+}
 function parseInlineHide(value) {
   const wanted = [...new Set(value.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean))];
   const unknown = wanted.filter((v) => !INLINE_HIDE_VALUES.includes(v));
@@ -36399,7 +36405,9 @@ var config = {
     policy: {
       keepMinor: optional("ENABLE_JUDGE_KEEP_MINOR", "false") === "true",
       keepUnverified: optional("ENABLE_JUDGE_KEEP_UNVERIFIED", "false") === "true",
-      keepTestGaps: optional("ENABLE_JUDGE_KEEP_TEST_GAPS", "false") === "true"
+      keepTestGaps: optional("ENABLE_JUDGE_KEEP_TEST_GAPS", "false") === "true",
+      // Off by default: drops validated findings the judge itself scored as unlikely.
+      consistency: optional("ENABLE_JUDGE_CONSISTENCY", "false") === "true"
     },
     // Off by default: sending the reviewer's file context roughly doubles judge input tokens.
     fileContext: optional("ENABLE_JUDGE_FILE_CONTEXT", "false") === "true",
@@ -36469,6 +36477,8 @@ var config = {
     inlineHide: parseInlineHide(optional("INLINE_HIDE", "")),
     inlineView: parseInlineView(optional("INLINE_VIEW", "")),
     compactSummary: falseUnlessTrue("COMPACT_SUMMARY"),
+    compactCrossFileFixes: falseUnlessTrue("COMPACT_CROSS_FILE_FIXES"),
+    compactHistory: parseHistoryMode(optional("COMPACT_HISTORY", "")),
     maxFindings: parseInt(optional("MAX_FINDINGS", "0"), 10),
     // 0 = unlimited
     splitCheck: optional("ENABLE_SPLIT_CHECK", "true") !== "false",
@@ -36562,8 +36572,8 @@ function bind(fn, thisArg) {
 var { toString } = Object.prototype;
 var { getPrototypeOf } = Object;
 var { iterator, toStringTag } = Symbol;
-var hasOwnProperty = (({ hasOwnProperty: hasOwnProperty2 }) => (obj, prop) => hasOwnProperty2.call(obj, prop))(Object.prototype);
-var isUnsafeObjectKey = (prop) => typeof prop === "string" && (prop === "__proto__" || prop === "constructor" || prop === "prototype");
+var hasOwnProperty = (({ hasOwnProperty: hasOwnProperty2 }) => (obj, prop2) => hasOwnProperty2.call(obj, prop2))(Object.prototype);
+var isUnsafeObjectKey = (prop2) => typeof prop2 === "string" && (prop2 === "__proto__" || prop2 === "constructor" || prop2 === "prototype");
 var isPrototypeBoundary = (obj, prototype2, source) => obj === Object.prototype || !source && prototype2 === null;
 var isSafeAndFullyMutable = (obj) => {
   if (!Object.isExtensible(obj)) {
@@ -36573,15 +36583,15 @@ var isSafeAndFullyMutable = (obj) => {
   if (Object.getOwnPropertySymbols) {
     props.push(...Object.getOwnPropertySymbols(obj));
   }
-  return props.every((prop) => {
-    if (isUnsafeObjectKey(prop)) {
+  return props.every((prop2) => {
+    if (isUnsafeObjectKey(prop2)) {
       return false;
     }
-    const descriptor = Object.getOwnPropertyDescriptor(obj, prop);
+    const descriptor = Object.getOwnPropertyDescriptor(obj, prop2);
     return !!descriptor && descriptor.configurable && descriptor.writable === true;
   });
 };
-var hasOwnInPrototypeChain = (thing, prop) => {
+var hasOwnInPrototypeChain = (thing, prop2) => {
   let obj = thing;
   const seen = [];
   while (obj != null) {
@@ -36593,14 +36603,14 @@ var hasOwnInPrototypeChain = (thing, prop) => {
     if (isPrototypeBoundary(obj, prototype2, obj === thing)) {
       return false;
     }
-    if (hasOwnProperty(obj, prop)) {
+    if (hasOwnProperty(obj, prop2)) {
       return true;
     }
     obj = prototype2;
   }
   return false;
 };
-var getSafeProp = (obj, prop) => obj != null && hasOwnInPrototypeChain(obj, prop) ? obj[prop] : void 0;
+var getSafeProp = (obj, prop2) => obj != null && hasOwnInPrototypeChain(obj, prop2) ? obj[prop2] : void 0;
 var toSafeFlatObject = (thing) => {
   if (thing == null || typeof thing !== "object" && typeof thing !== "function") {
     return thing;
@@ -36626,13 +36636,13 @@ var toSafeFlatObject = (thing) => {
     if (Object.getOwnPropertySymbols) {
       props.push(...Object.getOwnPropertySymbols(current));
     }
-    for (const prop of props) {
-      if (isUnsafeObjectKey(prop)) {
+    for (const prop2 of props) {
+      if (isUnsafeObjectKey(prop2)) {
         continue;
       }
-      if (!hasOwnProperty(merged, prop)) {
-        result[prop] = thing[prop];
-        merged[prop] = true;
+      if (!hasOwnProperty(merged, prop2)) {
+        result[prop2] = thing[prop2];
+        merged[prop2] = true;
       }
     }
     current = prototype2;
@@ -36864,7 +36874,7 @@ var inherits = (constructor, superConstructor, props, descriptors) => {
 var toFlatObject = (sourceObj, destObj, filter2, propFilter) => {
   let props;
   let i;
-  let prop;
+  let prop2;
   const merged = {};
   destObj = destObj || {};
   if (sourceObj == null) return destObj;
@@ -36872,10 +36882,10 @@ var toFlatObject = (sourceObj, destObj, filter2, propFilter) => {
     props = Object.getOwnPropertyNames(sourceObj);
     i = props.length;
     while (i-- > 0) {
-      prop = props[i];
-      if ((!propFilter || propFilter(prop, sourceObj, destObj)) && !merged[prop]) {
-        destObj[prop] = sourceObj[prop];
-        merged[prop] = true;
+      prop2 = props[i];
+      if ((!propFilter || propFilter(prop2, sourceObj, destObj)) && !merged[prop2]) {
+        destObj[prop2] = sourceObj[prop2];
+        merged[prop2] = true;
       }
     }
     sourceObj = filter2 !== false && getPrototypeOf(sourceObj);
@@ -37739,8 +37749,8 @@ function renderKey(path4, key, dots) {
 function isFlatArray(arr) {
   return utils_default.isArray(arr) && !arr.some(isVisitable);
 }
-var predicates = utils_default.toFlatObject(utils_default, {}, null, function filter(prop) {
-  return /^is[A-Z]/.test(prop);
+var predicates = utils_default.toFlatObject(utils_default, {}, null, function filter(prop2) {
+  return /^is[A-Z]/.test(prop2);
 });
 function toFormData(obj, formData, options) {
   if (!utils_default.isObject(obj)) {
@@ -38683,8 +38693,8 @@ var AxiosTransformStream = class extends import_stream.default.Transform {
         samplesCount: 15
       },
       null,
-      (prop, source) => {
-        return !utils_default.isUndefined(source[prop]);
+      (prop2, source) => {
+        return !utils_default.isUndefined(source[prop2]);
       }
     );
     super({
@@ -39294,8 +39304,8 @@ var isInSubnet = (addressBytes, networkBytes, prefix) => {
   }
   const remainingBits = prefix & 7;
   if (remainingBits) {
-    const mask = 255 << 8 - remainingBits & 255;
-    if ((addressBytes[fullBytes] & mask) !== (networkBytes[fullBytes] & mask)) {
+    const mask2 = 255 << 8 - remainingBits & 255;
+    if ((addressBytes[fullBytes] & mask2) !== (networkBytes[fullBytes] & mask2)) {
       return false;
     }
   }
@@ -40690,7 +40700,7 @@ function mergeConfig(config1, config2) {
     writable: true,
     configurable: true
   });
-  function getMergedValue(target, source, prop, caseless) {
+  function getMergedValue(target, source, prop2, caseless) {
     if (utils_default.isPlainObject(target) && utils_default.isPlainObject(source)) {
       return utils_default.merge.call({ caseless }, target, source);
     } else if (utils_default.isPlainObject(source)) {
@@ -40700,11 +40710,11 @@ function mergeConfig(config1, config2) {
     }
     return source;
   }
-  function mergeDeepProperties(a, b, prop, caseless) {
+  function mergeDeepProperties(a, b, prop2, caseless) {
     if (!utils_default.isUndefined(b)) {
-      return getMergedValue(a, b, prop, caseless);
+      return getMergedValue(a, b, prop2, caseless);
     } else if (!utils_default.isUndefined(a)) {
-      return getMergedValue(void 0, a, prop, caseless);
+      return getMergedValue(void 0, a, prop2, caseless);
     }
   }
   function valueFromConfig2(a, b) {
@@ -40719,27 +40729,27 @@ function mergeConfig(config1, config2) {
       return getMergedValue(void 0, a);
     }
   }
-  function getMergedTransitionalOption(prop) {
+  function getMergedTransitionalOption(prop2) {
     const transitional2 = utils_default.hasOwnProp(config2, "transitional") ? config2.transitional : void 0;
     if (!utils_default.isUndefined(transitional2)) {
       if (utils_default.isPlainObject(transitional2)) {
-        if (utils_default.hasOwnProp(transitional2, prop)) {
-          return transitional2[prop];
+        if (utils_default.hasOwnProp(transitional2, prop2)) {
+          return transitional2[prop2];
         }
       } else {
         return void 0;
       }
     }
     const transitional1 = utils_default.hasOwnProp(config1, "transitional") ? config1.transitional : void 0;
-    if (utils_default.isPlainObject(transitional1) && utils_default.hasOwnProp(transitional1, prop)) {
-      return transitional1[prop];
+    if (utils_default.isPlainObject(transitional1) && utils_default.hasOwnProp(transitional1, prop2)) {
+      return transitional1[prop2];
     }
     return void 0;
   }
-  function mergeDirectKeys(a, b, prop) {
-    if (utils_default.hasOwnProp(config2, prop)) {
+  function mergeDirectKeys(a, b, prop2) {
+    if (utils_default.hasOwnProp(config2, prop2)) {
       return getMergedValue(a, b);
-    } else if (utils_default.hasOwnProp(config1, prop)) {
+    } else if (utils_default.hasOwnProp(config1, prop2)) {
       return getMergedValue(void 0, a);
     }
   }
@@ -40773,15 +40783,15 @@ function mergeConfig(config1, config2) {
     allowedSocketPaths: defaultToConfig2,
     responseEncoding: defaultToConfig2,
     validateStatus: mergeDirectKeys,
-    headers: (a, b, prop) => mergeDeepProperties(headersToObject(a), headersToObject(b), prop, true)
+    headers: (a, b, prop2) => mergeDeepProperties(headersToObject(a), headersToObject(b), prop2, true)
   };
-  utils_default.forEach(ownEnumerableKeys({ ...config1, ...config2 }), function computeConfigValue(prop) {
-    if (prop === "__proto__" || prop === "constructor" || prop === "prototype") return;
-    const merge2 = utils_default.hasOwnProp(mergeMap, prop) ? mergeMap[prop] : mergeDeepProperties;
-    const a = utils_default.hasOwnProp(config1, prop) ? config1[prop] : void 0;
-    const b = utils_default.hasOwnProp(config2, prop) ? config2[prop] : void 0;
-    const configValue = merge2(a, b, prop);
-    utils_default.isUndefined(configValue) && merge2 !== mergeDirectKeys || (config3[prop] = configValue);
+  utils_default.forEach(ownEnumerableKeys({ ...config1, ...config2 }), function computeConfigValue(prop2) {
+    if (prop2 === "__proto__" || prop2 === "constructor" || prop2 === "prototype") return;
+    const merge2 = utils_default.hasOwnProp(mergeMap, prop2) ? mergeMap[prop2] : mergeDeepProperties;
+    const a = utils_default.hasOwnProp(config1, prop2) ? config1[prop2] : void 0;
+    const b = utils_default.hasOwnProp(config2, prop2) ? config2[prop2] : void 0;
+    const configValue = merge2(a, b, prop2);
+    utils_default.isUndefined(configValue) && merge2 !== mergeDirectKeys || (config3[prop2] = configValue);
   });
   if (utils_default.hasOwnProp(config2, "validateStatus") && utils_default.isUndefined(config2.validateStatus) && getMergedTransitionalOption("validateStatusUndefinedResolves") === false) {
     if (utils_default.hasOwnProp(config1, "validateStatus")) {
@@ -41483,8 +41493,8 @@ var factory = (env) => {
       const isStreamResponse = supportsResponseStream && (responseType === "stream" || responseType === "response");
       if (supportsResponseStream && response.body && (onDownloadProgress || hasMaxContentLength || isStreamResponse && unsubscribe)) {
         const options = {};
-        ["status", "statusText", "headers"].forEach((prop) => {
-          options[prop] = response[prop];
+        ["status", "statusText", "headers"].forEach((prop2) => {
+          options[prop2] = response[prop2];
         });
         const responseContentLength = utils_default.toFiniteNumber(responseHeaders.getContentLength());
         const [onProgress, flush] = onDownloadProgress && progressEventDecorator(
@@ -42454,6 +42464,34 @@ var PrTooLargeError = class extends Error {
   prId;
   reason;
 };
+var ReviewEventLookupError = class extends Error {
+};
+
+// src/vcs/review-event.ts
+init_define_STACK_PROMPTS();
+var AZURE_CAP = 1e3;
+var BITBUCKET_RE = /^\*\*AI review ([1-9][0-9]{0,5})\*\* · (?:\[([0-9a-f]{7})\]\([^)\s]+\)|([0-9a-f]{7})) · \S.*$/;
+var AZURE_RE = /^AI review ([1-9][0-9]{0,5}) · ([0-9a-f]{7}) · \S.*$/;
+var AZURE_EVENT_KEYS = { summary: "AiReviewSummary", number: "AiReviewNumber", commit: "AiReviewCommit" };
+function bitbucketEventText(e, commitUrl) {
+  return `**AI review ${e.n}** \xB7 [${e.head.slice(0, 7)}](${commitUrl}) \xB7 ${e.parts}`;
+}
+function azureEventText(e) {
+  const base = `AI review ${e.n} \xB7 ${e.head.slice(0, 7)} \xB7 ${e.parts}`;
+  const full = `${base} \xB7 details: ${e.summary.url}`;
+  return full.length > AZURE_CAP ? base : full;
+}
+function parseEventText(body) {
+  const text = body.trimEnd();
+  if (text.includes("\n")) return null;
+  const bb = BITBUCKET_RE.exec(text);
+  if (bb) return { n: Number(bb[1]), c7: bb[2] ?? bb[3] };
+  const az = AZURE_RE.exec(text);
+  return az ? { n: Number(az[1]), c7: az[2] } : null;
+}
+function sameEvent(p, e) {
+  return p !== null && p.n === e.n && p.c7 === e.head.slice(0, 7);
+}
 
 // src/vcs/http-retry.ts
 init_define_STACK_PROMPTS();
@@ -42495,9 +42533,9 @@ function retryDelayMs(attempt, err, delays = RETRY_DELAYS_MS) {
 var delay = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
 function wrapMethods(client, wrap) {
   return new Proxy(client, {
-    get(target, prop, receiver) {
-      if (typeof prop !== "string" || !METHODS.has(prop)) return Reflect.get(target, prop, receiver);
-      return wrap(prop, (...args) => Reflect.get(target, prop).apply(target, args));
+    get(target, prop2, receiver) {
+      if (typeof prop2 !== "string" || !METHODS.has(prop2)) return Reflect.get(target, prop2, receiver);
+      return wrap(prop2, (...args) => Reflect.get(target, prop2).apply(target, args));
     }
   });
 }
@@ -42734,11 +42772,16 @@ var BitbucketAdapter = class {
     }
   }
   async postComment(prId, body) {
-    const repoSlug = this.getRepoSlug();
-    await this.client.post(
-      `/repositories/${this.workspace}/${repoSlug}/pullrequests/${prId}/comments`,
+    return this.postedUrl(prId, await this.client.post(
+      `/repositories/${this.workspace}/${this.getRepoSlug()}/pullrequests/${prId}/comments`,
       { content: { raw: body } }
-    );
+    ));
+  }
+  postedUrl(prId, res) {
+    const data = res?.data;
+    if (data?.id === void 0 || data.id === null) return;
+    const prLink = data.pullrequest?.links?.html?.href ?? `https://bitbucket.org/${this.workspace}/${this.getRepoSlug()}/pull-requests/${prId}`;
+    return { url: data.links?.html?.href ?? `${prLink}#comment-${data.id}` };
   }
   // All PR comments, paginated, with deleted tombstones dropped so no flow treats them as real.
   async fetchComments(prId) {
@@ -42843,11 +42886,10 @@ var BitbucketAdapter = class {
     return { replies: humanReplies.filter((r) => r.createdOn > latestAgentReply), agentReplyCount };
   }
   async postReply(prId, parentId, body) {
-    const repoSlug = this.getRepoSlug();
-    await this.client.post(
-      `/repositories/${this.workspace}/${repoSlug}/pullrequests/${prId}/comments`,
+    return this.postedUrl(prId, await this.client.post(
+      `/repositories/${this.workspace}/${this.getRepoSlug()}/pullrequests/${prId}/comments`,
       { parent: { id: Number(parentId) }, content: { raw: body } }
-    );
+    ));
   }
   // Both id forms, so the identity check matches whichever one the setting or /user carries.
   idsOf(user) {
@@ -42871,6 +42913,25 @@ var BitbucketAdapter = class {
   }
   async postTopLevelComment(prId, body) {
     return this.createComment(prId, { content: { raw: body } });
+  }
+  async postReviewEvent(prId, e, opts2) {
+    const text = bitbucketEventText(e, `https://bitbucket.org/${this.workspace}/${this.getRepoSlug()}/commits/${e.head}`);
+    if (e.summary.rootId) {
+      let comments;
+      try {
+        comments = await this.fetchComments(prId);
+      } catch (err) {
+        throw new ReviewEventLookupError(err?.message ?? "lookup failed");
+      }
+      const hit = comments.find((c) => String(c.parent?.id) === e.summary.rootId && opts2.isAgent(this.idsOf(c.user)) && sameEvent(parseEventText(c.content?.raw ?? ""), e));
+      if (hit) return { status: "exists", id: String(hit.id), text };
+    }
+    if (opts2.dryRun) {
+      console.log(`  [dry-run] would post history event: ${text}`);
+      return { status: "dry_run", text };
+    }
+    const posted = await this.createComment(prId, { parent: { id: Number(e.summary.rootId) }, content: { raw: text } });
+    return { status: "posted", id: posted.id, text };
   }
   async postThreadComment(prId, parentId, body) {
     return this.createComment(prId, { parent: { id: Number(parentId) }, content: { raw: body } });
@@ -43401,6 +43462,19 @@ var MENTION_MARKDOWN = new RegExp(`@<(${GUID})>`, "gi");
 var MENTION_HTML = new RegExp(String.raw`data-vss-mention="version:\d+(?:\.\d+)?,(${GUID})"`, "gi");
 var isTextComment = (c) => c.commentType === void 0 || c.commentType === "text" || c.commentType === 1;
 var lowerId = (id) => typeof id === "string" && id ? [id.toLowerCase()] : [];
+var THREAD_TYPE = "CodeReviewThreadType";
+var strProp = (v) => ({ $type: "System.String", $value: v });
+var prop = (t, name) => {
+  const v = t?.properties?.[name];
+  const raw = v !== null && typeof v === "object" ? v.$value : v;
+  return raw === void 0 || raw === null ? void 0 : String(raw);
+};
+function isEventThread(t) {
+  if (prop(t, AZURE_EVENT_KEYS.summary) !== void 0 || prop(t, AZURE_EVENT_KEYS.number) !== void 0) return true;
+  if (prop(t, THREAD_TYPE) !== "AutoCompleteUpdate") return false;
+  const root = (t.comments ?? []).find((c) => c.parentCommentId === 0);
+  return !!root && !isTextComment(root) && parseEventText(root.content ?? "") !== null;
+}
 var AzureDevOpsAdapter = class {
   // deltaIndex adds `index` lines to the delta diff only when the target-merge check needs them, so the reviewer's input is otherwise unchanged.
   constructor(baseUrl, org, project, pat, accessToken = "", deltaIndex = false, pageSize = DIFF_PAGE_SIZE, agentAccountId = "", lookupRetry = true) {
@@ -43530,9 +43604,11 @@ var AzureDevOpsAdapter = class {
   }
   async postComment(prId, body) {
     const repo = this.getRepoSlug();
-    await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+    const res = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
       comments: [{ parentCommentId: 0, content: body, commentType: 1 }]
     });
+    const id = res?.data?.id;
+    if (id !== void 0 && id !== null) return { url: this.threadUrl(prId, id) };
   }
   async getPreviousReviewComments(prId, probe) {
     const comments = [];
@@ -43598,6 +43674,7 @@ var AzureDevOpsAdapter = class {
       `/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`,
       { content: body, parentCommentId: Number(commentId), commentType: 1 }
     );
+    if (threadId) return { url: this.threadUrl(prId, threadId) };
   }
   async getAgentIdentity() {
     try {
@@ -43659,7 +43736,7 @@ var AzureDevOpsAdapter = class {
     const repo = this.getRepoSlug();
     const [threadId, commentId] = rootId.split(":");
     const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads/${threadId}/comments`, { content: body, parentCommentId: Number(commentId), commentType: 1 });
-    return { id: String(data.id), authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? "" };
+    return { id: String(data.id), editId: `${threadId}:${data.id}`, authorIds: lowerId(data.author?.id), url: this.threadUrl(prId, threadId), createdOn: data.publishedDate ?? "" };
   }
   async editComment(prId, commentId, body) {
     const repo = this.getRepoSlug();
@@ -43681,6 +43758,42 @@ var AzureDevOpsAdapter = class {
     } catch (err) {
       console.warn(`  Summary thread ${threadId} could not be made non-blocking (${err?.message})`);
     }
+  }
+  async postReviewEvent(prId, e, opts2) {
+    const text = azureEventText(e);
+    const summaryThread = e.summary.rootId.split(":")[0];
+    const c7 = e.head.slice(0, 7);
+    if (summaryThread) {
+      let threads;
+      try {
+        threads = await this.fetchAllThreads(prId);
+      } catch (err) {
+        throw new ReviewEventLookupError(err?.message ?? "lookup failed");
+      }
+      for (const t of threads) {
+        if (t.isDeleted || prop(t, THREAD_TYPE) !== "AutoCompleteUpdate") continue;
+        const root = (t.comments ?? []).find((c) => c.parentCommentId === 0);
+        if (!root || !opts2.isAgent(lowerId(root.author?.id))) continue;
+        const keyed = prop(t, AZURE_EVENT_KEYS.summary) !== void 0;
+        const match = keyed ? prop(t, AZURE_EVENT_KEYS.summary) === summaryThread && prop(t, AZURE_EVENT_KEYS.number) === String(e.n) && prop(t, AZURE_EVENT_KEYS.commit) === c7 : sameEvent(parseEventText(root.content ?? ""), e);
+        if (match) return { status: "exists", id: String(t.id), text };
+      }
+    }
+    if (opts2.dryRun) {
+      console.log(`  [dry-run] would post history event: ${text}`);
+      return { status: "dry_run", text };
+    }
+    const repo = this.getRepoSlug();
+    const { data } = await this.client.post(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`, {
+      comments: [{ parentCommentId: 0, content: text, commentType: 3 }],
+      properties: {
+        [THREAD_TYPE]: strProp("AutoCompleteUpdate"),
+        [AZURE_EVENT_KEYS.summary]: strProp(summaryThread),
+        [AZURE_EVENT_KEYS.number]: strProp(String(e.n)),
+        [AZURE_EVENT_KEYS.commit]: strProp(c7)
+      }
+    });
+    return { status: "posted", id: String(data.id), text };
   }
   mentionedIds(body) {
     const text = body.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
@@ -43762,7 +43875,11 @@ var AzureDevOpsAdapter = class {
     }
     return void 0;
   }
+  // Only our own history-event threads are hidden; every other thread, typed or not, stays as it was.
   async fetchThreads(prId) {
+    return (await this.fetchAllThreads(prId)).filter((t) => !isEventThread(t));
+  }
+  async fetchAllThreads(prId) {
     const repo = this.getRepoSlug();
     const { data } = await this.client.get(`/repositories/${encodeURIComponent(repo)}/pullRequests/${prId}/threads`);
     const threads = data.value ?? [];
@@ -44020,6 +44137,10 @@ var RAW_ACCEPT = "application/vnd.github.raw";
 var MAX_COMPARE_DIFF_BYTES = 25 * 1024 * 1024;
 var COMPARE_TIMEOUT_MS = 12e4;
 var MAX_CHANGED_FILES = 3e3;
+var htmlUrl = (res) => {
+  const url2 = res?.data?.html_url;
+  if (typeof url2 === "string" && url2) return { url: url2 };
+};
 var GitHubAdapter = class {
   constructor(baseUrl, owner, token, agentIdentity = "") {
     this.agentIdentity = agentIdentity;
@@ -44121,7 +44242,7 @@ var GitHubAdapter = class {
     }
   }
   async postComment(prId, body) {
-    await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body });
+    return htmlUrl(await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body }));
   }
   async getPreviousReviewComments(prId) {
     const comments = await this.getIssueComments(prId);
@@ -44176,7 +44297,7 @@ var GitHubAdapter = class {
     return this.agentLogins.size > 0 ? { ids: [], names: [...this.agentLogins] } : null;
   }
   async postReply(prId, _parentId, body) {
-    await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body });
+    return htmlUrl(await this.client.post(`${this.repoPath()}/issues/${prId}/comments`, { body }));
   }
   async getCommitDiff(fromCommit, toCommit) {
     const { data } = await this.compareClient.get(
@@ -44497,8 +44618,8 @@ function missingRequired(object, schema, deep = false, tolerate = []) {
   const missing = required2.filter((k) => obj[k] === void 0 && !tolerate.includes(k));
   if (!deep) return missing;
   const props = schema.properties ?? {};
-  for (const [key, prop] of Object.entries(props)) {
-    const itemRequired = prop?.items?.required;
+  for (const [key, prop2] of Object.entries(props)) {
+    const itemRequired = prop2?.items?.required;
     if (!itemRequired || tolerate.includes(key) || !Array.isArray(obj[key])) continue;
     obj[key].forEach((el, i) => {
       const elObj = el ?? {};
@@ -46471,6 +46592,9 @@ function sanitizeBodyWithoutFix(raw, body) {
   return s;
 }
 var UNVERIFIED_SCORE_CAP = 5;
+var CONSISTENCY_MAX_SCORE = 2;
+var numericScore = (s) => typeof s === "number" ? Number.isFinite(s) : typeof s === "string" && /^\d+(?:\.\d+)?$/.test(s.trim());
+var vetoable = (r, d) => r.action === "keep" && r.reason_category === "validated" && numericScore(d.score) && r.score <= CONSISTENCY_MAX_SCORE;
 var NEEDS_EVIDENCE = /* @__PURE__ */ new Set(["incorrect", "already_handled"]);
 var SEVERITY_RANK = { LOW: 0, MEDIUM: 1, HIGH: 2 };
 var DISCLAIMER = '*"This verdict is opinionated and must be validated by a human reviewer."*';
@@ -46647,11 +46771,19 @@ function applyJudgeDecisions(candidates, output, policy = DEFAULT_JUDGE_POLICY, 
       const withoutFix = proposal && options?.codeProposals ? sanitizeBodyWithoutFix(d.body_without_fix, r.body) : void 0;
       return { r: proposal ? { ...r, proposal, ...withoutFix ? { body_without_fix: withoutFix } : {} } : r, d };
     });
-    const chosen = resolved2.find((x) => x.r.action === "drop") ?? resolved2[0];
+    const chosen = resolved2.find((x) => x.r.action === "drop") ?? (policy.consistency ? resolved2.find((x) => vetoable(x.r, x.d)) : void 0) ?? resolved2[0];
     if (chosen.r.reclassified_from) anomalies.drop_without_evidence++;
     return { i, candidate, r: chosen.r, d: chosen.d };
   });
   if (options?.quality) demoteInvalidDuplicates(entries, candidates, index, idx, policy, anomalies);
+  if (policy.consistency) {
+    anomalies.consistency_veto = 0;
+    for (const e of entries) {
+      if (!e || !vetoable(e.r, e.d)) continue;
+      e.r = { ...e.r, action: "drop", final_severity: null, rewritten: false, consistency_veto: true };
+      anomalies.consistency_veto++;
+    }
+  }
   const decisions = [];
   const kept = [];
   const moved = [];
@@ -46875,7 +47007,7 @@ function summarizeDecisions(decisions) {
     const sev = d.final_severity && d.final_severity !== d.original_severity ? ` ${d.original_severity}\u2192${d.final_severity}` : "";
     const score = d.score !== null ? ` ${d.score}/10` : "";
     const anchor = d.anchor_source === "judge" ? " (anchored by judge)" : d.anchor_source === "diff" ? " (anchored from diff)" : d.anchor_source === "none" ? " (no usable line)" : "";
-    return `${d.candidate_id} ${reason}${from} \u2192 ${d.action}${sev}${score}${anchor}${d.note ? `: ${d.note}` : ""}`;
+    return `${d.candidate_id} ${reason}${from} \u2192 ${d.action}${sev}${score}${anchor}${d.note ? `: ${d.note}` : ""}${d.consistency_veto ? " (consistency veto)" : ""}`;
   }).join("\n");
 }
 
@@ -47825,8 +47957,17 @@ The message lists open findings from earlier reviews (ids F1, F2, ...). Give eac
 - "fixed" only when Changes Since Your Last Review changes the finding's own lines, or lines within 3 lines of them, so the problem described can no longer happen. In evidence, copy exactly one added or removed line from Changes Since Your Last Review that shows the fix.
 - Otherwise "still_open" with empty evidence. A moved or reformatted line, a change elsewhere in the file, or a comment saying it is fixed is not a fix.
 Do not report a finding you mark fixed again in findings.`;
+var PRIOR_STATUS_ADDON_CROSS_FILE = `
+
+## PRIOR FINDING STATUS
+The message lists open findings from earlier reviews (ids F1, F2, ...). Give each one an entry in prior_status.
+- "fixed" when Changes Since Your Last Review changes the finding's own lines, or lines within 3 lines of them, so the problem described can no longer happen. In evidence, copy exactly one added or removed line from Changes Since Your Last Review that shows the fix, and leave evidence_file empty.
+- Also "fixed" when the fix is in another file: Changes Since Your Last Review changes code in another file that every path described in the finding runs through (for example a caller, a shared helper, an interceptor or a guard), so the problem can no longer happen on any of those paths. In evidence, copy exactly one added or removed line of that file that shows the fix, and set evidence_file to that file's path exactly as shown in Changes Since Your Last Review.
+- Otherwise "still_open" with empty evidence and empty evidence_file. These are not a fix: a moved or reformatted line; a change elsewhere in the finding's own file that its path does not run through; a change in another file that leaves any path described in the finding open; a new helper that the finding's code does not call yet; a comment saying it is fixed.
+Do not report a finding you mark fixed again in findings.`;
+var priorStatusAddon = (crossFile) => crossFile ? PRIOR_STATUS_ADDON_CROSS_FILE : PRIOR_STATUS_ADDON;
 var lensRecommendationSchema;
-function withPriorStatus(base, priorIds) {
+function withPriorStatus(base, priorIds, crossFile = false) {
   const schema = structuredClone(base);
   schema.properties.prior_status = {
     type: "array",
@@ -47836,17 +47977,18 @@ function withPriorStatus(base, priorIds) {
       properties: {
         id: { type: "string", enum: [...priorIds] },
         status: { type: "string", enum: ["fixed", "still_open"] },
-        evidence: { type: "string", description: "For fixed: one added or removed line copied exactly from Changes Since Your Last Review. Empty for still_open." }
+        evidence: { type: "string", description: "For fixed: one added or removed line copied exactly from Changes Since Your Last Review. Empty for still_open." },
+        ...crossFile ? { evidence_file: { type: "string", description: "For fixed with the fix in another file: the path of the file the evidence line comes from, exactly as shown in Changes Since Your Last Review. Empty when the evidence is in the finding's own file, and for still_open." } } : {}
       },
-      required: ["id", "status", "evidence"],
+      required: crossFile ? ["id", "status", "evidence", "evidence_file"] : ["id", "status", "evidence"],
       additionalProperties: false
     }
   };
   schema.required.push("prior_status");
   return schema;
 }
-function reviewOutputSchema(lensRecommendation, priorIds) {
-  if (priorIds && priorIds.length > 0) return withPriorStatus(reviewOutputSchema(lensRecommendation), priorIds);
+function reviewOutputSchema(lensRecommendation, priorIds, crossFile = false) {
+  if (priorIds && priorIds.length > 0) return withPriorStatus(reviewOutputSchema(lensRecommendation), priorIds, crossFile);
   if (!lensRecommendation) return REVIEW_OUTPUT_SCHEMA;
   if (lensRecommendationSchema) return lensRecommendationSchema;
   const schema = structuredClone(REVIEW_OUTPUT_SCHEMA);
@@ -47868,7 +48010,7 @@ function reviewOutputSchema(lensRecommendation, priorIds) {
   lensRecommendationSchema = schema;
   return schema;
 }
-async function runReview(apiKey, model, maxRetries, maxTokens, effort, prInfo, diff, fileContexts, prompt, previousReviews, developerReplies = [], changesSinceLastReview = "", lineNumbers = false, lensRecommendation = false, cache, prior, priorIds) {
+async function runReview(apiKey, model, maxRetries, maxTokens, effort, prInfo, diff, fileContexts, prompt, previousReviews, developerReplies = [], changesSinceLastReview = "", lineNumbers = false, lensRecommendation = false, cache, prior, priorIds, priorCrossFile = false) {
   const userMessage = buildUserMessage(prInfo, diff, fileContexts, previousReviews, developerReplies, changesSinceLastReview, lineNumbers, prior?.block);
   console.log(`Sending request to the model (${model}, maxRetries: ${maxRetries})...`);
   const callOpts = { model, maxTokens, maxRetries, effort: effort || void 0 };
@@ -47885,7 +48027,7 @@ async function runReview(apiKey, model, maxRetries, maxTokens, effort, prInfo, d
   ) : await createProvider(apiKey).completeStructured(
     prompt.content,
     userMessage,
-    reviewOutputSchema(lensRecommendation, priorIds),
+    reviewOutputSchema(lensRecommendation, priorIds, priorCrossFile),
     opts2
   );
   if (!Array.isArray(raw.findings)) throw Object.assign(new Error("Structured output missing required field(s): findings"), { usage });
@@ -47895,12 +48037,15 @@ async function runReview(apiKey, model, maxRetries, maxTokens, effort, prInfo, d
   const text = renderReview(object);
   console.log(`Review received (${usage.input_tokens} in / ${usage.output_tokens} out tokens, ${object.no_change ? "NO_CHANGE" : `${object.findings.length} findings`})`);
   const base = lensRecommendation ? { text, usage, review: object, lensRecommendations: sanitizeLensRecommendations(recommended) } : { text, usage, review: object };
-  const result = claims ? { ...base, priorStatus: sanitizePriorStatus(claimed, priorIds) } : base;
+  const result = claims ? { ...base, priorStatus: sanitizePriorStatus(claimed, priorIds, priorCrossFile) } : base;
   return cache ? { ...result, cacheBlock: userMessage } : result;
 }
-function sanitizePriorStatus(raw, ids) {
+function sanitizePriorStatus(raw, ids, crossFile = false) {
   if (!Array.isArray(raw)) return [];
-  const items = raw.filter((r) => !!r && typeof r === "object" && typeof r.id === "string" && ids.includes(r.id) && (r.status === "fixed" || r.status === "still_open")).map((r) => ({ id: r.id, status: r.status, evidence: typeof r.evidence === "string" ? r.evidence : "" }));
+  const items = raw.filter((r) => !!r && typeof r === "object" && typeof r.id === "string" && ids.includes(r.id) && (r.status === "fixed" || r.status === "still_open")).map((r) => {
+    const file = crossFile && typeof r.evidence_file === "string" ? r.evidence_file.trim() : "";
+    return { id: r.id, status: r.status, evidence: typeof r.evidence === "string" ? r.evidence : "", ...file ? { evidence_file: file } : {} };
+  });
   return [...new Set(items.map((i) => i.id))].map((id) => {
     const own2 = items.filter((i) => i.id === id);
     return own2.every((i) => i.status === own2[0].status) ? own2[0] : { id, status: "still_open", evidence: "" };
@@ -48145,6 +48290,9 @@ The message ends with "Fixed Claims to Confirm". They are not candidates: never 
 - "not_fixed" when the problem is still there: only part of it was fixed, it moved, or the change does not touch its cause.
 - "unsure" when the shown code is not enough to tell.
 A changed line near the finding is not enough on its own.`;
+var JUDGE_CROSS_FILE_CLAIMS = `## CROSS-FILE FIXED CLAIMS
+
+Some claims cite a fix in another file than the finding's. For such a claim, "confirmed" only when the change shown in that file stops the finding's problem on every path the finding describes, and the shown code makes clear that the finding's code runs through the changed code (for example its request goes through the changed interceptor, or its caller now checks first). "not_fixed" when any path the finding describes can still reach the problem. "unsure" when the shown code does not prove that the finding's code runs through the changed code. A related change elsewhere, a new helper that the finding's code does not call, or a comment is not a fix.`;
 var JUDGE_COMPACT_TEXT = `## COMPACT FINDING TEXT
 
 These findings are shown one per block with room for detail. For every candidate you keep, give \`rewritten_body\`: 2-4 sentences, 250-500 characters, naming the function or variable: what is wrong, what goes wrong and for whom or when (the impact), and the input or condition that triggers it. Without \`proposal\`, end with one sentence on the fix. With \`proposal\`, \`body_without_fix\` follows the same rule without the fix. This replaces the TERSE limit of 1-3 sentences for this review. No background, no hedging, no restating the code.`;
@@ -48210,10 +48358,14 @@ ${renderCandidatesForJudge(review2)}`);
 
 ${JUDGE_OPEN_FINDINGS}
 ` : composedPrompt;
-  const withClaims = confirm ? `${withOpen.trimEnd()}
+  const fixedClaims = confirm ? `${withOpen.trimEnd()}
 
 ${JUDGE_FIXED_CLAIMS}
 ` : withOpen;
+  const withClaims = confirm?.crossFile ? `${fixedClaims.trimEnd()}
+
+${JUDGE_CROSS_FILE_CLAIMS}
+` : fixedClaims;
   const compactText = !!options?.compactText;
   const judgePrompt = compactText ? `${withClaims.trimEnd()}
 
@@ -48290,7 +48442,9 @@ async function runFixConfirm(apiKey, model, maxRetries, maxTokens, effort, diff,
 
 SCOPE LOCK: use only the diff and the claims in the message; do not review anything else.
 
-${JUDGE_FIXED_CLAIMS}`;
+${JUDGE_FIXED_CLAIMS}${confirm.crossFile ? `
+
+${JUDGE_CROSS_FILE_CLAIMS}` : ""}`;
   const user = [renderDiff(diff, lineNumbers), confirm.block].join("\n\n");
   const schema = confirmationsSchema({ type: "object", properties: {}, required: [], additionalProperties: false }, confirm.ids);
   const { object, usage } = await createProvider(apiKey).completeStructured(system, user, schema, { model, maxTokens, maxRetries, effort: effort || void 0, tolerateMissing: ["fixed_confirmations"] });
@@ -49215,7 +49369,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs5.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.73";
+    if (true) return "0.0.74";
     return "unknown";
   }
 }
@@ -49227,7 +49381,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "2bb0807";
+    if (true) return "15c6629";
     return "unknown";
   }
 }
@@ -49237,6 +49391,10 @@ function getJenkinsMeta() {
   const url2 = process.env.BUILD_URL ?? "";
   if (!job && !build && !url2) return null;
   return { job, build, url: url2 };
+}
+function noteResult(ctx, kind, posted) {
+  if (ctx.dryRun || !posted?.url) return;
+  if (kind === "review" || !ctx.resultUrl) ctx.resultUrl = posted.url;
 }
 function getJobUrl() {
   return getJenkinsMeta()?.url || void 0;
@@ -49433,7 +49591,7 @@ function buildUsageRecord(ctx, durationMs, error) {
     judge_decisions: ctx.judgeDecisions ?? null,
     judge_anomalies: ctx.judgeAnomalies ?? null,
     ...ctx.judgeSanity ? { judge_sanity: ctx.judgeSanity } : {},
-    judge_policy: judgeModel && judgeTokens ? { keep_minor: config.judge.policy.keepMinor, keep_unverified: config.judge.policy.keepUnverified, file_context: config.judge.fileContext, ...config.judge.policy.keepTestGaps ? { keep_test_gaps: true } : {} } : null,
+    judge_policy: judgeModel && judgeTokens ? { keep_minor: config.judge.policy.keepMinor, keep_unverified: config.judge.policy.keepUnverified, file_context: config.judge.fileContext, ...config.judge.policy.keepTestGaps ? { keep_test_gaps: true } : {}, ...config.judge.policy.consistency ? { consistency: true } : {} } : null,
     breadth_status: breadthStatus,
     breadth_model: ctx.breadthModel ?? null,
     breadth_prompt_hash: ctx.breadthPromptHash ?? null,
@@ -49479,6 +49637,7 @@ function buildUsageRecord(ctx, durationMs, error) {
     ...ctx.headChecked && !error && isCheckedCommitHash(ctx.prInfo.sourceCommit) ? { checked_commit: ctx.prInfo.sourceCommit } : {},
     ...ctx.dedupHit ? { dedup_source: ctx.dedupHit } : {},
     ...ctx.replyLimitNote ? { reply_limit_note: true } : {},
+    ...ctx.resultUrl ? { result_url: ctx.resultUrl } : {},
     ...config.reply.mode ? { reply_mode: config.reply.mode } : {},
     ...ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {},
     ...config.review.inlineReviews || ctx.inline !== void 0 ? { inline: inlineRecord(ctx) } : {},
@@ -49665,8 +49824,9 @@ Report at most ${config.review.maxFindings} findings, prioritized by severity an
 This PR is too large for one pass. You are reviewing bundle ${i + 1} of ${plan.bundles.length}; the diff contains only: ${bundle.files.slice(0, 40).join(", ")}${bundle.files.length > 40 ? ", ..." : ""}. Review only these files and do not flag code you cannot see. Leave \`can_be_split\` empty.`;
     const prior = ctx.inline?.priorFor(bundle.files);
     const claimIds = prior ? ctx.inline?.claimIdsFor?.(bundle.files) ?? [] : [];
-    if (claimIds.length > 0) content += PRIOR_STATUS_ADDON;
-    const inlineTail = prior ? claimIds.length > 0 ? [false, void 0, prior, claimIds] : [false, void 0, prior] : [];
+    const crossFile = config.review.compactCrossFileFixes;
+    if (claimIds.length > 0) content += priorStatusAddon(crossFile);
+    const inlineTail = prior ? claimIds.length > 0 ? crossFile ? [false, void 0, prior, claimIds, true] : [false, void 0, prior, claimIds] : [false, void 0, prior] : [];
     let bundleContexts = contexts;
     let refusal;
     const result = await (async () => {
@@ -49722,17 +49882,19 @@ This PR is too large for one pass. You are reviewing bundle ${i + 1} of ${plan.b
       console.log("  Reviewer: NO_CHANGE for this bundle");
       continue;
     }
-    if (result.priorStatus) priorStatus.push(...result.priorStatus);
+    if (result.priorStatus) priorStatus.push(...crossFile ? result.priorStatus.map((p) => ({ ...p, bundle: bundle.files })) : result.priorStatus);
+    const foreign = new Set(ctx.inline?.outsideIdsFor?.(bundle.files) ?? []);
+    const ownOpen = foreign.size > 0 && result.priorStatus ? result.priorStatus.filter((p) => !foreign.has(p.id) && p.status === "still_open").length : void 0;
     if (result.review?.delta_stats) {
       sawDelta = true;
       deltaStats.resolved += result.review.delta_stats.resolved;
-      deltaStats.still_open += result.review.delta_stats.still_open;
+      deltaStats.still_open += ownOpen ?? result.review.delta_stats.still_open;
       deltaStats.new_findings += result.review.delta_stats.new_findings;
     }
     let text = result.text;
     const found = result.review ? countFindings(result.review) : { high: 0, medium: 0, low: 0 };
     console.log(`  Reviewer findings: ${found.high}H / ${found.medium}M / ${found.low}L`);
-    const confirm = result.priorStatus ? ctx.inline?.confirmFor?.({ priorStatus: result.priorStatus, candidates: result.review?.findings ?? [], files: bundle.files }) : void 0;
+    const confirm = result.priorStatus || crossFile && result.review ? ctx.inline?.confirmFor?.({ priorStatus: result.priorStatus, candidates: result.review?.findings ?? [], files: bundle.files }) : void 0;
     if (config.judge.model && result.review && found.high + found.medium + found.low > 0) {
       const open = ctx.inline?.judgeOpenFor?.(bundle.files);
       const quality = inlineCompact(ctx) ? { ...config.judge.quality ? { quality: true } : {}, compactText: true } : config.judge.quality ? { quality: true } : void 0;
@@ -50348,7 +50510,7 @@ function composeSummary(input) {
   let sectionHidden = 0;
   let sectionShown = /* @__PURE__ */ new Map();
   const sections2 = (input.sections ?? []).filter((b) => b.rows.length + b.more > 0);
-  const build = (p2, cut2) => {
+  const build = (p2, cut3) => {
     collapsed = 0;
     sectionHidden = 0;
     sectionShown = /* @__PURE__ */ new Map();
@@ -50377,10 +50539,10 @@ function composeSummary(input) {
     if (input.declined) findings.push(PARTIAL_FILTER_LINE);
     let preText = pre.text;
     let postText = post.text;
-    if (cut2 > 0) {
-      const postCut = Math.min(cut2, postText.length);
+    if (cut3 > 0) {
+      const postCut = Math.min(cut3, postText.length);
       if (postCut > 0) postText = closeFence(postText.slice(0, postText.length - postCut).trimEnd()) + "\n\n(truncated)";
-      const left = cut2 - postCut;
+      const left = cut3 - postCut;
       if (left > 0 && preText.length > PRE_FLOOR) {
         preText = closeFence(preText.slice(0, Math.max(PRE_FLOOR, preText.length - left)).trimEnd()) + (postCut > 0 ? "" : "\n\n(truncated)");
       }
@@ -50544,6 +50706,7 @@ function parseDeltaMap(diff) {
     const renameFrom = meta.match(/^rename from (.+)$/m)?.[1];
     const renameTo = meta.match(/^rename to (.+)$/m)?.[1];
     const deleted = /^deleted file mode /m.test(meta);
+    const devNull = /^\+\+\+ \/dev\/null/m.test(meta);
     const oldPath = (renameFrom ?? header2[1]).replace(/\t.*$/, "");
     const newPath = (renameTo ?? header2[2]).replace(/\t.*$/, "");
     const hunks = [];
@@ -50580,7 +50743,7 @@ function parseDeltaMap(diff) {
         n++;
       }
     }
-    out.set(oldPath, { newPath, deleted, hunks });
+    out.set(oldPath, { newPath, deleted, devNull, hunks });
   }
   return out;
 }
@@ -50959,6 +51122,15 @@ function parseCompactRow(line, detail) {
   return f;
 }
 var parseCompactHistory = (body) => body.replace(/\r\n/g, "\n").split("\n").filter((l) => COMPACT_HISTORY_RE.test(l));
+var COMPLETED_PREFIX = "- Reviews completed before this notice: ";
+var COMPLETED_RE = /^- Reviews completed before this notice: ([0-9]{1,6})$/;
+function parseCompletedLine(body) {
+  for (const l of body.replace(/\r\n/g, "\n").split("\n")) {
+    const m = COMPLETED_RE.exec(l);
+    if (m) return Number(m[1]);
+  }
+  return void 0;
+}
 var LEDGER_RE = /^\*inline-ledger v1 \| ids=([0-9]{1,7})(?: \| seen=([0-9]{1,12}))?(?: \| dropped=([0-9]{1,7}))?(?: \| (.+))?\*$/;
 var ENTRY_RE = new RegExp(String.raw`^(${FID2}) ([orfxi]) ([HML]) ([0-9]{1,6})(?:-([0-9]{1,6}))?(?: (.+?)(?::([0-9]+(?:-[0-9]+)?))?(?:@([0-9a-f]{12}))?)?$`);
 var SHORT_RE = new RegExp(String.raw`^(${FID2}) ([orfxi])$`);
@@ -51668,6 +51840,7 @@ async function planReplies(input) {
         plan.decisions = r.decisions ?? [];
         plan.decisionLog = r.log ?? [];
       }
+      if (r.guard) plan.guard = r.guard;
     } catch (err) {
       const u = usageOf(err);
       if (u) usages.push(u);
@@ -51732,6 +51905,7 @@ async function writeInline(input) {
   let invalidated = false;
   let headInSummary = false;
   let expectedBody = input.summary.kind === "found" ? input.summary.comment.body : "";
+  const provisional = [];
   const stop = (outcome) => {
     res.outcome = outcome;
     return res;
@@ -51840,11 +52014,15 @@ async function writeInline(input) {
     }
     const uncertainTargets = /* @__PURE__ */ new Set();
     let postedId = "";
+    let postedEditId = "";
+    let postedUrl = "";
     const post = async (t, body, target) => {
       try {
         const posted = await adapter2.postThreadComment(prId, t.root.id, body);
         touched = true;
         postedId = posted.id;
+        postedEditId = posted.editId ?? posted.id;
+        postedUrl = posted.url;
         return trusted(posted.authorIds) ? "ok" : "identity_mismatch";
       } catch (err) {
         console.warn(`  Reply on ${target} ${refused(err) ? "refused" : "outcome unknown, not resent"} (${msg(err)})`);
@@ -51877,10 +52055,12 @@ async function writeInline(input) {
       if (r === "identity_mismatch") return stop(r);
       if (r === "ok") {
         res.answers.posted++;
+        res.answerUrl ||= postedUrl;
         if (a.target === "summary") {
           res.answers.summaryPosted++;
           (res.postedAnswers ??= []).push({ through: a.through, commentId: postedId });
         }
+        if (a.fallbackText) provisional.push({ answer: a, commentId: postedEditId });
       } else if (r === "refused") res.answers.failed++;
     }
     for (const n of input.notes) {
@@ -51892,11 +52072,31 @@ async function writeInline(input) {
     }
     res.answers.uncertain = uncertainTargets.size;
   }
+  async function correctAnswers() {
+    for (const { answer, commentId } of provisional) {
+      try {
+        await adapter2.editComment(prId, commentId, answerBody(answer.target, answer.through, answer.fallbackText, input.answerMeta));
+        res.answerCorrected = res.answerCorrected === "failed" ? "failed" : "edited";
+        console.log(`  Answer ${commentId} corrected: the summary did not land, so ${(answer.provisional ?? []).join(", ")} are marked as not recorded yet`);
+      } catch (err) {
+        res.answerCorrected = "failed";
+        console.warn(`  Answer correction failed (${msg(err)})`);
+      }
+    }
+    provisional.length = 0;
+  }
+  const stopCorrected = async (outcome) => {
+    await correctAnswers();
+    return stop(outcome);
+  };
   if (input.mode === "review" && input.buildSummary && !(input.keepState && res.answers.posted === 0 && !input.writeAlways)) {
-    if (await headMoved()) return stop(moved());
-    const listed = await relist();
-    if (!listed.ok) return stop(listed.outcome);
-    if (await headMoved()) return stop(moved());
+    if (await headMoved()) return stopCorrected(moved());
+    const listed = await relist().catch(async (err) => {
+      await correctedThrow(err);
+      throw err;
+    });
+    if (!listed.ok) return stopCorrected(listed.outcome);
+    if (await headMoved()) return stopCorrected(moved());
     const present = new Set(listed.reg.entries.map((e) => e.id));
     const settled = res.failed.filter((f) => f.reason === "post_uncertain" && present.has(f.root.id));
     res.failed = res.failed.filter((f) => !settled.includes(f));
@@ -51906,10 +52106,13 @@ async function writeInline(input) {
     const stateFor = (withHead) => input.keepState ? { n: input.nextN, commits: loaded.commits } : { n: input.nextN, commits: withHead ? addCommit({ n: input.nextN, commits: base }, head12).commits : base };
     const bodyFor = (withHead, created = false) => input.buildSummary(res, stateFor(withHead), created);
     headInSummary = recordHead;
-    const written = await writeSummary(bodyFor, listed.reg.summary, recordHead);
-    if (written === "identity_mismatch") return stop("identity_mismatch");
-    if (written === "concurrent_run") return stop("concurrent_run");
-    if (written === "head_moved") return stop(moved());
+    const written = await writeSummary(bodyFor, listed.reg.summary, recordHead).catch(async (err) => {
+      await correctedThrow(err);
+      throw err;
+    });
+    if (written === "identity_mismatch") return stopCorrected("identity_mismatch");
+    if (written === "concurrent_run") return stopCorrected("concurrent_run");
+    if (written === "head_moved") return stopCorrected(moved());
     res.newState = stateFor(headInSummary);
     if (written === "uncertain") uncertain = true;
     else if (headInSummary) {
@@ -51919,14 +52122,20 @@ async function writeInline(input) {
   }
   res.outcome = uncertain ? "write_uncertain" : input.mode === "review" ? "written" : "replies_only";
   return res;
+  async function correctedThrow(err) {
+    if (!(err instanceof InlineWriteError)) return;
+    await correctAnswers();
+    if (res.answerCorrected) err.result.answerCorrected = res.answerCorrected;
+  }
   async function writeSummary(bodyFor, current, withHead) {
     const fail = (why) => {
       throw new InlineWriteError(why, { ...res, outcome: uncertain ? "write_uncertain" : "write_failed" });
     };
     const create2 = async () => {
       let posted;
+      const createBody = bodyFor(false, true);
       try {
-        posted = await adapter2.postTopLevelComment(prId, bodyFor(false, true));
+        posted = await adapter2.postTopLevelComment(prId, createBody);
       } catch (err) {
         if (refused(err)) return fail(`Summary create refused (${msg(err)})`);
         touched = true;
@@ -51937,9 +52146,12 @@ async function writeInline(input) {
       touched = true;
       if (!trusted(posted.authorIds)) return "identity_mismatch";
       res.summary = "created";
+      res.summaryRoot = { id: posted.id, url: posted.url, body: createBody };
       if (!withHead) return "ok";
       try {
-        await adapter2.editComment(prId, posted.id, bodyFor(true, true));
+        const editBody = bodyFor(true, true);
+        await adapter2.editComment(prId, posted.id, editBody);
+        res.summaryRoot.body = editBody;
         return "ok";
       } catch (err) {
         headInSummary = false;
@@ -51950,9 +52162,11 @@ async function writeInline(input) {
     if (current.kind === "none" || current.inherited) return create2();
     if (!trusted(current.comment.authorIds)) return "identity_mismatch";
     try {
-      await adapter2.editComment(prId, current.comment.id, bodyFor(withHead));
+      const body = bodyFor(withHead);
+      await adapter2.editComment(prId, current.comment.id, body);
       touched = true;
       res.summary = "edited";
+      res.summaryRoot = { id: current.comment.id, url: current.comment.url, body };
       return "ok";
     } catch (err) {
       const status = statusOf(err);
@@ -52028,6 +52242,11 @@ var severityCounts = (open) => {
 var byK = (a, b) => a.k - b.k;
 var withFix = (rows, severity) => rows.filter((f) => f.fix && f.severity === severity);
 var byId = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
+var covers = (printed, n) => {
+  const seen = new Set(printed.map((l) => /^- Review ([0-9]+) · /.exec(l)?.[1]).filter(Boolean).map(Number));
+  for (let k = 1; k < n; k++) if (!seen.has(k)) return false;
+  return true;
+};
 var drawable = (f) => isOpen(f) || f.title !== void 0 && !f.short;
 function stateFields(rows, input, maxK, openToU, openedLevel) {
   const c = input.state.commits.slice(-MAX_STATE_COMMITS);
@@ -52124,25 +52343,30 @@ ${keptIgnored.map((f) => closedRow(f, style)).join("\n")}`);
       ...retired.fixed > 0 ? [`- ${retired.fixed} older fixed findings not listed`] : [],
       ...retired.ignored > 0 ? [`- ${retired.ignored} older ignored findings not listed`] : []
     ];
-    const newLine = historyLine(input.state.n, input.head12.slice(0, 7), historyWithCounts(input.historyText, shown.length, parked.length, untracked));
-    const history = capHistory(input.refresh ? input.history : [...input.history, newLine]);
+    const parts = historyWithCounts(input.historyText, shown.length, parked.length, untracked);
+    const newLine = historyLine(input.state.n, input.head12.slice(0, 7), parts);
+    const history = input.events ? [] : capHistory(input.refresh ? input.history : [...input.history, newLine]);
+    const printed = l.history > 0 ? history.slice(-l.history) : [];
+    const completedLine = input.notice && !input.refresh && input.completed !== void 0 && !covers(printed, input.state.n) ? `${COMPLETED_PREFIX}${input.completed}` : "";
     const area = [
-      (l.history > 0 ? history.slice(-l.history) : []).join("\n"),
+      printed.join("\n"),
       parked.length ? `${PARKED_HEADING}
 
 ${parked.map((f) => parkedRow(f, style)).join("\n")}` : "",
       noted.length ? `${NOTES_HEADING}
 
 ${noted.map((f) => noteLine(f, style)).join("\n")}` : "",
-      retiredLines.join("\n")
+      retiredLines.join("\n"),
+      completedLine
     ].filter(Boolean).join("\n\n");
-    const wrapped = footer.history === "details" ? `<details><summary>Review history</summary>
+    const label = input.events ? "Review details" : "Review history";
+    const wrapped = input.events && !area ? footer.history === "details" ? "" : "---" : footer.history === "details" ? `<details><summary>${label}</summary>
 
 ${area}
 
 </details>` : `---
 
-**Review history**
+**${label}**
 
 ${area}`;
     const anyRows = openAll.length - droppedParked.length + keptClosed.length + keptIgnored.length > 0 || hidden2 > 0;
@@ -52169,6 +52393,7 @@ ${area}`;
     const body = withStateV2(above, state, input.agentId, footer.state);
     return {
       ...summaryText ? { summary: true } : {},
+      ...input.refresh ? {} : { event: { n: input.state.n, c7: input.head12.slice(0, 7), parts } },
       body,
       above,
       plain,
@@ -52226,7 +52451,7 @@ ${area}`;
     const lowShown = openAll.slice(0, OPEN_CAP).filter((f) => f.severity === "LOW").length;
     const mediumShown = openAll.slice(0, OPEN_CAP).filter((f) => f.severity === "MEDIUM").length;
     const fixCount = (sev) => fixesOn ? withFix(openAll.slice(0, OPEN_CAP), sev).length : 0;
-    const historyLines = input.refresh ? input.history.length : input.history.length + 1;
+    const historyLines = input.events ? 0 : input.refresh ? input.history.length : input.history.length + 1;
     const maxPark = Math.min(OPEN_CAP, openAll.length);
     const park = () => {
       if (maxPark === 0) return false;
@@ -52263,11 +52488,25 @@ ${area}`;
   const candidates = input.fixes ? openAll.slice(0, out.cap.shown).filter((f) => f.fix).length : 0;
   const stats = { rendered: out.drawn.length, fresh: out.drawn.filter((f) => !f.fix.carried).length, carried: out.drawn.filter((f) => f.fix.carried).length, trimmed: candidates - out.drawn.length };
   const flagged = input.fixes ? { fixes: stats } : {};
-  const result = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...out.summary ? { summary: true } : {} };
+  const result = { body: out.body, collapsed: out.collapsed, retired: out.retired, cap: out.cap, trim: { steps, retired: out.trim.retired }, ...flagged, ...out.summary ? { summary: true } : {}, ...out.event ? { event: out.event } : {} };
   if (out.drawn.length === 0) return { out: result };
   if (out.fenceTooLong) return { out: result, fallback: "fence" };
   if (!blocksStandAlone(canonical(out.above), canonical(out.plain), out.drawn.map((f) => canonical(f.fix.code))) || hasUnclosedFence(out.plain)) return { out: result, fallback: "unbalanced" };
   return { out: result };
+}
+
+// src/inline/history.ts
+init_define_STACK_PROMPTS();
+function historyMode(adapter2) {
+  if (config.review.compactHistory !== "events") return { mode: "footer" };
+  if (typeof adapter2.postReviewEvent === "function") return { mode: "events" };
+  console.warn("COMPACT_HISTORY=events is not supported by this VCS - keeping the history in the summary");
+  return { mode: "footer", unsupported: true };
+}
+function dropEvents(t, isAgent) {
+  const events = new Set(t.comments.filter((c) => c.parentId === t.root.id && isAgent(c.authorIds) && parseEventText(c.body) !== null).map((c) => c.id));
+  if (events.size === 0) return t;
+  return { ...t, comments: t.comments.filter((c) => !events.has(c.id)).map((c) => c.parentId && events.has(c.parentId) ? { ...c, parentId: t.root.id } : c) };
 }
 
 // src/inline/compact.ts
@@ -52294,14 +52533,15 @@ var entryOf = (f) => ({
 });
 var where2 = (f) => f.file ? `${flatPath(f.file)}${f.lines ? `:${f.lines}` : ""} \xB7 ` : "";
 var oneLine3 = (t) => t.replace(/\s+/g, " ").trim();
-function priorBlock(findings, n, commit, files) {
+function priorBlock(findings, n, commit, files, opts2) {
   const keep = (f) => f.title !== void 0 && (!files || f.file !== void 0 && files.includes(f.file));
+  const keepOpen = (f) => opts2?.allOpen ? f.title !== void 0 : keep(f);
   const line = (f) => {
     const gist = f.body ? `: ${oneLine3(f.body).slice(0, 160)}` : "";
     return `[${f.id}] ${f.severity} \xB7 ${where2(f)}${sanitizeTitle(f.title ?? "")}${gist}`;
   };
   const rank2 = (a, b) => RANK5[b.severity] - RANK5[a.severity] || b.k - a.k;
-  const open = findings.filter((f) => keep(f) && isOpen(f)).sort(rank2).slice(0, MAX_PRIOR_ROWS);
+  const open = findings.filter((f) => keepOpen(f) && isOpen(f)).sort(rank2).slice(0, MAX_PRIOR_ROWS);
   const ignored = findings.filter((f) => keep(f) && f.status === "ignored").sort(rank2).slice(0, Math.max(0, MAX_PRIOR_ROWS - open.length));
   if (open.length + ignored.length === 0) return void 0;
   const out = [`## Already Reported on This PR (Review #${n}, commit ${commit}):`];
@@ -52364,32 +52604,169 @@ function deltaLines(section) {
   }
   return out;
 }
+var COMMENT_START = /^(?:\/\/|\/\*|\*|#(?!(?:include|define|if|ifdef|ifndef|endif|else|elif|region|endregion|pragma)\b)|<!--|-->|--|'|REM\b|"""|''')/i;
+var BLOCKS = [["/*", "*/"], ["<!--", "-->"], ['"""', '"""'], ["'''", "'''"]];
+function scanBlocks2(text, open) {
+  const startedIn = open !== null;
+  let code = "";
+  let i = 0;
+  while (i < text.length) {
+    if (open) {
+      const j = text.indexOf(open, i);
+      if (j < 0) break;
+      i = j + open.length;
+      open = null;
+      continue;
+    }
+    let at = -1;
+    let opener = BLOCKS[0];
+    for (const b of BLOCKS) {
+      const j = text.indexOf(b[0], i);
+      if (j >= 0 && (at < 0 || j < at)) {
+        at = j;
+        opener = b;
+      }
+    }
+    if (at < 0) {
+      code += text.slice(i);
+      break;
+    }
+    code += text.slice(i, at);
+    i = at + opener[0].length;
+    open = opener[1];
+  }
+  return { open, code, startedIn };
+}
+function blockCommentLines(section) {
+  const hunks = [];
+  let cur;
+  let o = 0;
+  let n = 0;
+  for (const raw of section.split("\n")) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw);
+    if (h) {
+      o = Number(h[1]);
+      n = Number(h[2]);
+      cur = [];
+      hunks.push(cur);
+      continue;
+    }
+    if (!cur || raw.startsWith("\\")) continue;
+    const kind = raw.startsWith("-") ? "-" : raw.startsWith("+") ? "+" : " ";
+    cur.push({ kind, text: raw.slice(1), o, n });
+    if (kind !== "+") o++;
+    if (kind !== "-") n++;
+  }
+  const out = { "+": /* @__PURE__ */ new Set(), "-": /* @__PURE__ */ new Set() };
+  for (const side of ["+", "-"]) {
+    for (const hunk of hunks) {
+      let open = null;
+      for (const l of hunk) {
+        if (l.kind !== " " && l.kind !== side) continue;
+        const r = scanBlocks2(l.text, open);
+        open = r.open;
+        if (l.kind === side && (r.startedIn || r.open !== null || r.code.trim() === "")) out[side].add(side === "+" ? l.n : l.o);
+      }
+    }
+  }
+  return out;
+}
+var stripPath = (p) => p.trim().replace(/`/g, "").replace(/\\/g, "/").replace(/^(?:a\/|b\/|\.\/|\/)/, "");
+function resolveEvidencePath(raw, dm, sections2) {
+  const p = stripPath(raw);
+  if (!p) return void 0;
+  if (sections2.has(p)) return p;
+  const renamed2 = dm.get(p)?.newPath;
+  if (renamed2 && sections2.has(renamed2)) return renamed2;
+  const tails = [...sections2.keys()].filter((k) => k.endsWith("/" + p));
+  return tails.length === 1 ? tails[0] : void 0;
+}
 function gateClaims(input) {
   const dm = parseDeltaMap(input.deltaDiff);
   const sections2 = splitDiffByFile(input.deltaDiff);
+  const everyLine = () => [...sections2.values()].flatMap(deltaLines);
   return input.claims.map((c) => {
     const row = input.rows.get(c.id);
-    const fail = (reason) => ({ id: c.id, reason, evidence: c.evidence });
+    const rawFile = c.evidence_file?.trim() ?? "";
+    const evPath = rawFile ? resolveEvidencePath(rawFile, dm, sections2) : void 0;
+    const named = rawFile ? { evidenceFile: evPath ?? rawFile.slice(0, 200) } : {};
+    const fail = (reason, detail) => ({ id: c.id, reason, evidence: c.evidence, ...named, ...detail ? { detail } : {} });
     const range = parseLineRange(row?.lines);
     if (!row || !isOpen(row) || !row.file || !range) return fail("g2");
+    if (rawFile && !evPath) return fail("g2");
+    const rowPath = dm.get(row.file)?.newPath ?? row.file;
+    const cross = !!evPath && evPath !== rowPath;
     const file = dm.get(row.file);
     const section = file ? sections2.get(file.newPath) : void 0;
-    if (!file || section === void 0) return fail("g2");
+    if (!cross && (!file || section === void 0)) return fail("g2");
+    const evidenceSection = cross ? sections2.get(evPath) : void 0;
+    if (c.bundle && !c.bundle.includes(cross ? evPath : rowPath)) return fail("g2");
+    if (cross) {
+      const target = [...dm.values()].find((f) => f.newPath === evPath);
+      if (evidenceSection === void 0 || !target || target.deleted || target.devNull) return fail("g2");
+    }
     const quote2 = gutterless(c.evidence);
     if (quote2.length < MIN_EVIDENCE || row.base !== input.deltaBase) return fail("g3");
     const mapped = mapLine(dm, row.file, row.lines);
-    const lines = deltaLines(section);
+    const prSection = cross && input.prDiff !== void 0 ? splitDiffByFile(input.prDiff).get(rowPath) : void 0;
+    const rowContext = prSection !== void 0 && mapped?.line !== void 0 ? headContext(prSection, `${mapped.line}-${mapped.end ?? mapped.line}`) : void 0;
+    if (cross && input.prDiff !== void 0 && !rowContext) return fail("g2");
+    const lines = deltaLines(cross ? evidenceSection : section);
     if (lines.some((l) => l.sign === "-" && l.text === quote2) && lines.some((l) => l.sign === "+" && l.text === quote2)) return fail("g3");
-    const hit = lines.some((l) => {
-      if (l.text !== quote2) return false;
-      const [from, to] = l.sign === "-" ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end];
-      return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX;
-    });
-    if (!hit) return fail("g3");
+    if (cross) {
+      const same = lines.filter((l) => l.text === quote2);
+      if (same.length === 0) return fail("g3");
+      const all3 = everyLine();
+      const unmoved = same.filter((l) => !all3.some((x) => x.text === quote2 && x.sign !== l.sign));
+      if (unmoved.length === 0) return fail("g3", "moved");
+      if (COMMENT_START.test(quote2)) return fail("g3", "comment");
+      const inBlock = blockCommentLines(evidenceSection);
+      if (unmoved.every((l) => inBlock[l.sign].has(l.no))) return fail("g3", "comment");
+    } else {
+      const hit = lines.some((l) => {
+        if (l.text !== quote2) return false;
+        const [from, to] = l.sign === "-" ? [range.start, range.end] : [mapped?.line ?? range.start, mapped?.end ?? range.end];
+        return l.no >= from - NEAR_FIX && l.no <= to + NEAR_FIX;
+      });
+      if (!hit) return fail("g3");
+    }
     const loc2 = mapped ? { file: mapped.file, ...mapped.line !== void 0 ? { line: mapped.line } : {}, g: mapped.g, mapped: true } : { file: row.file, line: range.start, g: 0, mapped: false };
     const reported = input.candidates.some((cand) => matches({ entry: entryOf(row), loc: loc2 }, cand, "open"));
-    return reported ? fail("g4") : { id: c.id, reason: "ok", evidence: c.evidence, file: file.newPath, section };
+    if (reported) return fail("g4");
+    if (cross) return { id: c.id, reason: "ok", evidence: c.evidence, file: rowPath, section: section ?? "", ...named, evidenceSection, ...rowContext ? { rowContext } : {} };
+    return { id: c.id, reason: "ok", evidence: c.evidence, file: file.newPath, section, ...named };
   });
+}
+var CONTEXT_PAD = 8;
+var CONTEXT_MAX_LINES = 40;
+var CONTEXT_MAX_CHARS = 4e3;
+function headContext(prSection, lines) {
+  const range = parseLineRange(lines);
+  if (!range) return void 0;
+  const out = [];
+  let n = 0;
+  let inHunk = false;
+  for (const raw of prSection.replace(/\r?\n$/, "").split("\n")) {
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
+    if (h) {
+      n = Number(h[1]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk || raw.startsWith("\\") || raw.startsWith("-")) continue;
+    if (raw.startsWith("+") || raw.startsWith(" ") || raw === "") {
+      if (n >= range.start - CONTEXT_PAD && n <= range.end + CONTEXT_PAD) out.push(`${n} ${raw.slice(1)}`);
+      n++;
+    }
+  }
+  const kept = [];
+  let chars = 0;
+  for (const l of out.slice(0, CONTEXT_MAX_LINES)) {
+    if (chars + l.length + 1 > CONTEXT_MAX_CHARS) break;
+    kept.push(l);
+    chars += l.length + 1;
+  }
+  return kept.length > 0 ? kept.join("\n") : void 0;
 }
 var fenceOf = (text) => "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((m) => m.length + 1)));
 function regenBlock(rows) {
@@ -52397,17 +52774,30 @@ function regenBlock(rows) {
 ${sanitizeTitle(r.title ?? "")}: ${oneLine3(r.body ?? "")}`);
   return ["## Open Findings to Fix", "Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.", ...parts].join("\n");
 }
+var diffFence = (section) => {
+  const fence = fenceOf(section);
+  return `${fence}diff
+${section.trimEnd()}
+${fence}`;
+};
+function evidenceLines(shown, id, file, section) {
+  const first = shown.get(file);
+  if (first) return [`Changes since that commit in ${file} (where the reviewer says the fix is): the same section as under ${first} above.`];
+  shown.set(file, id);
+  return [`Changes since that commit in ${file} (where the reviewer says the fix is):`, diffFence(section)];
+}
 function confirmBlock(accepted) {
-  const parts = accepted.map(({ row, evidence, section, base }) => {
-    const fence = fenceOf(section);
+  const shown = /* @__PURE__ */ new Map();
+  const parts = accepted.map(({ row, evidence, section, base, evidenceFile, evidenceSection, rowContext }) => {
+    const rowFile = flatPath(row.file ?? "");
+    const cross = evidenceFile !== void 0 && evidenceSection !== void 0;
     return [
       `### ${row.id} \xB7 ${row.severity} \xB7 ${where2(row).replace(/ · $/, "")} (as of ${base})`,
       `${sanitizeTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
-      `Reviewer's evidence (a changed line): \`${evidence.replace(/`/g, "'")}\``,
-      `Changes since that commit in ${flatPath(row.file ?? "")}:`,
-      `${fence}diff
-${section.trimEnd()}
-${fence}`
+      `Reviewer's evidence (a changed line${cross ? ` in ${flatPath(evidenceFile)}` : ""}): \`${evidence.replace(/`/g, "'")}\``,
+      ...cross && section === "" ? [`No changes since that commit in ${rowFile}.`] : [`Changes since that commit in ${rowFile}:`, diffFence(section)],
+      ...cross && rowContext ? [`Current code at the finding${section === "" ? " (unchanged since that commit)" : ""}, line number then code:`, diffFence(rowContext)] : [],
+      ...cross ? evidenceLines(shown, row.id, flatPath(evidenceFile), evidenceSection) : []
     ].join("\n");
   });
   return ["## Fixed Claims to Confirm", "Open findings from earlier reviews that the reviewer says the latest changes fixed. They are not candidates.", ...parts].join("\n");
@@ -52415,6 +52805,220 @@ ${fence}`
 
 // src/inline/compact-replies.ts
 init_define_STACK_PROMPTS();
+
+// src/inline/reply-guard.ts
+init_define_STACK_PROMPTS();
+var ID2 = String.raw`F[1-9][0-9]{0,5}`;
+var IDLIST = String.raw`${ID2}(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+|\s*[-–]\s*)${ID2})*`;
+var PRON = String.raw`it|this(?: finding| one| issue)?|that(?: finding| one| issue)?|they|these|those|both(?: of them)?|all(?: of them)?|the finding`;
+var DEC = String.raw`(?:the|a|an|this|that|your|their|its|my|our)\s+(?:[\w/'-]+\s+){0,2}?decisions?`;
+var DEC_OBJ = String.raw`\s+(?:to\s+(?:ignore|reopen|skip|keep|dismiss|close)|for|on|about)\s+`;
+var OBJ_PRON = String.raw`it|them|this(?: finding| one)?|that(?: finding| one)?|both(?: of them)?|all(?: of them)?`;
+var SUBJ = String.raw`(?<subj>${IDLIST}|${PRON}|${DEC}(?:${DEC_OBJ}(?:${IDLIST}|${OBJ_PRON}))?)`;
+var ADV = String.raw`(?:\s+(?:now|already|also|just|since|then|therefore|thus|so|still|effectively|officially|indeed|actually|finally|fully|clearly|definitely|properly|correctly|completely|successfully|currently|[a-z]+ly))*`;
+var AUX = String.raw`(?<cop>\s+(?:has|have|had)${ADV}(?<n1>\s+(?:not|never))?${ADV}\s+been|'s${ADV}\s+been|'ve${ADV}\s+been|\s+(?:hasn't|haven't|hadn't)${ADV}\s+been|\s+(?:isn't|aren't|wasn't|weren't)|\s+(?:is|are|was|were|be|been|being|gets|got|get|remains?|stays?|became|becomes?)|'s|'re)`;
+var NEG = String.raw`(?<neg>\s+(?:not|never))?`;
+var MARK = String.raw`(?:\s+(?:recorded|marked|logged|registered|listed|counted|treated|tracked|set|flagged|noted|shown|displayed|labell?ed)(?:\s+as)?)?`;
+var STATE = String.raw`(?<state>fixed|resolved|closed|ignored|dismissed|withdrawn|reopened|removed|open|no longer (?:open|tracked|listed|counted|active|pending)|(?<=\bas\s+)(?:ignore|dismiss))`;
+var FP = String.raw`\b(?:I|we|let\s+me|let\s+us)`;
+var CHAIN = String.raw`(?:'ve|'ll|'m|'d|\s+(?:have|has|had|will|would|shall|am|just|now|already|hereby|also|then|therefore|so|can|could|may|might|should|must|need\s+to|want\s+to|going\s+to|decided\s+to|go\s+ahead\s+and|went\s+ahead\s+and|gone\s+ahead\s+and))*`;
+var NEGW = String.raw`(?<neg>\s+(?:won't|will not|can't|cannot|can not|do not|don't|did not|didn't|am not|have not|haven't|has not|hasn't|never|could not|couldn't|should not|shouldn't|would not|wouldn't|may not|must not|not))?`;
+var CODE = "handler|interceptor|function|method|code|class|filter|middleware|guard|catch|service|module|parser|loader|rule|check|test|linter|compiler|wrapper";
+var C2 = new RegExp(String.raw`\b${SUBJ}${AUX}${ADV}${NEG}${ADV}${MARK}\s+${STATE}\b`, "gi");
+var C4B = new RegExp(String.raw`\b(?:recorded|records|marked|marks|logged|logs|flagged|flags|labels|labell?ed|shows?|showed|lists?|listed|displays?|displayed|keeps|kept)\s+${SUBJ}\s+as\s+${STATE}\b`, "gi");
+var C7 = new RegExp(String.raw`\b${DEC}(?:${DEC_OBJ}(?<subj>${IDLIST}|${OBJ_PRON}))?${AUX}${ADV}${NEG}${ADV}\s+(?:recorded|logged|registered|saved|applied|noted|accepted)\b(?!\s+as\b)(?!\s+(?:when|once|only\s+when|if|after)\b)`, "gi");
+var C8 = new RegExp(String.raw`${FP}${CHAIN}${NEGW}${CHAIN}\s+(?:recorded|record|logged|log|noted|note|saved|save|registered|register|applied|apply)\s+${DEC}`, "gi");
+var COORD = String.raw`(?:(?!\bF[1-9])[^.;:!?]){0,80}?\s(?:and|but)${ADV}(?:\s+(?:is|are|was|were|has\s+been|have\s+been|got|gets|remains?|stays?))?${ADV}(?<neg>\s+(?:not|never))?${MARK}\s+${STATE}\b`;
+var C9 = new RegExp(String.raw`\b${SUBJ}\s+(?:is|are|was|were|has\s+been|have\s+been|remains?|stays?)\b${COORD}`, "gi");
+var C9_NEXT = new RegExp(COORD, "iy");
+var SINGULAR = /(?:^|\s)(?:it|this|that|this (?:finding|one|issue)|that (?:finding|one|issue)|the finding)$/i;
+var SUBJ_BEFORE = new RegExp(String.raw`\b(?:${IDLIST}|${PRON})\s*$`, "i");
+var C6 = /(?:\s(?:is|are|was|were)|^)\s*(?<state>no longer (?:open|tracked|listed|counted|active|pending))\b/gi;
+var C1 = /\b(?:withdr(?:aw|aws|awing|awn|ew|awal)|retract(?:s|ed|ing)?)\b/gi;
+var FIRST_PERSON = /\b(?:I|we|my|our|me|us)\b/i;
+var FINDING_PRON = /\b(?:it|this|that|they|these|those|both|the finding)\b/i;
+var C3 = new RegExp(String.raw`${FP}${CHAIN}${NEGW}${CHAIN}\s+(?<verb>clos(?:e|ed|ing)|ignor(?:e|ed|ing)|dismiss(?:ed|ing)?|resolv(?:e|ed|ing)|reopen(?:ed|ing)?)\s+${SUBJ}\b`, "gi");
+var C4A = new RegExp(String.raw`${FP}${CHAIN}${NEGW}${CHAIN}\s+(?:recorded|record|marked|mark|logged|log|flagged|flag|set|considered|consider|treated|treat|counted|count)\s+${SUBJ}(?:\s+as)?\s+${STATE}\b`, "gi");
+var C5 = new RegExp(String.raw`^(?<neg>(?:not|never)\s+)?(?:reopened|closed|resolved|ignored|dismissed|marked|recorded|logged)\s+(?:${IDLIST})\b`, "gi");
+var BOUNDARY = /[,;:(—–]|\s-\s/g;
+var COND = /^(?:if|once|until|unless|whether)\b/i;
+var HEDGE_PREFIX = /(?:\b(?:i|we)\s+(?:(?:would|might)\s+)?(?:think|believe|suspect|expect|assume|guess)|\b(?:it\s+)?(?:(?:would|might|may)\s+)?(?:seems?|appears?|looks?)(?:\s+like|\s+as\s+if|\s+as\s+though)?|\b(?:likely|probably|perhaps|maybe|possibly|presumably|apparently))(?:\s+that)?\s*$/i;
+var HEDGE_ADV = /\b(?:probably|likely|possibly|perhaps|maybe|apparently|presumably|arguably|partially|partly|mostly|largely|supposedly|seemingly|hopefully)\b/i;
+var NEG_BEFORE = /\b(?:not|never|won't|can't|cannot|don't|doesn't|didn't|isn't|wasn't|haven't|hasn't|nobody|no one)\s+(?:\w+\s+){0,2}$/i;
+var MODAL_BEFORE = /\b(?:would|could|might|may|should|can)\s+(?:\w+\s+)?$/i;
+var OTHERS_BEFORE = /\b(?:you|(?:an?|the|my|earlier|previous)\s+(?:earlier\s+|previous\s+)?answers?)\s+$/i;
+var CODE_SENSE = new RegExp(String.raw`^\s+by\s+(?:the|a|an|its|this|that|these|those)\s+(?:[\w.'-]+\s+){0,3}?(?:${CODE})(?:s|es)?\b`, "i");
+var BY_ME = /^\s+by\s+(?:me|us|the bot|this bot)\b/i;
+var LABEL = /^(?![^:\n]*\bF[1-9])(?:[A-Z][\w'’.-]*\s){0,3}[A-Z][\w'’.-]*:\s+/;
+var SENTENCE_CUT = 300;
+var RECORD_CUT = 200;
+var clausePrefix = (s, at) => {
+  let start = 0;
+  for (const m of s.slice(0, at).matchAll(BOUNDARY)) start = m.index + m[0].length;
+  return s.slice(start, at);
+};
+var exempt = (s, at) => {
+  const p = clausePrefix(s, at);
+  return COND.test(p.trim()) || HEDGE_PREFIX.test(p);
+};
+function kindOf2(word) {
+  const w = word.toLowerCase();
+  if (w.startsWith("withdr") || w.startsWith("retract")) return "withdrawn";
+  if (w.startsWith("no longer")) return "closed";
+  if (w === "fixed" || w.startsWith("resolv")) return "fixed";
+  if (w.startsWith("ignor") || w.startsWith("dismiss")) return "ignored";
+  if (w.startsWith("reopen")) return "reopened";
+  if (w === "open") return "open";
+  if (w === "removed") return "removed";
+  return "closed";
+}
+function idsIn(s) {
+  const out = /* @__PURE__ */ new Set();
+  for (const m of s.matchAll(new RegExp(String.raw`\b(${ID2})(?:\s*(?:to|through|-|–)\s*(${ID2}))?\b`, "g"))) {
+    const a = Number(m[1].slice(1));
+    const b = m[2] ? Number(m[2].slice(1)) : a;
+    for (let k = a; k <= Math.min(b, a + 50); k++) out.add(`F${k}`);
+  }
+  return [...out];
+}
+function holds(kind, st) {
+  if (kind === "withdrawn" || kind === "action") return false;
+  if (kind === "fixed") return st === "fixed";
+  if (kind === "ignored") return st === "ignored";
+  if (kind === "reopened") return st === "reopened";
+  if (kind === "open") return st === "open" || st === "reopened";
+  if (kind === "removed") return st === "removed";
+  return st !== "open" && st !== "reopened";
+}
+var unwrap = (s) => s.replace(/`(F[1-9][0-9]{0,5})`/g, "$1").replace(/\*\*|__/g, "").replace(/[’]/g, "'");
+var mask = (s) => s.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+function claimsIn(plain, prevIds) {
+  const s = mask(plain);
+  const all3 = idsIn(plain);
+  const attach = (subj, at) => {
+    if (subj && new RegExp(`^${IDLIST}$`, "i").test(subj.trim())) return idsIn(subj);
+    const nearest = [...plain.slice(0, at).matchAll(new RegExp(String.raw`\b${ID2}\b`, "g"))].pop();
+    if (nearest && subj && SINGULAR.test(subj.trim())) return [nearest[0]];
+    const before = idsIn(plain.slice(0, at));
+    return before.length ? before : all3.length ? all3 : [...prevIds];
+  };
+  const out = [];
+  const aboutFinding = all3.length > 0 || FIRST_PERSON.test(s) || prevIds.length > 0 && FINDING_PRON.test(s);
+  for (const m of s.matchAll(C1)) if (aboutFinding && !NEG_BEFORE.test(s.slice(0, m.index))) out.push({ kind: "withdrawn", ids: all3.length ? all3 : [...prevIds], action: true });
+  for (const re of [C3, C4A]) {
+    for (const m of s.matchAll(re)) {
+      if (!m.groups.neg) out.push({ kind: kindOf2(m.groups.state ?? m.groups.verb), ids: attach(m.groups.subj, m.index), action: true });
+    }
+  }
+  for (const m of s.matchAll(C5)) if (!m.groups.neg) out.push({ kind: "action", ids: idsIn(m[0]), action: true });
+  for (const m of s.matchAll(C8)) if (!m.groups.neg) out.push({ kind: "decided", ids: attach(void 0, s.length), action: true });
+  for (const m of s.matchAll(C2)) {
+    const kind = kindOf2(m.groups.state);
+    if (kind === "withdrawn") continue;
+    const after = s.slice(m.index + m[0].length);
+    if (BY_ME.test(after)) {
+      if (!/n't/.test(m.groups.cop) && !m.groups.neg && !m.groups.n1) out.push({ kind, ids: attach(m.groups.subj, m.index), action: true });
+      continue;
+    }
+    if (kind === "ignored" && CODE_SENSE.test(after)) continue;
+    if (exempt(s, m.index) || HEDGE_ADV.test(m[0])) continue;
+    out.push({ kind, ids: attach(m.groups.subj, m.index), negated: /n't/.test(m.groups.cop) || !!m.groups.neg || !!m.groups.n1 });
+  }
+  for (const m of s.matchAll(C4B)) {
+    if (exempt(s, m.index) || MODAL_BEFORE.test(s.slice(0, m.index)) || OTHERS_BEFORE.test(s.slice(0, m.index))) continue;
+    const kind = kindOf2(m.groups.state);
+    if (kind === "ignored" && CODE_SENSE.test(s.slice(m.index + m[0].length))) continue;
+    out.push({ kind, ids: attach(m.groups.subj, m.index), negated: NEG_BEFORE.test(s.slice(0, m.index)) });
+  }
+  for (const m of s.matchAll(C7)) {
+    if (exempt(s, m.index) || HEDGE_ADV.test(m[0])) continue;
+    out.push({ kind: "decided", ids: attach(m.groups.subj, m.index), negated: /n't/.test(m.groups.cop) || !!m.groups.neg || !!m.groups.n1 });
+  }
+  for (const m of s.matchAll(C9)) {
+    if (exempt(s, m.index) || HEDGE_ADV.test(m[0])) continue;
+    const ids = attach(m.groups.subj, m.index);
+    for (let p = m, end = m.index + m[0].length; p; ) {
+      const kind = kindOf2(p.groups.state);
+      if (kind !== "withdrawn" && !(kind === "ignored" && CODE_SENSE.test(s.slice(end))) && !HEDGE_ADV.test(p[0])) out.push({ kind, ids, negated: !!p.groups.neg });
+      C9_NEXT.lastIndex = end;
+      p = C9_NEXT.exec(s);
+      if (p) end = p.index + p[0].length;
+    }
+  }
+  for (const m of s.matchAll(C6)) {
+    if (exempt(s, m.index) || SUBJ_BEFORE.test(s.slice(0, m.index))) continue;
+    const last = [...plain.slice(0, m.index).matchAll(new RegExp(IDLIST, "g"))].pop();
+    out.push({ kind: "closed", ids: last ? idsIn(last[0]) : all3.length ? all3 : [...prevIds] });
+  }
+  return out;
+}
+function falseClaim(sentence, prevIds, rows, recorded) {
+  for (const c of claimsIn(unwrap(sentence), prevIds)) {
+    if (c.action) return c;
+    const known = c.ids.filter((id) => rows.has(id));
+    if (known.length === 0) continue;
+    const truth = (id) => c.kind === "decided" ? recorded.has(id) : holds(c.kind, rows.get(id));
+    if (!known.every((id) => c.negated ? !truth(id) : truth(id))) return c;
+  }
+  return null;
+}
+var cut2 = (s, n) => s.length > n ? `${s.slice(0, n)}\u2026` : s;
+var byNumber = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
+function guardStatusClaims(text, rows, recorded = /* @__PURE__ */ new Set()) {
+  const stripped = [];
+  const stateIds = /* @__PURE__ */ new Set();
+  const out = [];
+  let fenced = false;
+  let prev = [];
+  for (const line of text.split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      out.push(line);
+      continue;
+    }
+    if (fenced || line.trimStart().startsWith(">")) {
+      out.push(line);
+      continue;
+    }
+    if (line.trim() === "") {
+      prev = [];
+      out.push(line);
+      continue;
+    }
+    const lead = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?/.exec(line)[0];
+    const sentences = line.slice(lead.length).split(/(?<=[.!?])\s+/);
+    const kept = [];
+    let label = "";
+    for (const [i, sentence] of sentences.entries()) {
+      const named = idsIn(unwrap(sentence));
+      const c = falseClaim(sentence, prev, rows, recorded);
+      if (named.length > 0) prev = named;
+      if (!c) {
+        kept.push((LABEL.test(sentence) ? "" : label) + sentence);
+        label = "";
+        continue;
+      }
+      if (i === 0) label = LABEL.exec(sentence)?.[0] ?? "";
+      const ids = [.../* @__PURE__ */ new Set([...named, ...c.ids])].sort(byNumber);
+      for (const id of ids) stateIds.add(id);
+      stripped.push({ ids, claim: c.kind, ...c.action ? { action: true } : {}, text: cut2(sentence, RECORD_CUT) });
+      console.log(`  Reply guard: removed a status claim (${c.action ? "action" : "status"} ${c.kind} ${ids.join(",")}): "${cut2(sentence, SENTENCE_CUT)}"`);
+    }
+    if (kept.length === sentences.length) out.push(line);
+    else if (kept.length > 0) out.push(lead + kept.join(" "));
+  }
+  return { text: out.join("\n").replace(/\n{3,}/g, "\n\n").trim(), stripped, ids: [...stateIds].sort(byNumber) };
+}
+function statusPhrase(f) {
+  const at = f.closed !== void 0 ? ` (review ${f.closed})` : "";
+  if (f.status === "fixed") return `marked fixed${at}`;
+  if (f.status === "removed") return `closed because its code was removed${at}`;
+  if (f.status === "ignored") return "ignored";
+  return "still open";
+}
+var namedIds = (text) => idsIn(text);
+
+// src/inline/compact-replies.ts
 var REPLY_MAX_TOKENS3 = 8e3;
 var NAMED_RE = /\bF([1-9][0-9]{0,5})\b/g;
 var STOP2 = /* @__PURE__ */ new Set(["this", "that", "with", "from", "have", "will", "there", "their", "about", "finding", "issue", "should", "would", "could", "change", "function", "method"]);
@@ -52426,12 +53030,19 @@ var COMPACT_OVERLAY = `
 COMPACT REVIEW REPLIES: the thread root is the review's single findings comment: findings with ids (F1, F2, ...), files, titles and statuses. Answer only the questions listed as pending.
 - Return structured JSON only. Set "through" to the id of the newest pending question this answer covers. Do not write footers, signatures or marker lines.
 - Identify: when a pending comment says the developer will not change the code in this PR for a finding (won't fix, by design, accepted risk, false positive, handled elsewhere, a follow-up PR), map their words to exactly one finding in that list. Use the id they wrote, else the file, the title or what the conversation was about. Add one entry to "decisions" with action "ignore", the finding id, the comment id, "matched_by" (id, file, title or context) and "quote": the full sentence that states the decision, copied exactly as written.
+- Rebuttal: a developer's reasoned statement that a finding is wrong or does not apply (for example "F4 does not apply: the cache is cleared in shutdown().", with or without a fact about code outside the diff) is a false-positive decision. Record "ignore" and quote the sentence that states it plainly, not one with a condition or a question; a condition or an alternative in another sentence of the same comment does not make it a doubt. In this view the dispute rules above never keep a finding open against such a statement, and "not in the diff" is no reason to refuse it.
 - Ambiguity: if more than one finding could be meant, or the decision is unclear, record nothing; ask which finding they mean and list the candidates by id and title.
 - Reopen: when a comment says a fixed or ignored finding still applies or is not fixed, add a "decisions" entry with action "reopen" the same way.
 - Not decisions: a question, a doubt, a suggestion, a promise to fix. For one of these, say that no decision was recorded and give the plain sentence that would record one, e.g. "F3 is intended because ...".
 - A won't-fix decision ("by design", "intended", "accepted risk", "leave it", "false positive") is recorded, not disputed: the reply rules about dismissals and keeping the finding do not apply to it. Do not restate the decision; the system writes it. Never write "I disagree" or "You may see it differently" about a recorded decision. If the code still carries a real risk, add one sentence starting "For the human reviewer:" that names it.
 - When every pending comment is a decision, "text" may be empty or only that one sentence.
-- Never say that a status changed; the system writes that line.`;
+- Status: you cannot withdraw, close, fix, ignore, reopen or mark a finding, and nothing you write changes a status; only the system does, and it writes that line itself. This replaces "that you withdraw the finding", "withdraw the finding" and "say that a later commit fixed it" in the rules above. A finding's status is the one the findings comment shows (open, fixed, ignored or code removed); a status in an earlier answer counts only when the findings comment shows it too. Never write that a finding was withdrawn, closed, recorded as ignored, marked fixed or is no longer open unless the findings comment shows that status.
+- Assessment: you may say what you think of the current code, e.g. "The change in client.ts looks like it fixes F2." Then say how the finding closes: a later review closes it as fixed only when the change touches the finding's own lines, or lines within 3 of them, and a second check confirms it, so a fix in another file does not close it; or a developer records a decision in one plain sentence, e.g. "F3 is handled by ..." or "F3 is intended because ...".
+- Several people: when the pending comments come from more than one person or ask different things, answer each in one short paragraph per person that starts with their name, each within the three-sentence limit. This replaces the rule to answer only the latest reply.`;
+var COMPACT_OVERLAY_CROSS_FILE = COMPACT_OVERLAY.replace(
+  "only when the change touches the finding's own lines, or lines within 3 of them, and a second check confirms it, so a fix in another file does not close it;",
+  "when the change touches the finding's own lines, or lines within 3 of them, or when the review shows a change in another file fixes it, and a second check confirms it;"
+);
 function compactSummaryRepliesRequest(args) {
   const pendingIds = args.view.pending.map((q) => q.id);
   const ids = args.findings.filter((f) => f.title !== void 0).map((f) => f.id);
@@ -52458,15 +53069,62 @@ function compactSummaryRepliesRequest(args) {
 \`\`\`diff
 ${args.diff}
 \`\`\``, threadBlock(args.view, args.head12)].join("\n\n");
-  return { system: getReplyPrompt() + COMPACT_OVERLAY, user, schema };
+  return { system: getReplyPrompt() + (config.review.compactCrossFileFixes ? COMPACT_OVERLAY_CROSS_FILE : COMPACT_OVERLAY), user, schema };
 }
 var HTML_MENTION = /<a\b[^>]*data-vss-mention[^>]*>[\s\S]*?<\/a>/gi;
 var ownWords = (body) => body.replace(HTML_MENTION, " ").replace(/\r\n/g, "\n").split("\n").filter((l) => !l.trimStart().startsWith(">")).join("\n").replace(/```[\s\S]*?```/g, " ");
 var norm2 = (s) => s.replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
-function sentences(body) {
-  return ownWords(body).replace(/^(\s*@\S+)+/gm, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean);
+var MAX_QUOTE_SENTENCES = 3;
+var paragraphPieces = (body) => ownWords(body).split(/\n[ \t]*\n/).map((p) => p.replace(/^(\s*@\S+)+/gm, " ").split("\n").flatMap((line) => norm2(line).split(/(?<=[.!?;])\s+/)).map((s) => s.trim()).filter(Boolean)).filter((p) => p.length > 0);
+function matchQuote(body, quote2) {
+  const bare = (s) => s.replace(/[.!?;]+$/, "").toLowerCase();
+  const same = (s) => norm2(s).toLowerCase() === quote2.toLowerCase() || bare(norm2(s)) === bare(quote2);
+  const paragraphs = paragraphPieces(body);
+  for (const count2 of [1, 2, 3]) {
+    if (count2 > MAX_QUOTE_SENTENCES) break;
+    for (const pieces of paragraphs) {
+      for (let i = 0; i + count2 <= pieces.length; i++) {
+        const run = pieces.slice(i, i + count2).join(" ");
+        if (same(run)) return { sentence: run, count: count2, before: pieces.slice(0, i) };
+      }
+    }
+  }
+  return void 0;
+}
+var idsOf = (s) => [...s.replace(/@<[0-9a-f-]{36}>/gi, " ").matchAll(NAMED_RE)].map((m) => `F${m[1]}`);
+function anchoredId(m, away) {
+  for (let k = m.before.length - 1; k >= 0; k--) {
+    const ids = [...new Set(idsOf(m.before[k]))];
+    if (ids.length > 0) return ids.length === 1 ? ids[0] : void 0;
+    if (away(m.before[k])) return void 0;
+  }
+  return void 0;
 }
 var words = (t) => new Set((t.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !STOP2.has(w)));
+var sharedTitle = (quote2, title) => {
+  const t = words(title ?? "");
+  return [...words(quote2)].filter((w) => t.has(w));
+};
+var titleHit = (quote2, title) => {
+  const shared = sharedTitle(quote2, title);
+  return shared.length >= 2 || shared.some((w) => w.length >= DISTINCTIVE_LEN);
+};
+var fitsAction = (row, action) => action.startsWith("ignore") ? isOpen(row) : isClosed(row) || row.status === "ignored";
+var fileNeedle = (file, findings) => {
+  const parts = file.split("/");
+  const base = parts.pop() ?? "";
+  const shared = new Set(findings.filter((f) => f.title !== void 0 && f.file?.split("/").pop() === base).map((f) => f.file)).size > 1;
+  return (shared ? [...parts.slice(-1), base].join("/") : base).toLowerCase();
+};
+var fileHit = (s, file, findings) => {
+  if (!file) return false;
+  const path4 = `/${file.toLowerCase()}`;
+  const needle = fileNeedle(file, findings);
+  return (s.toLowerCase().match(/[^\s`'"()<>,;:*]+/g) ?? []).some((t) => {
+    const tok = t.replace(/^\.?\/+/, "").replace(/[.!?]+$/, "");
+    return tok.endsWith(needle) && path4.endsWith(`/${tok}`);
+  });
+};
 function gateDecisions(a) {
   const byId2 = new Map(a.findings.map((f) => [f.id, f]));
   const questions = new Map(a.view.pending.map((q) => [q.id, q]));
@@ -52496,61 +53154,70 @@ function gateDecisions(a) {
     const parentId = a.view.comments.find((c) => c.id === q.id)?.parentId;
     const parent = parentId ? a.view.comments.find((c) => c.id === parentId) : void 0;
     const context = parent && a.isAgent(parent.id) ? new Set([...parent.body.matchAll(NAMED_RE)].map((m) => `F${m[1]}`)) : /* @__PURE__ */ new Set();
+    const act = entry.action;
+    const score = (s, f) => {
+      const eligible = f.id === id || fitsAction(f, act);
+      return (fileHit(s, f.file, a.findings) && (eligible || f.file !== row.file) ? 1 : 0) + (eligible && titleHit(s, f.title) ? 1 : 0);
+    };
+    const paired = new Set(a.raw.filter((x) => x.action === entry.action && typeof x.quote === "string" && norm2(x.quote) === quote2).map((x) => x.id));
+    const rival = (s) => Math.max(0, ...a.findings.filter((f) => f.id !== id && !paired.has(f.id)).map((f) => score(s, f)));
+    const elsewhere = (s) => {
+      const r2 = rival(s);
+      return r2 > 0 && r2 >= score(s, row);
+    };
     let corroborated;
     switch (entry.matched_by) {
       case "id":
         corroborated = named.has(id);
         break;
-      case "file": {
-        const parts = (row.file ?? "").split("/");
-        const base = parts.pop() ?? "";
-        const shared = a.findings.filter((f) => f.title !== void 0 && f.file?.split("/").pop() === base).length > 1;
-        const needle = shared ? [...parts.slice(-1), base].join("/") : base;
-        corroborated = !!row.file && text.toLowerCase().includes(needle.toLowerCase());
+      // A file named elsewhere in the comment counts only when the quote points at no other row and the comment names no other candidate's file.
+      case "file":
+        corroborated = fileHit(quote2, row.file, a.findings) ? !elsewhere(quote2) : rival(quote2) === 0 && fileHit(text, row.file, a.findings) && !a.findings.some((f) => f.id !== id && fitsAction(f, act) && fileHit(text, f.file, a.findings));
         break;
-      }
-      case "title": {
-        const t = words(row.title ?? "");
-        const shared = [...words(quote2)].filter((w) => t.has(w));
-        corroborated = shared.length >= 2 || shared.some((w) => w.length >= DISTINCTIVE_LEN);
+      case "title":
+        corroborated = titleHit(quote2, row.title) && !elsewhere(quote2);
         break;
-      }
       case "context":
         corroborated = context.size === 1 && context.has(id);
         break;
       default:
         corroborated = false;
     }
-    if (!corroborated || named.size > 0 && (!named.has(id) || entry.matched_by !== "id")) {
+    const match = quote2 ? matchQuote(q.body, quote2) : void 0;
+    const quoteIds = match ? idsOf(match.sentence) : [];
+    const tied = !match || (quoteIds.length > 0 ? quoteIds.includes(id) : anchoredId(match, elsewhere) === id && !elsewhere(match.sentence));
+    if (named.size > 0 ? !named.has(id) || !tied : !corroborated) {
       reject("d2");
       continue;
     }
-    const sentence = sentences(q.body).find((s) => norm2(s).toLowerCase() === quote2.toLowerCase() || norm2(s).replace(/[.!?;]+$/, "").toLowerCase() === quote2.replace(/[.!?;]+$/, "").toLowerCase());
-    if (!sentence || !quote2) {
+    if (!match) {
       reject("d3");
       continue;
     }
+    const sentence = match.sentence;
+    if (match.count > 1) entry.quote_sentences = match.count;
     if (sentence.includes("?") || HEDGE.test(sentence) || NEGATED.test(sentence)) {
       reject("d4");
       continue;
     }
-    candidates.push({ d: { id, action: entry.action === "ignore" ? "ignored" : "reopened", by: q.author, commentId: q.id, quote: cleanReason(sentence) }, matchedBy: entry.matched_by, quote: sentence, row });
+    candidates.push({ d: { id, action: entry.action === "ignore" ? "ignored" : "reopened", by: q.author, commentId: q.id, quote: cleanReason(sentence) }, matchedBy: idsOf(sentence).includes(id) ? "id" : named.size > 0 ? "named" : entry.matched_by, quote: sentence, row });
     entry.reason = "ok";
   }
   const entries = log.filter((e) => e.reason === "ok");
   const perId = /* @__PURE__ */ new Map();
   for (const c of candidates) perId.set(c.d.id, (perId.get(c.d.id) ?? 0) + 1);
   const perQuote = /* @__PURE__ */ new Map();
-  for (const c of candidates) if (c.matchedBy !== "id") perQuote.set(c.quote, (perQuote.get(c.quote) ?? /* @__PURE__ */ new Set()).add(c.d.id));
+  for (const c of candidates) perQuote.set(c.quote, (perQuote.get(c.quote) ?? /* @__PURE__ */ new Set()).add(c.d.id));
   const applied = [];
   const noop3 = [];
   candidates.forEach((c, i) => {
-    const conflict = (perId.get(c.d.id) ?? 0) > 1 || c.matchedBy !== "id" && (perQuote.get(c.quote)?.size ?? 0) > 1;
+    const uncovered = idsOf(c.quote).filter((o) => o !== c.d.id && byId2.has(o) && !candidates.some((x) => x.d.id === o && x.quote === c.quote && x.d.action === c.d.action));
+    const conflict = (perId.get(c.d.id) ?? 0) > 1 || uncovered.length > 0 || c.matchedBy !== "id" && (perQuote.get(c.quote)?.size ?? 0) > 1;
     if (conflict) {
       entries[i].reason = "d6";
       return;
     }
-    const fits = c.d.action === "ignored" ? isOpen(c.row) : isClosed(c.row) || c.row.status === "ignored";
+    const fits = fitsAction(c.row, c.d.action);
     if (!fits) {
       entries[i].reason = "d5";
       noop3.push({ id: c.d.id, action: c.d.action, state: c.row.status, ...c.row.closed !== void 0 ? { closed: c.row.closed } : {} });
@@ -52598,34 +53265,88 @@ function filterDecisionText(text, decided) {
       continue;
     }
     const indent = /^\s*/.exec(line)[0];
-    const sentences2 = line.slice(indent.length).split(/(?<=[.!?])\s+/);
-    const kept = sentences2.filter((s) => {
+    const sentences = line.slice(indent.length).split(/(?<=[.!?])\s+/);
+    const kept = sentences.filter((s) => {
       if (DISPUTE_RE.test(s) && (s.match(FID_RE) ?? []).every((id) => decided.has(id))) return false;
       if (!s.startsWith("For the human reviewer:")) return true;
       const keep = !noted;
       noted = true;
       return keep;
     });
-    if (kept.length === sentences2.length) out.push(line);
+    if (kept.length === sentences.length) out.push(line);
     else if (kept.length > 0) out.push(indent + kept.join(" "));
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
-function answerText(modelText, applied, findings, noop3 = []) {
-  const base = stripRecordedLines(stripGeneratedFooters(modelText).text).trim();
-  const rows = applied.map((d) => recordedLine(findings.find((f) => f.id === d.id), { action: d.action, by: d.by, commentId: d.commentId, quote: d.quote }));
-  if (applied.length === 0 && noop3.length === 0) return base;
+var OUTCOME_REASONS = /* @__PURE__ */ new Set(["d2", "d3", "d4", "d6"]);
+var byNumber2 = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
+var isPending = (s) => s === "open" || s === "reopened";
+function composeAnswer(i) {
+  const { applied, noop: noop3, findings } = i;
+  const base = stripRecordedLines(stripGeneratedFooters(i.modelText).text).trim();
+  const rows = new Map(findings.map((f) => [f.id, f]));
+  const status = new Map(findings.map((f) => [f.id, f.status]));
+  for (const d of applied) status.set(d.id, d.action);
   const decided = new Set([...applied, ...noop3].map((d) => d.id));
-  return [leadLine(applied), ...noop3.map(noopLine), filterDecisionText(base, decided), undoHint(applied.filter((d) => d.action === "ignored").map((d) => d.id)), ...rows].filter(Boolean).join("\n\n");
+  const outcomeById = /* @__PURE__ */ new Map();
+  let nameless = false;
+  for (const e of i.rejected) {
+    if (e.reason === "d2") nameless = true;
+    else if (OUTCOME_REASONS.has(e.reason) && rows.has(e.id) && !decided.has(e.id)) outcomeById.set(e.id, e);
+  }
+  const byPhrase = /* @__PURE__ */ new Map();
+  for (const id of [...outcomeById.keys()].sort(byNumber2)) {
+    const phrase = statusPhrase({ ...rows.get(id), status: status.get(id) });
+    byPhrase.set(phrase, [...byPhrase.get(phrase) ?? [], id]);
+    console.log(`  Reply guard: no decision recorded for ${id} (${outcomeById.get(id).reason}) - outcome line written`);
+  }
+  const outcomeLines = [...byPhrase].map(([phrase, ids]) => `No decision was recorded for ${joinIds(ids)}; ${ids.length === 1 ? "it is" : "they are"} ${phrase}.`);
+  if (nameless) outcomeLines.push('A decision was not recorded because the comment does not clearly name the finding; name it by its id, e.g. "F1 is intended because \u2026".');
+  const guarded = guardStatusClaims(base, status, new Set(applied.map((d) => d.id)));
+  const guardedText = guarded.stripped.length > 0 ? guarded.text : base;
+  const model = applied.length > 0 || noop3.length > 0 ? filterDecisionText(guardedText, decided) : guardedText;
+  const outcomeIds = [...outcomeById.keys()];
+  const stateIds = guarded.ids.filter((id) => rows.has(id) && !decided.has(id) && !outcomeById.has(id));
+  const asRow = (id) => ({ ...rows.get(id), status: status.get(id) });
+  const open = stateIds.filter((id) => isPending(status.get(id)));
+  const stateSentences = [
+    ...open.length > 0 ? [`${joinIds(open)} ${open.length === 1 ? "is" : "are"} still open.`] : [],
+    ...stateIds.filter((id) => !open.includes(id)).map((id) => `${id} is ${statusPhrase(asRow(id))}.`)
+  ];
+  const firstOpen = [...outcomeIds, ...stateIds].filter((id) => isPending(status.get(id))).sort(byNumber2)[0];
+  const via = i.mode === "on" ? "you reply with" : "you mention me with";
+  const howTo = firstOpen ? `An open finding closes when a later review confirms a fix, or when ${via} one plain sentence such as "${firstOpen} is intended because \u2026".` : "";
+  const reopens = outcomeIds.filter((id) => outcomeById.get(id).action === "reopen").sort(byNumber2);
+  const reopenHow = reopens.length > 0 ? `To reopen ${joinIds(reopens)}, ${i.mode === "on" ? "reply" : "mention me"} and say "${reopens[0]} still applies".` : "";
+  const truth = [...stateSentences, howTo, reopenHow].filter(Boolean).join(" ");
+  const ledger = applied.map((d) => recordedLine(rows.get(d.id), { action: d.action, by: d.by, commentId: d.commentId, quote: d.quote }));
+  const lead = [leadLine(applied), ...noop3.map(noopLine)];
+  const body = [...lead, ...outcomeLines, model, truth].filter(Boolean);
+  const tail = [undoHint(applied.filter((d) => d.action === "ignored").map((d) => d.id)), ...ledger].filter(Boolean);
+  const guard = { stripped: guarded.stripped, outcome: [...outcomeIds, ...nameless ? ["?"] : []], state_ids: stateIds };
+  const named = /* @__PURE__ */ new Set([...namedIds([model, ...outcomeLines, ...noop3.map(noopLine), truth].join("\n"))]);
+  const appliedIds = new Set(applied.map((d) => d.id));
+  const provisional = [...i.changed ?? []].filter((id) => named.has(id) && !appliedIds.has(id)).sort(byNumber2);
+  if (provisional.length > 0 && i.review !== void 0) {
+    guard.provisional = provisional;
+    const note = `*The findings comment could not be updated in this run, so the status of ${joinIds(provisional)} from review ${i.review} is not recorded yet; the next review checks ${provisional.length === 1 ? "it" : "them"} again.*`;
+    return { text: [...body, ...tail].join("\n\n"), kept: model.length > 0, guard, fallbackText: [...body, note, ...tail].join("\n\n") };
+  }
+  return { text: [...body, ...tail].join("\n\n"), kept: model.length > 0, guard };
 }
+var modeNow = () => replyModeFor("compact", config.reply.mode) === "on" ? "on" : "mention";
 var rephraseText = (mode) => `I could not produce an answer to this. Please rephrase it or add detail, then ${mode === "on" ? "reply again" : "mention me again"}.`;
+var sameEntry = (a) => (b) => JSON.stringify(a) === JSON.stringify(b);
 async function runCompactSummaryReplies(args) {
   const { system, user, schema } = compactSummaryRepliesRequest(args);
   const hasDecisions = "decisions" in schema.properties;
   const usages = [];
   const log = [];
+  const guard = { stripped: [], outcome: [], state_ids: [] };
   const total = () => usages.length === 1 ? usages[0] : sumAttempts(...usages);
   const answerFor = (through, text) => ({ target: args.view.target, rootId: args.view.rootId, through, text });
+  const mode = modeNow();
+  let outcomeOnly;
   for (let attempt = 0; ; attempt++) {
     let res;
     try {
@@ -52647,14 +53368,27 @@ async function runCompactSummaryReplies(args) {
     if (q) {
       const raw = Array.isArray(object?.decisions) ? object.decisions.filter((d) => d && typeof d === "object") : [];
       const gated = gateDecisions({ raw, view: args.view, throughId: q.id, findings: args.findings, isAgent: args.isAgent });
-      for (const e of gated.log) if (!log.some((l) => JSON.stringify(l) === JSON.stringify(e))) log.push(e);
-      if (text || gated.applied.length > 0 || gated.noop.length > 0) return { answer: answerFor(q.id, answerText(text, gated.applied, args.findings, gated.noop)), decisions: gated.applied, log, usage: total() };
+      for (const e of gated.log) if (!log.some(sameEntry(e))) log.push(e);
+      const rejected = gated.log.filter((e) => !e.accepted && OUTCOME_REASONS.has(e.reason));
+      const composed = composeAnswer({ modelText: text, applied: gated.applied, noop: gated.noop, rejected, findings: args.findings, mode, ...args.changed ? { changed: args.changed } : {}, ...args.review !== void 0 ? { review: args.review } : {} });
+      for (const s of composed.guard.stripped) if (!guard.stripped.some(sameEntry(s))) guard.stripped.push(s);
+      for (const id of composed.guard.outcome) if (!guard.outcome.includes(id)) guard.outcome.push(id);
+      for (const id of composed.guard.state_ids) if (!guard.state_ids.includes(id)) guard.state_ids.push(id);
+      outcomeOnly = rejected.length > 0 ? composed : void 0;
+      if (composed.kept || gated.applied.length > 0 || gated.noop.length > 0) {
+        if (composed.guard.provisional) guard.provisional = composed.guard.provisional;
+        const answer = { ...answerFor(q.id, composed.text), ...composed.fallbackText ? { fallbackText: composed.fallbackText, provisional: composed.guard.provisional } : {} };
+        return { answer, decisions: gated.applied, log, guard, usage: total() };
+      }
     }
     if (attempt === 1) {
       const newest = [...args.view.pending].sort((a, b) => b.seq - a.seq)[0];
       const target = q ?? newest;
-      if (!target) return { answer: null, decisions: [], log, usage: total() };
-      return { answer: answerFor(target.id, rephraseText(replyModeFor("compact", config.reply.mode))), decisions: [], log, usage: total() };
+      if (!target) return { answer: null, decisions: [], log, guard, usage: total() };
+      const text2 = q && outcomeOnly?.text ? outcomeOnly.text : rephraseText(mode);
+      const fix = q && outcomeOnly?.text && outcomeOnly.fallbackText ? { fallbackText: outcomeOnly.fallbackText, provisional: outcomeOnly.guard.provisional } : {};
+      if (outcomeOnly?.guard.provisional) guard.provisional = outcomeOnly.guard.provisional;
+      return { answer: { ...answerFor(target.id, text2), ...fix }, decisions: [], log, guard, usage: total() };
     }
   }
 }
@@ -52667,6 +53401,10 @@ var hasLegacyFooter = (body, ids, authorIds) => isTrusted(ids, authorIds) && (ha
 var isInlineOrLegacyMarked = (body) => isInlineMarked(body) || hasReviewFooter(body) || hasReplyFooter(body);
 var hidden = (what) => config.review.inlineHide.includes(what);
 var forced = (ctx) => ctx.force === "clean" || ctx.force === "re-review";
+var noteUrls = (ctx, res) => {
+  noteResult(ctx, "answer", res.answerUrl ? { url: res.answerUrl } : void 0);
+  noteResult(ctx, "review", res.summaryRoot);
+};
 var SEVERITY_ORDER = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 var NO_CHANGE_PLAIN = "### Summary\nNo reviewable changes since the last review; the earlier review stands.";
 var QUIET_PLAIN = "### Summary\nNo new findings.";
@@ -52726,6 +53464,7 @@ var REGEN_TOTAL_CHARS = 12e4;
 var TARGET_MERGE_LABEL = "target branch merged in \xB7 not re-reviewed";
 var NO_CHANGES_LABEL = "no reviewable changes \xB7 not re-reviewed";
 var NOTHING_LABEL = "reviewed \xB7 nothing to report";
+var UNCONFIRMED_CLAIM = /* @__PURE__ */ new Set(["g1", "g2", "g3", "judge_unsure", "judge_missing"]);
 var lineString = (m) => m.line === void 0 ? void 0 : m.end !== void 0 && m.end > m.line ? `${m.line}-${m.end}` : String(m.line);
 function rangeString(lines) {
   const r = parseLineRange(lines);
@@ -52764,8 +53503,12 @@ var Engine = class {
   build;
   compact;
   cs;
+  history = { mode: "footer" };
+  renders = /* @__PURE__ */ new Map();
   claims = /* @__PURE__ */ new Map();
   claimLog = /* @__PURE__ */ new Map();
+  prDiff;
+  rawCandidates = [];
   record() {
     return this.rec;
   }
@@ -52773,21 +53516,44 @@ var Engine = class {
     return this.build ??= getBuildCommit();
   }
   priorFor(files) {
-    if (this.compact) return this.prior && this.cs ? priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files) : void 0;
+    if (this.compact) return this.prior && this.cs ? priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files, this.priorOpts()) : void 0;
     return this.priorBase ? buildPrior(this.priorBase, files) : void 0;
   }
   claimIdsFor(files) {
     if (!this.cs?.claimsOk || !this.prior) return [];
-    return priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files)?.ids ?? [];
+    const ids = priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files, this.priorOpts())?.ids ?? [];
+    if (ids.length > 0 && config.review.compactCrossFileFixes) this.rec.compact.cross_file_fixes = true;
+    return ids;
+  }
+  // Open rows listed for a bundle only because the setting widens its prior block.
+  outsideIdsFor(files) {
+    if (!config.review.compactCrossFileFixes || !this.cs || !this.prior) return [];
+    const own2 = new Set(priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files)?.ids ?? []);
+    return (priorBlock(this.cs.findings, this.s.state.n, this.cs.lastHead, files, this.priorOpts())?.ids ?? []).filter((id) => !own2.has(id));
+  }
+  priorOpts() {
+    return config.review.compactCrossFileFixes ? { allOpen: true } : void 0;
+  }
+  // A claim reaching outside its bundle is gated after all bundles, so G4 sees every bundle's re-reports.
+  reachesOutside(p, files) {
+    const cs = this.cs;
+    const row = cs.findings.find((f) => f.id === p.id);
+    const dm = parseDeltaMap(cs.deltaDiff);
+    if (row?.file && !files.includes(dm.get(row.file)?.newPath ?? row.file)) return true;
+    const evidence = p.evidence_file ? resolveEvidencePath(p.evidence_file, dm, splitDiffByFile(cs.deltaDiff)) : void 0;
+    return !!evidence && !files.includes(evidence);
   }
   confirmFor(input) {
-    if (!this.cs || !input.priorStatus) return void 0;
-    const fresh = input.priorStatus.filter((p) => p.status === "fixed" && !this.claimLog.has(p.id));
+    if (!this.cs) return void 0;
+    if (config.review.compactCrossFileFixes) this.rawCandidates.push(...input.candidates);
+    if (!input.priorStatus) return void 0;
+    const here = (p) => !config.review.compactCrossFileFixes || !input.files || !this.reachesOutside(p, input.files);
+    const fresh = input.priorStatus.filter((p) => p.status === "fixed" && !this.claimLog.has(p.id) && here(p));
     if (fresh.length > 0) this.gate(fresh, input.candidates, input.noChange === true);
     if (!config.judge.model) return void 0;
     const open = [...this.claims.entries()].filter(([, c]) => c.verdict === void 0 && (!input.files || input.files.includes(c.path)));
     if (open.length === 0) return void 0;
-    return { block: this.claimsBlock(open), ids: open.map(([id]) => id) };
+    return { block: this.claimsBlock(open), ids: open.map(([id]) => id), ...open.some(([, c]) => c.evidencePath) ? { crossFile: true } : {} };
   }
   noteConfirmations(ids, entries) {
     for (const id of ids) {
@@ -52799,6 +53565,7 @@ var Engine = class {
     return this.priorBase && this.s ? buildOpenList(this.priorBase, this.s.head12, files) : void 0;
   }
   async step(state, ctx, deps) {
+    if (ctx.filteredDiff) this.prDiff = ctx.filteredDiff;
     if (this.finished) return deps.transition(state, ctx);
     if (!this.s && state !== 5 /* CHECK_PREVIOUS_REVIEWS */) return deps.transition(state, ctx);
     switch (state) {
@@ -53197,7 +53964,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       skipDirected: config.reply.skipDirectedElsewhere,
       mentionOnly: mode === "mention",
       syntax: this.mentionSyntax(),
-      ...cs ? { summaryRun: (view) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, isAgent: (id) => {
+      ...cs ? { summaryRun: (view) => runCompactSummaryReplies({ ...call, view, findings: cs.findings, review: ctx.reviewNumber, changed: new Set(cs.findings.filter((f) => cs.loadedStatus.get(f.id) !== f.status).map((f) => f.id)), isAgent: (id) => {
         const c = view.comments.find((x) => x.id === id);
         return !!c && isTrusted(s.identity.ids, c.authorIds);
       } }) } : {},
@@ -53214,6 +53981,8 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       const answer = plan.answers.find((a) => a.target === "summary");
       cs.decisions = answer && plan.decisions?.length ? { through: answer.through, applied: plan.decisions } : void 0;
       this.rec.compact.decisions = plan.decisionLog ?? [];
+      const g = plan.guard;
+      if (g && (g.stripped.length > 0 || g.outcome.length > 0 || g.state_ids.length > 0 || g.provisional?.length)) this.rec.compact.reply_guard = g;
     }
     this.rec.answers.threads = plan.threads;
     this.rec.answers.deferred_cap = plan.deferredCap;
@@ -53233,7 +54002,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
   async write(ctx, deps, parts) {
     const s = this.s;
     try {
-      return await writeInline({
+      const res = await writeInline({
         adapter: this.adapter,
         prId: ctx.prId,
         head: s.head,
@@ -53246,8 +54015,12 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
         answerMeta: { model: this.compact || hidden("model") ? void 0 : config.reply.model || config.anthropic.model, build: this.buildId() },
         ...parts
       });
+      if (res.summaryRoot && this.rec.compact) this.rec.compact.summary_url = res.summaryRoot.url;
+      noteUrls(ctx, res);
+      return res;
     } catch (err) {
       if (err instanceof InlineWriteError) {
+        noteUrls(ctx, err.result);
         this.noteWrite(err.result, parts.mode === "replies");
         this.rec.outcome = err.result.outcome;
         this.finished = true;
@@ -53267,6 +54040,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     r.answers.limit_notes = res.notesPosted;
     if (res.headMovedAt) r.head_moved_at = res.headMovedAt;
     if (!keepCompleted) r.completed = res.headRecorded;
+    if (res.answerCorrected && r.compact) r.compact.answer_corrected = res.answerCorrected;
     const decided = this.cs?.decisions;
     if (decided && !res.postedAnswers?.some((p) => p.through === decided.through)) {
       r.compact.decisions = r.compact.decisions.map((d) => d.accepted ? { ...d, accepted: false, reason: "not_posted" } : d);
@@ -53328,11 +54102,14 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     return 22 /* DONE */;
   }
   async loadCompact(ctx, deps, a) {
-    const { identity, reg, threads, sel, head, head12 } = a;
+    const { identity, reg, sel, head, head12 } = a;
     this.compact = true;
+    this.history = historyMode(this.adapter);
     this.rec.view = "compact";
     const rec = this.rec.compact = emptyCompact();
     const found = sel.kind === "found" ? sel : void 0;
+    const threads = found ? a.threads.map((t) => t.root.id === found.comment.id ? dropEvents(t, (ids) => isTrusted(identity.ids, ids)) : t) : a.threads;
+    if (found) rec.summary_url = found.comment.url;
     const valid = !!found && found.check === "valid" && !!found.state;
     const salvaged = !!found && !valid;
     if (salvaged) {
@@ -53346,7 +54123,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     const lastHead = state.commits[state.commits.length - 1] ?? head12;
     for (const f of parsed.findings) if (f.file && !f.base && !f.baseUnknown) f.base = lastHead;
     const afterNotice = !!found && isNoticeSummary(body);
-    const completed = afterNotice ? parseCompactHistory(body).filter((l) => !l.endsWith(` \xB7 ${NOTICE_HISTORY_TEXT}`)).length : state.n;
+    const completed = afterNotice ? parseCompletedLine(body) ?? parseCompactHistory(body).filter((l) => !l.endsWith(` \xB7 ${NOTICE_HISTORY_TEXT}`)).length : state.n;
     const summaryRootId = found?.comment.id;
     const fold = foldRecorded(parsed.findings, summaryAnswers(threads, summaryRootId, identity.ids), parsed.ledger.seen, completed);
     parsed.ledger.seen = fold.seen;
@@ -53364,12 +54141,13 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       afterNotice,
       completed
     };
-    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor("compact", config.reply.mode), parsed.findings.length > 0)), deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? "all" : "none", fixRejected: 0, ...config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {} };
+    this.cs = { findings: parsed.findings, ledger: parsed.ledger, salvaged, claimsOk: false, folded: fold.applied, helpStale: valid && (parsed.version === 1 || helpIsStale(body, replyModeFor("compact", config.reply.mode), parsed.findings.length > 0)), deltaDiff: "", deltaBase: state.commits[state.commits.length - 1] ?? "", lastHead, version: parsed.version, defaultBase: parsed.defaultBase ?? lastHead, retired: parsed.retired, untracked: Math.max(0, parsed.hidden - parsed.parked.length), untrackedRun: 0, delta: false, carry: valid && !found.inherited && config.judge.suggestedFixes ? "all" : "none", fixRejected: 0, loadedStatus: new Map(parsed.findings.map((f) => [f.id, f.status])), ...config.review.compactSummary && valid && !afterNotice ? { summary: parseSummaryLine(body) } : {} };
     if (this.cs.carry === "none") for (const f of parsed.findings) delete f.fix;
     this.openAnchors = parsed.findings.filter((f) => isOpen(f) && f.file).map((f) => ({ file: f.file, ...f.lines ? { lines: f.lines } : {} }));
     rec.rows = { open: parsed.findings.filter(isOpen).length, fixed: parsed.findings.filter(isClosed).length, ignored: parsed.findings.filter((f) => f.status === "ignored").length };
     console.log(`  Compact summary ${this.rec.summary_check}, ${parsed.findings.length} finding(s), review ${state.n} completed`);
     this.warnCompact(identity);
+    if (this.history.mode === "events" && this.s.history.length > 0) console.log(`  Review history: ${this.s.history.length} footer line(s) dropped (COMPACT_HISTORY=events)`);
     if (ctx.dryRun && replyModeFor("compact", config.reply.mode) === "mention") {
       const ids = new Set(identity.ids);
       const names = new Set(identity.names);
@@ -53424,31 +54202,33 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
   gate(claims, candidates, noChange) {
     const cs = this.cs;
     const rows = new Map(cs.findings.map((f) => [f.id, f]));
-    const results = cs.claimsOk && !noChange ? gateClaims({ claims, rows, deltaDiff: cs.deltaDiff, deltaBase: cs.deltaBase, candidates }) : claims.map((c) => ({ id: c.id, reason: "g1", evidence: c.evidence }));
+    const results = cs.claimsOk && !noChange ? gateClaims({ claims, rows, deltaDiff: cs.deltaDiff, deltaBase: cs.deltaBase, candidates, prDiff: this.prDiff ?? "" }) : claims.map((c) => ({ id: c.id, reason: "g1", evidence: c.evidence, ...c.evidence_file?.trim() ? { evidenceFile: c.evidence_file.trim().slice(0, 200) } : {} }));
     for (const r of results) {
-      this.claimLog.set(r.id, { accepted: false, reason: r.reason });
-      if (r.reason === "ok") this.claims.set(r.id, { row: rows.get(r.id), evidence: r.evidence, section: r.section, path: r.file });
+      this.claimLog.set(r.id, { accepted: false, reason: r.reason, ...r.evidenceFile ? { evidence_file: r.evidenceFile } : {}, ...r.detail ? { detail: r.detail } : {} });
+      if (r.evidenceFile && r.evidenceFile !== rows.get(r.id)?.file) console.log(`  Fixed claim ${r.id}: evidence in another file (${r.evidenceFile}) - ${r.reason}${r.detail ? ` (${r.detail})` : ""}`);
+      if (r.reason === "ok") this.claims.set(r.id, { row: rows.get(r.id), evidence: r.evidence, section: r.section, path: r.file, ...r.evidenceFile ? { evidenceFile: r.evidenceFile } : {}, ...r.evidenceSection !== void 0 ? { evidencePath: r.evidenceFile, evidenceSection: r.evidenceSection, ...r.rowContext ? { rowContext: r.rowContext } : {} } : {} });
     }
   }
   claimsBlock(entries) {
-    return confirmBlock(entries.map(([, c]) => ({ row: c.row, evidence: c.evidence, section: c.section, base: this.cs.deltaBase })));
+    return confirmBlock(entries.map(([, c]) => ({ row: c.row, evidence: c.evidence, section: c.section, base: this.cs.deltaBase, ...c.evidencePath ? { evidenceFile: c.evidencePath, evidenceSection: c.evidenceSection, ...c.rowContext ? { rowContext: c.rowContext } : {} } : {} })));
   }
   // The reviewer proposes, the gates and the judge confirm: a claim nobody judged yet gets one call of its own.
   async resolveClaims(ctx, n) {
     const cs = this.cs;
     const rec = this.rec.compact;
     if (ctx.priorStatus && cs.claimsOk) {
-      const fresh = ctx.priorStatus.filter((p) => p.status === "fixed" && !this.claimLog.has(p.id));
-      const reported = [...ctx.reviewObject?.findings ?? [], ...ctx.breadthFindings ?? [], ...ctx.secondLookFindings ?? [], ...(ctx.lensRuns ?? []).flatMap((r) => r.findings)];
+      const fresh = ctx.priorStatus.filter((p, i, all3) => p.status === "fixed" && !this.claimLog.has(p.id) && all3.findIndex((q) => q.id === p.id && q.status === "fixed") === i);
+      const reported = [...this.rawCandidates, ...ctx.reviewObject?.findings ?? [], ...ctx.breadthFindings ?? [], ...ctx.secondLookFindings ?? [], ...(ctx.lensRuns ?? []).flatMap((r) => r.findings)];
       if (fresh.length > 0) this.gate(fresh, reported, ctx.reviewObject?.no_change === true);
     }
     const pending = [...this.claims.entries()].filter(([, c]) => c.verdict === void 0);
     if (pending.length > 0 && config.judge.model) {
       const model = config.judge.model;
       const sections2 = splitDiffByFile(ctx.filteredDiff ?? "");
-      const diff = [...new Set(pending.map(([, c]) => c.path))].map((p) => sections2.get(p) ?? "").join("");
+      const diff = [...new Set(pending.flatMap(([, c]) => c.evidencePath ? [c.path, c.evidencePath] : [c.path]))].map((p) => sections2.get(p) ?? "").join("");
+      const crossFile = pending.some(([, c]) => c.evidencePath);
       try {
-        const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: this.claimsBlock(pending), ids: pending.map(([id]) => id) }, config.review.lineNumbers);
+        const r = await runFixConfirm(config.llmApiKey, model, config.judge.maxRetries, config.anthropic.maxTokens, config.judge.effort, diff, { block: this.claimsBlock(pending), ids: pending.map(([id]) => id), ...crossFile ? { crossFile: true } : {} }, config.review.lineNumbers);
         addUsage(ctx, r.usage);
         (ctx.remainderRequests ??= []).push({ usage: r.usage, model });
         for (const [id, c] of pending) c.verdict = r.confirmations.find((e) => e.id === id)?.verdict ?? "missing";
@@ -53471,9 +54251,11 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     }
     for (const [id, c] of this.claims) {
       const ok = c.verdict === "confirmed";
-      this.claimLog.set(id, { accepted: ok, reason: ok ? "ok" : c.verdict === "not_fixed" ? "judge_not_fixed" : c.verdict === "unsure" ? "judge_unsure" : "judge_missing" });
+      this.claimLog.set(id, { accepted: ok, reason: ok ? "ok" : c.verdict === "not_fixed" ? "judge_not_fixed" : c.verdict === "unsure" ? "judge_unsure" : "judge_missing", ...c.evidenceFile ? { evidence_file: c.evidenceFile } : {} });
       if (ok && isOpen(c.row)) {
-        Object.assign(c.row, { status: "fixed", closed: n, evidence: gutterless(c.evidence) });
+        const named = c.evidencePath ? `${c.evidencePath.split("/").pop()}: ` : "";
+        Object.assign(c.row, { status: "fixed", closed: n, evidence: `${named}${gutterless(c.evidence)}` });
+        if (c.evidencePath) console.log(`  ${id} closed as fixed by a change in ${c.evidencePath.split("/").pop()}`);
       }
     }
     rec.fixed_claims = [...this.claimLog].map(([id, v]) => ({ id, ...v }));
@@ -53616,7 +54398,16 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
     this.rec.raised_over_resolved = finds.filter((f) => newIds.has(f.id) && f.was).length;
     const replies = await this.replyPlan(ctx, mapper);
     const touchedByDelta = cs.carry === "delta" ? parseDeltaMap(cs.deltaDiff) : void 0;
-    const lostFix = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter((f) => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map((f) => f.id) : [];
+    const lostAll = touchedByDelta ? finds.filter(isOpen).sort(byRank).slice(0, OPEN_CAP).filter((f) => !f.fix && f.file && hadFix.has(f.id) && touchedByDelta.has(f.file) && !newIds.has(f.id) && !reopened.has(f.id)).map((f) => f.id) : [];
+    const unconfirmed = lostAll.filter((id) => {
+      const c = this.claimLog.get(id);
+      return !!c && !c.accepted && UNCONFIRMED_CLAIM.has(c.reason);
+    });
+    const lostFix = lostAll.filter((id) => !unconfirmed.includes(id));
+    if (unconfirmed.length > 0) {
+      rec.regen_skipped = unconfirmed;
+      console.log(`  Fix regeneration skipped for ${unconfirmed.join(", ")}: reported fixed but not confirmed`);
+    }
     for (const f of finds) {
       if (!f.file || !f.base || f.base === s.head12 || f.status === "removed" || newIds.has(f.id) || reopened.has(f.id)) continue;
       const m = await mapper.map(f.file, f.lines, f.base);
@@ -53627,6 +54418,7 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       else delete f.lines;
     }
     if (config.judge.suggestedFixes && lostFix.length > 0) await this.regenFixes(ctx, lostFix);
+    this.renders.clear();
     const res = await this.write(ctx, deps, {
       mode: "review",
       nextN: s.state.n + 1,
@@ -53636,7 +54428,55 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       notes: replies.notes,
       buildSummary: (roots, state, created) => this.renderCompact(ctx, roots, state, { newIds, src, created })
     });
+    await this.publishHistory(ctx, res);
     return this.settle(ctx, res);
+  }
+  async publishHistory(ctx, res) {
+    const rec = this.rec.compact;
+    if (this.history.mode !== "events") {
+      if (this.history.unsupported) rec.history_event = { mode: "footer", status: "unsupported" };
+      return;
+    }
+    const s = this.s;
+    const target = config.vcsProvider === "azure" ? "timeline" : "summary_reply";
+    const base = { mode: "events", target };
+    try {
+      if (!ctx.dryRun && (!res.summaryRoot || res.summary === "not_written" || !["written", "write_uncertain"].includes(res.outcome))) {
+        rec.history_event = { ...base, status: "not_written" };
+        return;
+      }
+      const sel = s.reg.summary;
+      const summary = ctx.dryRun ? sel.kind === "found" ? { rootId: sel.comment.id, url: sel.comment.url } : { rootId: "", url: "(new summary)" } : { rootId: res.summaryRoot.id, url: res.summaryRoot.url };
+      const meta = ctx.dryRun ? [...this.renders.values()].pop() : this.renders.get(res.summaryRoot.body);
+      if (!meta) {
+        console.warn("  History event not posted: no render matches the written summary");
+        rec.history_event = { ...base, status: "failed", reason: "error" };
+        return;
+      }
+      const event = { n: meta.n, head: s.head, parts: wordCut(oneLine(meta.parts), 200), summary };
+      try {
+        const r = await this.adapter.postReviewEvent(ctx.prId, event, { isAgent: (ids) => isTrusted(s.identity.ids, ids), dryRun: ctx.dryRun });
+        const where3 = target === "timeline" ? "timeline thread" : "reply";
+        if (r.status !== "dry_run") console.log(`  History event: review ${event.n} ${r.status === "posted" ? "posted as" : "already posted as"} ${where3} ${r.id}`);
+        rec.history_event = { ...base, status: r.status, n: event.n, ...r.id ? { id: r.id } : {} };
+      } catch (err) {
+        const status = err?.response?.status;
+        const transport = !!err?.isAxiosError || err?.code !== void 0;
+        if (err instanceof ReviewEventLookupError) {
+          console.warn(`  History event for review ${event.n} not posted: lookup failed (${err.message})`);
+          rec.history_event = { ...base, status: "failed", n: event.n, reason: "lookup" };
+        } else if (status !== void 0 && status >= 400 && status < 500) {
+          console.warn(`  History event for review ${event.n} not posted: refused (${status})`);
+          rec.history_event = { ...base, status: "failed", n: event.n, reason: "refused" };
+        } else if (status !== void 0 || transport) {
+          console.warn(`  History event for review ${event.n} outcome unknown, not resent`);
+          rec.history_event = { ...base, status: "uncertain", n: event.n };
+        } else throw err;
+      }
+    } catch (err) {
+      console.warn(`  History event failed (${err?.message})`);
+      rec.history_event = { ...base, status: "failed", reason: "error" };
+    }
   }
   renderCompact(ctx, roots, state, o) {
     const s = this.s;
@@ -53685,8 +54525,11 @@ ${CONTENT_FILTER_NOTICE_TEXT}`,
       ...o.refresh ? { refresh: true } : {},
       help: helpMode === "off" ? false : helpMode,
       ...config.judge.suggestedFixes ? { fixes: true } : {},
-      ...summary ? { summary } : {}
+      ...summary ? { summary } : {},
+      ...this.history.mode === "events" ? { events: true } : {},
+      completed: s.completed
     });
+    if (composed.event && !o.refresh) this.renders.set(composed.body, composed.event);
     if (composed.summary) rec.summary = true;
     else delete rec.summary;
     if (composed.fixes) rec.fixes = { ...composed.fixes, rejected: cs.fixRejected };
@@ -54475,7 +55318,7 @@ async function transition(state, ctx) {
             console.log(decline);
           } else {
             try {
-              await ctx.adapter.postReply(ctx.prId, ctx.replies[ctx.replies.length - 1].parentId, decline);
+              noteResult(ctx, "answer", await ctx.adapter.postReply(ctx.prId, ctx.replies[ctx.replies.length - 1].parentId, decline));
               answered = true;
             } catch (postErr) {
               console.warn(`  Decline reply not posted (${errorText(postErr)})`);
@@ -54508,7 +55351,7 @@ async function transition(state, ctx) {
         console.log("\n=== End of reply ===\n");
       } else {
         const targetParentId = ctx.replies[ctx.replies.length - 1].parentId;
-        await ctx.adapter.postReply(ctx.prId, targetParentId, replyBody);
+        noteResult(ctx, "answer", await ctx.adapter.postReply(ctx.prId, targetParentId, replyBody));
         console.log("Done. Reply posted to PR.\n");
       }
       ctx.action = "REPLY";
@@ -54613,14 +55456,15 @@ Report at most ${config.review.maxFindings} findings, prioritized by severity an
 If this PR spans multiple independent themes that could each be a separate, independently-reviewable PR, populate the \`can_be_split\` array \u2014 one entry per theme. If the PR is cohesive, leave it empty.`;
       }
       const claimIds = ctx.inline?.claimIdsFor?.() ?? [];
-      if (claimIds.length > 0) content += PRIOR_STATUS_ADDON;
+      const crossFile = config.review.compactCrossFileFixes;
+      if (claimIds.length > 0) content += priorStatusAddon(crossFile);
       const reviewPrompt = { ...ctx.prompt, content };
       const recommend = config.lenses.recommend && ctx.reviewNumber === 1;
       const recommendTail = recommend ? [true] : [];
       if (config.review.promptCache) ctx.promptCache = planPromptCache(ctx);
       if (ctx.promptCache && config.review.cachedPassEffort) ctx.promptCache.pass_effort = planPassEffort(ctx.promptCache);
       const cache = ctx.promptCache?.reviewer_marked ? { schema: sharedOutputSchema({ lensRecommendation: recommend, alsoAffects: hiBench(ctx), scenario: !!config.review.highImpact, firstPassSites: fpSites(ctx) }), ...ctx.promptCache.session_id ? { sessionId: ctx.promptCache.session_id } : {} } : void 0;
-      const reviewTail = ctx.inline?.prior ? claimIds.length > 0 ? [recommend, cache, ctx.inline.prior, claimIds] : [recommend, cache, ctx.inline.prior] : cache ? [recommend, cache] : recommendTail;
+      const reviewTail = ctx.inline?.prior ? claimIds.length > 0 ? crossFile ? [recommend, cache, ctx.inline.prior, claimIds, true] : [recommend, cache, ctx.inline.prior, claimIds] : [recommend, cache, ctx.inline.prior] : cache ? [recommend, cache] : recommendTail;
       const call = () => runReview(
         config.llmApiKey,
         config.anthropic.model,
@@ -55343,7 +56187,7 @@ ${renderBlocks(sectionBlocks)}` : "";
           }
         }
         console.log("Posting review comment...");
-        await ctx.adapter.postComment(ctx.prId, comment);
+        noteResult(ctx, "review", await ctx.adapter.postComment(ctx.prId, comment));
         markSectionsPosted(ctx);
         markHeadChecked(ctx);
         console.log("Done. Review posted to PR.\n");
@@ -55372,7 +56216,7 @@ ${renderBlocks(sectionBlocks)}` : "";
           return 21 /* SKIP */;
         }
       }
-      await ctx.adapter.postComment(ctx.prId, comment);
+      noteResult(ctx, "review", await ctx.adapter.postComment(ctx.prId, comment));
       markHeadChecked(ctx);
       console.log("  Content-filter notice posted.");
       return 21 /* SKIP */;
@@ -55569,6 +56413,9 @@ var CONFIG_LABELS = {
   J_TGAP: flag((on) => {
     config.judge.policy.keepTestGaps = on;
   }),
+  J_CONS: flag((on) => {
+    config.judge.policy.consistency = on;
+  }),
   J_CTX: flag((on) => {
     config.judge.fileContext = on;
   }),
@@ -55654,7 +56501,7 @@ function applyBenchmarkConfig(env) {
   config.review.splitCheck = false;
   config.reply.mode = void 0;
   applyConfigLabels(env);
-  console.log(`Benchmark settings: model=${config.anthropic.model} effort=${config.review.effort || "default"} judge_model=${config.judge.model || "off"} judge_effort=${config.judge.effort || "default"} nits=${bit(config.review.enableNitpicks)} j_minor=${bit(config.judge.policy.keepMinor)} j_unver=${bit(config.judge.policy.keepUnverified)} j_ctx=${bit(config.judge.fileContext)} lnum=${bit(config.review.lineNumbers)} breadth=${bit(config.breadth.enabled)} b_files=${config.breadth.minFiles} b_untch=${config.breadth.minUntouched} second_look=${bit(config.review.secondLook)} j_quality=${bit(config.judge.quality)} sl_breadth=${bit(config.review.secondLookBreadthTargets)} j_shown_anchor=${bit(config.judge.shownAnchors)} b_priority=${bit(config.breadth.priorityTargets)} sfx=${bit(config.judge.suggestedFixes)} j_proposal=${bit(config.judge.proposals)}${activeLenses(config.lenses).length ? ` lenses=${config.lenses.list}` : ""}${config.lenses.recommend ? " lens_rec=1" : ""}${config.judge.policy.keepTestGaps ? " j_tgap=1" : ""}${config.benchmarkCounterpartRows ? " xrows=1" : ""}${config.review.highImpact ? " hi=1" : ""}${config.review.firstPassSites ? " fp_sites=1" : ""}${config.anthropic.extraPassMaxTokens ? ` xp_max=${config.anthropic.extraPassMaxTokens}` : ""}${config.breadth.passDeadline ? " pass_deadline=1" : ""}${config.diffExcludePatterns.join(",") === DX_PATTERNS.join(",") ? " dx=1" : ""}${config.review.promptCache ? " cache=1" : ""}${config.review.cachedPassEffort ? ` c_effort=${config.review.cachedPassEffort}` : ""}`);
+  console.log(`Benchmark settings: model=${config.anthropic.model} effort=${config.review.effort || "default"} judge_model=${config.judge.model || "off"} judge_effort=${config.judge.effort || "default"} nits=${bit(config.review.enableNitpicks)} j_minor=${bit(config.judge.policy.keepMinor)} j_unver=${bit(config.judge.policy.keepUnverified)} j_ctx=${bit(config.judge.fileContext)} lnum=${bit(config.review.lineNumbers)} breadth=${bit(config.breadth.enabled)} b_files=${config.breadth.minFiles} b_untch=${config.breadth.minUntouched} second_look=${bit(config.review.secondLook)} j_quality=${bit(config.judge.quality)} sl_breadth=${bit(config.review.secondLookBreadthTargets)} j_shown_anchor=${bit(config.judge.shownAnchors)} b_priority=${bit(config.breadth.priorityTargets)} sfx=${bit(config.judge.suggestedFixes)} j_proposal=${bit(config.judge.proposals)}${activeLenses(config.lenses).length ? ` lenses=${config.lenses.list}` : ""}${config.lenses.recommend ? " lens_rec=1" : ""}${config.judge.policy.keepTestGaps ? " j_tgap=1" : ""}${config.judge.policy.consistency ? " j_cons=1" : ""}${config.benchmarkCounterpartRows ? " xrows=1" : ""}${config.review.highImpact ? " hi=1" : ""}${config.review.firstPassSites ? " fp_sites=1" : ""}${config.anthropic.extraPassMaxTokens ? ` xp_max=${config.anthropic.extraPassMaxTokens}` : ""}${config.breadth.passDeadline ? " pass_deadline=1" : ""}${config.diffExcludePatterns.join(",") === DX_PATTERNS.join(",") ? " dx=1" : ""}${config.review.promptCache ? " cache=1" : ""}${config.review.cachedPassEffort ? ` c_effort=${config.review.cachedPassEffort}` : ""}`);
   if (config.review.cachedPassEffort && !config.review.promptCache) console.warn("  C_EFFORT is set but CACHE=0 - no pass shares the cache, so it has no effect.");
   if (config.judge.proposals && !config.judge.model) console.warn("  J_PROPOSAL=1 but the judge is off - no proposals will be produced.");
   if (config.review.enableNitpicks && !config.judge.policy.keepMinor) {
