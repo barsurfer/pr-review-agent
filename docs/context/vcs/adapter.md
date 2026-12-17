@@ -24,7 +24,7 @@ interface VCSAdapter {
 
   // Comment replies
   getRepliesToReviewComments(prId: string, reviewCommentIds: string[], includeAnswered?: boolean): Promise<ReplyResult>  // ReplyResult = { replies: CommentReply[]; agentReplyCount: number }
-  postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void>  // same; Bitbucket links.html.href (id-built fallback), Azure thread link from the POST id or the parent thread, GitHub html_url; no url when the response lacks one
+  postReply(prId: string, parentId: string, body: string): Promise<{ url: string } | void>  // same; Bitbucket links.html.href (id-built fallback), Azure thread link from the parent thread id, GitHub html_url; no url when the response lacks one
   filterAddressedToAgent?(replies: CommentReply[], agentIds: ReadonlySet<string>): Promise<CommentReply[]>  // optional capability — Bitbucket only
 
   // Commit diff (for delta diff pre-check)

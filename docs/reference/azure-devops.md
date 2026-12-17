@@ -199,19 +199,20 @@ which matches the pipeline variable `System.PullRequest.SourceCommitId`. Never c
 
 ### Linking a PR status to the result
 
-A CI job can post its own PR status after the run and point it at what the agent posted. The agent posts no statuses. Use `result_url` from this run's record, else the run URL, and post `succeeded` only, never `failed` or `pending`; do not back a required Status policy with it. Illustrative, untested:
+A CI job can post its own PR status after the run and point it at what the agent posted. The agent posts no statuses. Use `result_url` from this run's record, else the compact `summary_url`, else the run URL, and post `succeeded` only, never `failed` or `pending`; do not back a required Status policy with it. The state is always `succeeded`, so put the outcome (`action`) in the description. Illustrative, untested:
 
 ```sh
 STATUS_URL=$(jq -r 'select(.action != "ERROR") | .result_url // .inline.compact.summary_url // empty' "$USAGE_RECORD_FILE" 2>/dev/null)
 STATUS_URL=${STATUS_URL:-$BUILD_URL}
+ACTION=$(jq -r '.action // "ERROR"' "$USAGE_RECORD_FILE" 2>/dev/null || echo ERROR)
 curl -s -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H 'Content-Type: application/json' \
-  -d "{\"state\":\"succeeded\",\"description\":\"AI review\",\"context\":{\"name\":\"ai-review\",\"genre\":\"ci\"},\"targetUrl\":\"$STATUS_URL\"}" \
+  -d "{\"state\":\"succeeded\",\"description\":\"AI review: $ACTION\",\"context\":{\"name\":\"ai-review\",\"genre\":\"ci\"},\"targetUrl\":\"$STATUS_URL\"}" \
   "https://dev.azure.com/<org>/<project>/_apis/git/repositories/<repo>/pullRequests/<id>/statuses?api-version=7.1"
 ```
 
 The pipeline's `System.AccessToken` authenticates the call, as for the agent (map it to `SYSTEM_ACCESSTOKEN` in the step `env:`); a PAT also works, sent as basic auth (`-u ":$PAT"`).
 
-The thread link `?discussionId=<thread>` is the form Azure's own service-hook payloads use; that it scrolls to the thread in the current UI is unverified, and an answer links to its thread, not to the comment.
+The thread link `?discussionId=<thread>` is the form Azure's own service-hook payloads use and opens the thread in the PR; an answer links to its thread, not to the comment.
 
 ### Repo-specific prompt in CI
 `--prompt` takes a *local* path and the pipeline only downloads the agent bundle (not the
