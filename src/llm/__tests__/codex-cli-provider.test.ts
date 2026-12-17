@@ -160,7 +160,7 @@ describe('CodexCliProvider', () => {
     expect(call.command).toBe('/opt/codex')
     const emptyDir = call.args[call.args.indexOf('-C') + 1]
     expect(call.args).toEqual([
-      'exec', '-s', 'read-only', '--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
+      'exec', '-s', 'read-only', '--ignore-user-config', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'features.apps=false',
       '-C', emptyDir, '-m', 'gpt-test', '--output-schema', expect.any(String), '-c', 'model_reasoning_effort=high', '--ephemeral', '--json', '-o', call.outFile, '--skip-git-repo-check', '-',
     ])
     expect(call.options.cwd).toBe(emptyDir)
