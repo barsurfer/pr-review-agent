@@ -43,6 +43,7 @@ export class BitbucketAdapter implements VCSAdapter {
   private readonly foundFileClient: AxiosInstance
   // Own small budgets, so the optional target-merge check never spends the retry budget of required calls or of the instructions lookup.
   private readonly mergeCheckClient: AxiosInstance
+  private readonly sinceFoundClient: AxiosInstance
   private readonly mergeCheckRedirectClient: Pick<AxiosInstance, 'get'>
   private readonly identityClient: AxiosInstance
   private readonly workspace: string
@@ -66,6 +67,7 @@ export class BitbucketAdapter implements VCSAdapter {
     this.foundFileClient = clients.foundFile
     this.redirectClient = clients.redirect!
     this.mergeCheckClient = clients.mergeCheck
+    this.sinceFoundClient = clients.sinceFound
     this.identityClient = clients.identity
     this.mergeCheckRedirectClient = clients.mergeCheckRedirect!
   }
@@ -146,8 +148,16 @@ export class BitbucketAdapter implements VCSAdapter {
   }
 
   async getFileContent(filePath: string, ref: string): Promise<string> {
+    return this.readFile(this.client, filePath, ref)
+  }
+
+  async getFileContentOptional(filePath: string, ref: string): Promise<string> {
+    return this.readFile(this.sinceFoundClient, filePath, ref)
+  }
+
+  private async readFile(client: AxiosInstance, filePath: string, ref: string): Promise<string> {
     const repoSlug = this.getRepoSlug()
-    const { data } = await this.client.get(
+    const { data } = await client.get(
       `/repositories/${this.workspace}/${repoSlug}/src/${ref}/${filePath}`,
       { responseType: 'text' }
     )
@@ -473,6 +483,19 @@ export class BitbucketAdapter implements VCSAdapter {
     const repoSlug = this.getRepoSlug()
     const { data } = await this.mergeCheckClient.get(`/repositories/${this.workspace}/${repoSlug}/commit/${commit}`)
     return (data.parents ?? []).map((p: { hash: string }) => String(p.hash))
+  }
+
+  // The merge base of an ancestor is the ancestor itself; any other hash means the prefix is not reachable from head.
+  async ancestorCommit(prefix: string, head: string): Promise<string | null> {
+    const repoSlug = this.getRepoSlug()
+    try {
+      const { data } = await this.sinceFoundClient.get(`/repositories/${this.workspace}/${repoSlug}/merge-base/${prefix}..${head}`)
+      const hash = typeof data?.hash === 'string' ? data.hash : ''
+      return hash.startsWith(prefix) ? hash : null
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) return null
+      throw err
+    }
   }
 
   // repo slug is passed in at call sites via CLI — store it after construction

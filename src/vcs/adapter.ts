@@ -84,6 +84,10 @@ export interface VCSAdapter {
   getPrDiffAt?(sourceCommit: string, targetCommit: string): Promise<string>
   /** A commit's parents, first parent first; without it a quiet re-review after a target merge still posts its confirmation. */
   getCommitParents?(commit: string): Promise<string[]>
+  /** The full id of a commit (given by prefix) that is an ancestor of head, null when it is not; throws on transport errors. */
+  ancestorCommit?(prefix: string, head: string): Promise<string | null>
+  /** getFileContent on a bounded retry budget, for optional reads that must not starve required calls. */
+  getFileContentOptional?(filePath: string, ref: string): Promise<string>
   listMarkedThreads?: CompactCapableAdapter["listMarkedThreads"]
   postInlineComment?: InlineCapableAdapter["postInlineComment"]
   postTopLevelComment?: CompactCapableAdapter["postTopLevelComment"]

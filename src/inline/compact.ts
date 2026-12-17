@@ -10,7 +10,7 @@ import { isClosed, isOpen, parseRecorded, type Finding } from './compact-rows.js
 import type { Severity, ThreadEntry } from './types.js'
 
 export const MAX_PRIOR_ROWS = 40
-const NEAR_FIX = 3
+export const NEAR_FIX = 3
 const MIN_EVIDENCE = 12
 const RANK: Record<Severity, number> = { HIGH: 2, MEDIUM: 1, LOW: 0 }
 
@@ -19,8 +19,8 @@ export const entryOf = (f: Finding): ThreadEntry => ({
   openedAt: f.base ?? '', rootId: '', url: '', resolved: f.status === 'ignored', humanComments: 0, compact: true as const, ...(f.title === undefined ? { titleless: true as const } : {}),
 })
 
-const where = (f: Finding): string => (f.file ? `${flatPath(f.file)}${f.lines ? `:${f.lines}` : ''} · ` : '')
-const oneLine = (t: string): string => t.replace(/\s+/g, ' ').trim()
+export const where = (f: Finding): string => (f.file ? `${flatPath(f.file)}${f.lines ? `:${f.lines}` : ''} · ` : '')
+export const oneLine = (t: string): string => t.replace(/\s+/g, ' ').trim()
 
 // Rows without a title carry too little to be shown to the model, so only titled findings are listed.
 export function priorBlock(findings: readonly Finding[], n: number, commit: string, files?: readonly string[], opts?: { allOpen?: boolean }): { block: string; ids: string[] } | undefined {
@@ -80,9 +80,9 @@ export function summaryAnswers(threads: readonly MarkedThread[], summaryRootId: 
 
 export const gutterless = (t: string): string => t.replace(/^\s*\d*\s?/, '').replace(/^[+-]/, '').replace(/\s+/g, ' ').trim()
 
-interface DeltaLine { sign: '+' | '-'; no: number; text: string }
+export interface DeltaLine { sign: '+' | '-'; no: number; text: string }
 
-function deltaLines(section: string): DeltaLine[] {
+export function deltaLines(section: string): DeltaLine[] {
   const out: DeltaLine[] = []
   let o = 0
   let n = 0
@@ -298,9 +298,29 @@ export function gateClaims(input: GateInput): GateResult[] {
   })
 }
 
-const CONTEXT_PAD = 8
-const CONTEXT_MAX_LINES = 40
-const CONTEXT_MAX_CHARS = 4000
+// Eligible only when the delta rejected the claim for want of its quote, which an earlier push can explain.
+export function notInDelta(claim: { evidence: string; evidence_file?: string }, row: Finding | undefined, deltaDiff: string, deltaBase: string, prDiff?: string): { cross: boolean } | undefined {
+  if (!row || !isOpen(row) || !row.file || !parseLineRange(row.lines) || row.base !== deltaBase) return undefined
+  const quote = gutterless(claim.evidence)
+  if (quote.length < MIN_EVIDENCE) return undefined
+  const dm = parseDeltaMap(deltaDiff)
+  const sections = splitDiffByFile(deltaDiff)
+  const changed = (path: string): boolean => { const s = sections.get(path); return s !== undefined && deltaLines(s).some(l => l.text === quote) }
+  const rowPath = dm.get(row.file)?.newPath ?? row.file
+  const raw = claim.evidence_file?.trim() ?? ''
+  let cross = false
+  if (raw) {
+    const evPath = resolveEvidencePath(raw, dm, sections) ?? (prDiff ? resolveEvidencePath(raw, dm, splitDiffByFile(prDiff)) : undefined)
+    if (!evPath) return undefined
+    cross = evPath !== rowPath
+    if (cross && changed(evPath)) return undefined
+  }
+  return !cross && changed(rowPath) ? undefined : { cross }
+}
+
+export const CONTEXT_PAD = 8
+export const CONTEXT_MAX_LINES = 40
+export const CONTEXT_MAX_CHARS = 4000
 
 // The PR diff carries only changed lines and their neighbours, so this is what is known of an unchanged row file at head.
 export function headContext(prSection: string, lines: string | undefined): string | undefined {
@@ -336,7 +356,7 @@ export function regenBlock(rows: readonly Finding[]): string {
   return ['## Open Findings to Fix', 'Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.', ...parts].join('\n')
 }
 
-const diffFence = (section: string): string => {
+export const diffFence = (section: string): string => {
   const fence = fenceOf(section)
   return `${fence}diff\n${section.trimEnd()}\n${fence}`
 }

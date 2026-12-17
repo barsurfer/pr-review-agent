@@ -511,3 +511,36 @@ describe('azureTargetMergeCheck default', () => {
     expect(azureTargetMergeCheck('https://dev.azure.com', 'false')).toBe(false)
   })
 })
+
+describe('ancestorCommit', () => {
+  it('since-found file reads use the bounded client and leave the required one alone', async () => {
+    const { fake, f1 } = targetMerged()
+    const a = adapterFor(fake)
+    const required = { get: vi.fn() }
+    ;(a as unknown as { client: unknown }).client = required
+    expect(await a.getFileContentOptional('A.ts', f1)).toBe(await fake.get('/_apis/git/repositories/repo/items', { params: { path: '/A.ts', 'versionDescriptor.version': f1 } }).then(r => r.data))
+    expect(required.get).not.toHaveBeenCalled()
+  })
+
+  it('returns the full id of a commit reachable from head and null for one that is not, without the iterations fallback', async () => {
+    const { fake, f1, f2 } = targetMerged()
+    const a = adapterFor(fake)
+    expect(await a.ancestorCommit(f1.slice(0, 12), f2)).toBe(f1)
+    expect(await a.ancestorCommit('0'.repeat(12), f2)).toBeNull()
+    expect(fake.rest.some(r => r.includes('/iterations'))).toBe(false)
+    expect(fake.lookupCalls).toBe(2)
+  })
+
+  it('throws when the prefix matches several commits or the lookup fails', async () => {
+    const x = sha(11)
+    const y = x.slice(0, 12) + sha(12).slice(12)
+    const fake = new FakeAzure({ lastMergeSourceCommit: x, lastMergeTargetCommit: sha(1) })
+    fake.add(sha(1), [], { 'A.ts': lines('line', 10) })
+    fake.add(y, [sha(1)], { 'A.ts': lines('other', 10) })
+    fake.add(x, [y], { 'A.ts': lines('line', 10) })
+    const a = adapterFor(fake)
+    await expect(a.ancestorCommit(x.slice(0, 12), x)).rejects.toThrow(/matches 2 commits/)
+    fake.failCommitsLookup = true
+    await expect(a.ancestorCommit(y.slice(0, 12), x)).rejects.toBeTruthy()
+  })
+})

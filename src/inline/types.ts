@@ -46,7 +46,9 @@ export interface CompactRecord {
   cap?: { limit: number; shown: number; parked: string[]; untracked: number }
   trim?: { steps: number[]; retired: string[] }
   fixes?: { rendered: number; fresh: number; carried: number; rejected: number; trimmed: number; skipped?: 'unbalanced' | 'fence' }
-  fixed_claims: Array<{ id: string; accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved' }>
+  fixed_claims: Array<{ id: string; accepted: boolean; reason: string; evidence_file?: string; detail?: 'comment' | 'moved'; window?: 'delta' | 'since_found'; widen?: { status: string; found?: string; delta_reason: 'g2' | 'g3' } }>
+  fixed_widen?: { eligible: number; tried: number; gate_ok: number; confirmed: number; capped: number }
+  fixed_confirm_since_found?: { status: 'succeeded' | 'failed' | 'refused'; model: string; claims: number; tokens: { input: number; output: number } | null; cost_usd: number | null }
   cross_file_fixes?: true
   reply_guard?: { stripped: Array<{ ids: string[]; claim: string; action?: true; text: string }>; outcome: string[]; state_ids: string[]; provisional?: string[] }
   answer_corrected?: 'edited' | 'failed'

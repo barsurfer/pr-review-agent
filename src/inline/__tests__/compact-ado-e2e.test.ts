@@ -1168,3 +1168,23 @@ describe('no mixing of review types (Azure DevOps)', () => {
   })
 
 })
+
+describe('since-found re-check on Azure DevOps', () => {
+  it('a swap push is not claimed, a later push in another file is, and F1 closes in review 3', async () => {
+    await firstReview()
+    push(F2)
+    found = []
+    claims = [{ id: 'F1', status: 'still_open', evidence: '' }]
+    await run()
+    push(F3)
+    claims = [{ id: 'F1', status: 'fixed', evidence: FIX_LINE }]
+    completeStructured.mockClear()
+    fake.itemCalls.length = 0
+    await run()
+    expect(rowOf('F1')).toMatchObject({ status: 'fixed', closed: 3, evidence: FIX_LINE })
+    expect(record().inline.compact.fixed_claims).toEqual([{ id: 'F1', accepted: true, reason: 'ok', window: 'since_found', widen: { status: 'ok', found: HEAD12, delta_reason: 'g2' } }])
+    expect(record().inline.compact.fixed_widen).toEqual({ eligible: 1, tried: 1, gate_ok: 1, confirmed: 1, capped: 0 })
+    expect(fake.itemCalls.filter(c => c.path === 'src/one.ts').map(c => c.version)).toEqual(expect.arrayContaining([F1, F3]))
+    expect(completeStructured.mock.calls.filter(c => String(c[1]).includes('Changes since the finding was raised'))).toHaveLength(1)
+  })
+})

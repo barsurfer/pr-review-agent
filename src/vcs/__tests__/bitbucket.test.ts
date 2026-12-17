@@ -717,6 +717,49 @@ describe('target-merge check: PR info and the optional adapter methods', () => {
       for (const get of untouched) expect(get).not.toHaveBeenCalled()
     } finally { restore() }
   })
+
+  it('since-found file reads use the bounded client and leave the required one alone', async () => {
+    const restore = silence()
+    clientMock.get.mockResolvedValue({ status: 200, data: 'content' })
+    const adapter = makeAdapter()
+    const untouched = isolate(adapter)
+    try {
+      expect(await adapter.getFileContentOptional('src/a.ts', 'abc123')).toBe('content')
+      expect(clientMock.get).toHaveBeenCalledWith('/repositories/ws/repo/src/abc123/src/a.ts', { responseType: 'text' })
+      for (const get of untouched) expect(get).not.toHaveBeenCalled()
+    } finally { restore() }
+  })
+
+  const prefix = 'abcdef012345'
+  const head = 'f'.repeat(40)
+
+  it('is an ancestor when the merge base is the prefixed commit, on the merge-check client', async () => {
+    const restore = silence()
+    clientMock.get.mockResolvedValue({ status: 200, data: { hash: prefix + '6'.repeat(28) } })
+    const adapter = makeAdapter()
+    const untouched = isolate(adapter)
+    try {
+      expect(await adapter.ancestorCommit(prefix, head)).toBe(prefix + '6'.repeat(28))
+      expect(clientMock.get).toHaveBeenCalledWith(`/repositories/ws/repo/merge-base/${prefix}..${head}`)
+      for (const get of untouched) expect(get).not.toHaveBeenCalled()
+    } finally { restore() }
+  })
+
+  it('is not one when the merge base is another commit or the commit is unknown, and other errors throw', async () => {
+    const restore = silence()
+    const axios = (await import('axios')).default as unknown as { isAxiosError: ReturnType<typeof vi.fn> }
+    try {
+      clientMock.get.mockResolvedValue({ status: 200, data: { hash: '1'.repeat(40) } })
+      expect(await makeAdapter().ancestorCommit(prefix, head)).toBeNull()
+      clientMock.get.mockResolvedValue({ status: 200, data: {} })
+      expect(await makeAdapter().ancestorCommit(prefix, head)).toBeNull()
+      axios.isAxiosError.mockImplementation((e: { response?: unknown }) => !!e?.response)
+      clientMock.get.mockRejectedValue(Object.assign(new Error('nope'), { response: { status: 404 } }))
+      expect(await makeAdapter().ancestorCommit(prefix, head)).toBeNull()
+      clientMock.get.mockRejectedValue(new Error('boom'))
+      await expect(makeAdapter().ancestorCommit(prefix, head)).rejects.toThrow('boom')
+    } finally { axios.isAxiosError.mockImplementation(() => false); restore() }
+  })
 })
 
 describe('instructions lookup under rate limits (real adapter, fake timers)', () => {
