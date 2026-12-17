@@ -25,6 +25,9 @@ import { AZURE_EVENT_KEYS, azureEventText, parseEventText, sameEvent } from './r
 // size thresholds without adding review value (mirrors the context-fetch caps).
 const MAX_DIFF_FILE_CHARS = 400_000
 
+// The Azure client has no timeout of its own, so the optional since-found reads carry one.
+const SINCE_FOUND_TIMEOUT_MS = 30_000
+
 const DIFF_PAGE_SIZE = 1000
 
 // Hitting the cap means the server ignores $skip; throwing fails open to the full review instead of a silently truncated change list.
@@ -187,10 +190,10 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   }
 
   async getFileContentOptional(filePath: string, ref: string): Promise<string> {
-    return this.readFile(this.sinceFoundClient, filePath, ref)
+    return this.readFile(this.sinceFoundClient, filePath, ref, SINCE_FOUND_TIMEOUT_MS)
   }
 
-  private async readFile(client: AxiosInstance, filePath: string, ref: string): Promise<string> {
+  private async readFile(client: AxiosInstance, filePath: string, ref: string, timeout?: number): Promise<string> {
     const repo = this.getRepoSlug()
     const { data } = await client.get(`/repositories/${encodeURIComponent(repo)}/items`, {
       params: {
@@ -200,6 +203,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
       },
       headers: { Accept: 'text/plain' },
       responseType: 'text',
+      ...(timeout ? { timeout } : {}),
     })
     return data as string
   }
@@ -488,7 +492,7 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
     return full
   }
 
-  private async recentCommits(reachableFrom: string, via: AxiosInstance): Promise<any[]> {
+  private async recentCommits(reachableFrom: string, via: AxiosInstance, timeout?: number): Promise<any[]> {
     const repo = this.getRepoSlug()
     const { data }: { data: any } = await via.get(`/repositories/${encodeURIComponent(repo)}/commits`, {
       params: {
@@ -496,13 +500,14 @@ export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
         'searchCriteria.itemVersion.versionType': 'commit',
         'searchCriteria.$top': 200,
       },
+      ...(timeout ? { timeout } : {}),
     })
     return data.value ?? []
   }
 
   // Only the newest 200 commits are searched and the PR iterations are not, so a rebased-away commit reads as unreachable.
   async ancestorCommit(prefix: string, head: string): Promise<string | null> {
-    const matches = (await this.recentCommits(head, this.sinceFoundClient)).filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(prefix))
+    const matches = (await this.recentCommits(head, this.sinceFoundClient, SINCE_FOUND_TIMEOUT_MS)).filter((c: any) => typeof c.commitId === 'string' && c.commitId.startsWith(prefix))
     if (matches.length > 1) throw new Error(`abbreviated commit ${prefix} matches ${matches.length} commits`)
     return matches.length === 1 ? (matches[0].commitId as string) : null
   }

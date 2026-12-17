@@ -2419,6 +2419,35 @@ describe('since-found re-check of fixed claims', () => {
     expect(fetches()).toBe(0)
   })
 
+  it('claims not started by the 60 s deadline are not fetched', async () => {
+    stub()
+    const three = Array.from({ length: 3 }, (_, i): F => ({ severity: 'HIGH', title: `Distinct late problem number ${i + 1} here`, file: 'src/one.ts', lines: String(5 + i * 4), body: `Late body ${i + 1}.` }))
+    const fixedLine = (i: number): string => `const fixed_${i + 1} = guard(${i + 1})`
+    contents[`src/one.ts@${HEAD}`] = lines({}, 60)
+    contents[`src/one.ts@${HEAD_C}`] = lines(Object.fromEntries(three.map((_, i) => [5 + i * 4, fixedLine(i)])), 60)
+    found = three
+    await run()
+    push(HEAD_B)
+    fake.hooks.commitDiff = () => OTHER_DELTA
+    found = []
+    claims = []
+    await run()
+    push(HEAD_C)
+    claims = three.map((_, i) => ({ id: `F${i + 1}`, status: 'fixed' as const, evidence: fixedLine(i) }))
+    const realNow = Date.now()
+    let skew = 0
+    ancestor().mockImplementation(async () => { skew += 61_000; return HEAD })
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow + skew)
+    try {
+      await run()
+    } finally { clock.mockRestore() }
+    expect(record().inline.compact.fixed_widen).toMatchObject({ eligible: 3, tried: 1 })
+    expect(widenOf('F2')).toMatchObject({ window: 'delta', widen: { status: 'deadline' } })
+    expect(widenOf('F3')).toMatchObject({ window: 'delta', widen: { status: 'deadline' } })
+    expect(logged('Since-found re-check passed its 60s deadline: F2, F3 not checked')).toBe(true)
+    expect(fetches()).toBe(2)
+  })
+
   it('seven eligible claims: five tried by rank, two capped, one cap line, one second call', async () => {
     stub()
     const seven = Array.from({ length: 7 }, (_, i): F => ({ severity: 'HIGH', title: `Distinct capped problem number ${i + 1} here`, file: 'src/one.ts', lines: String(5 + i * 4), body: `Capped body ${i + 1}.` }))

@@ -6,7 +6,7 @@ import { sanitizeTitle } from './rows.js'
 export type WidenStatus =
   | 'ok' | 'g2' | 'g3' | 'g4' | 'not_present' | 'ambiguous_map' | 'no_found_commit' | 'same_window' | 'unsupported' | 'found_unreachable'
   | 'fetch_failed' | 'no_file_at_found' | 'no_file_at_head' | 'too_large' | 'binary' | 'reopened' | 'not_open' | 'cross_file' | 'bundled'
-  | 'excluded' | 'no_judge' | 'capped' | 'base_unreachable'
+  | 'excluded' | 'no_judge' | 'capped' | 'base_unreachable' | 'deadline'
 
 export const WIDEN_CAP = 5
 export const MAX_SIDE_CHARS = 400_000

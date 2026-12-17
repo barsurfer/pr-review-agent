@@ -513,6 +513,16 @@ describe('azureTargetMergeCheck default', () => {
 })
 
 describe('ancestorCommit', () => {
+  it('only since-found calls carry a request timeout', async () => {
+    const { fake, f1, f2 } = targetMerged()
+    const a = adapterFor(fake)
+    await a.getFileContentOptional('A.ts', f1)
+    await a.ancestorCommit(f1.slice(0, 12), f2)
+    await a.getFileContent('A.ts', f1)
+    const timeouts = clientMock.get.mock.calls.map(c => c[1]?.timeout)
+    expect(timeouts).toEqual([30000, 30000, undefined])
+  })
+
   it('since-found file reads use the bounded client and leave the required one alone', async () => {
     const { fake, f1 } = targetMerged()
     const a = adapterFor(fake)

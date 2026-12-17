@@ -158,6 +158,8 @@ interface CompactSession {
 }
 
 // The diff runs synchronously, so a huge rewrite must give up rather than hold up the summary write.
+// Reads start only inside this window, so a slow host cannot hold up the summary write for long.
+const WIDEN_DEADLINE_MS = 60_000
 const PATCH_BOUND = { timeout: 2000, maxEditLength: 4000 }
 
 const UNCONFIRMED_CLAIM: ReadonlySet<string> = new Set(['g1', 'g2', 'g3', 'judge_unsure', 'judge_missing'])
@@ -1081,7 +1083,14 @@ class Engine implements InlineEngine {
       this.sinceFound.set(row.id, { row, evidence: slot.claim.evidence, found: opened, head: this.s!.head, excerpt: checked.excerpt!, code: checked.code! })
       return 'ok'
     }
+    const startedAt = Date.now()
+    const late: Finding[] = []
     for (const row of viable.slice(0, WIDEN_CAP)) {
+      if (Date.now() - startedAt > WIDEN_DEADLINE_MS) {
+        late.push(row)
+        this.noteWiden(row, this.widenable.get(row.id)!, 'deadline', false)
+        continue
+      }
       stats.tried++
       let status: WidenStatus
       let why: string | undefined
@@ -1093,6 +1102,7 @@ class Engine implements InlineEngine {
       }
       this.noteWiden(row, this.widenable.get(row.id)!, status, true, why)
     }
+    if (late.length > 0) console.log(`  Since-found re-check passed its ${WIDEN_DEADLINE_MS / 1000}s deadline: ${late.map(r => r.id).join(', ')} not checked`)
     const capped = viable.slice(WIDEN_CAP)
     stats.capped = capped.length
     for (const row of capped) this.noteWiden(row, this.widenable.get(row.id)!, 'capped', false)
