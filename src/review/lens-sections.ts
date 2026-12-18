@@ -4,7 +4,7 @@ import { normalizeFindingPath, parseLineRange, type KeptFinding } from './findin
 import { isNumericLines } from './judge-decisions.js'
 import type { Lens, SectionDef, SectionKind } from './lenses.js'
 import { addedLines, parseChangedFiles } from './parsers.js'
-import { sanitizeTitle } from '../inline/rows.js'
+import { shortTitle } from '../inline/rows.js'
 import type { SectionBlock, SectionRow } from './section-render.js'
 import { LENS_REGISTRY } from './lenses.js'
 import type { LensRun, ReviewContext } from './types.js'
@@ -214,12 +214,12 @@ export function buildRows(def: SectionDef, places: readonly SectionPlace[]): { r
       const best = g.places.reduce((a, b) => ((b.score ?? 0) > (a.score ?? 0) ? b : a))
       const spans = [...g.places].sort((a, b) => a.start - b.start).map(placeLines).join(', ')
       const extra = moreFiles.get(g)
-      return { file: g.file, start: firstStart(g), shown: g.places, row: { text: `- \`${g.file}:${cap40(spans)}\` · ${g.label} · ${sanitizeTitle(neutralize(best.reason))}${extra ? ` (+${extra} more files)` : ''}` } }
+      return { file: g.file, start: firstStart(g), shown: g.places, row: { text: `- \`${g.file}:${cap40(spans)}\` · ${g.label} · ${shortTitle(neutralize(best.reason))}${extra ? ` (+${extra} more files)` : ''}` } }
     })
   } else {
     rows = places.map(p => {
       const body = def.rowBody ? bodyText(p.body) : ''
-      return { file: p.file, start: p.start, shown: [p], row: { text: `- \`${p.file}:${cap40(placeLines(p))}\` · ${p.label} · ${sanitizeTitle(neutralize(p.reason))}`, ...(body ? { body } : {}) } }
+      return { file: p.file, start: p.start, shown: [p], row: { text: `- \`${p.file}:${cap40(placeLines(p))}\` · ${p.label} · ${shortTitle(neutralize(p.reason))}`, ...(body ? { body } : {}) } }
     })
   }
   rows.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || a.start - b.start)

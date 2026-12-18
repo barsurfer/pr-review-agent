@@ -105,12 +105,21 @@ describe('matches', () => {
   })
 
   it('a title longer than the posted cap still matches itself, in resolved and open mode', () => {
-    const long = 'Unbounded retry loop in the session refresh path can exhaust the connection pool under sustained upstream failure and then deadlock every worker'
+    const long = 'Unbounded retry loop in the session refresh path can exhaust the connection pool under sustained upstream failure and then deadlock every worker that waits on the shared lock'
     const stored = sanitizeTitle(long)
     expect(stored.length).toBeLessThan(long.length)
     const e = entry({ title: stored, resolved: true })
     expect(matches(mapped(e), { title: long, file: 'src/a.ts', lines: '100' }, 'resolved')).toBe(true)
     expect(matches(mapped({ ...e, resolved: false }, 100, 0, false), { title: long, file: 'src/a.ts', lines: '100' }, 'open')).toBe(true)
+  })
+
+  it('a title cut at 100 characters by an older build still matches its full re-report', () => {
+    const long = 'Unbounded retry loop in the session refresh path can exhaust the connection pool under sustained upstream failure'
+    const oldStored = long.slice(0, 99).trimEnd() + '…'
+    expect(sanitizeTitle(long)).toBe(long)
+    const e = entry({ title: oldStored })
+    expect(matches(mapped(e, 100, 0, false), { title: long, file: 'src/a.ts', lines: '100' }, 'open')).toBe(true)
+    expect(matches(mapped({ ...e, resolved: true }), { title: long, file: 'src/a.ts', lines: '100' }, 'resolved')).toBe(true)
   })
 
   it('open: an unmapped location needs 0.8', () => {

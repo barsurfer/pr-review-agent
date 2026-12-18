@@ -1,4 +1,4 @@
-import { sanitizeTitle } from './rows.js'
+import { shortTitle } from './rows.js'
 import type { Listed, Severity, ThreadEntry } from './types.js'
 
 export const MAX_LIST_ROWS = 40
@@ -17,7 +17,7 @@ const oneLine = (t: string): string => t.replace(/\s+/g, ' ').trim()
 function gistOf(l: Listed): string {
   const g = oneLine(l.gist)
   const text = g.length > MAX_GIST ? g.slice(0, MAX_GIST - 1).trimEnd() + '…' : g
-  return text ? `${sanitizeTitle(l.title)}: ${text}` : sanitizeTitle(l.title)
+  return text ? `${shortTitle(l.title)}: ${text}` : shortTitle(l.title)
 }
 
 export function buildOpenList(items: PriorItems, head12: string, files?: readonly string[]): { block: string } | undefined {
@@ -45,7 +45,7 @@ export function buildPrior(items: PriorItems, files?: readonly string[]): { bloc
   if (openKept.length + notedKept.length + resolvedKept.length === 0) return undefined
 
   const out = [`## Already Reported on This PR (Review #${items.n}, commit ${items.commit}):`]
-  const threadLine = (e: ThreadEntry): string => `[${e.id}] ${e.severity} · ${where(e.file, e.lines)}${sanitizeTitle(e.title)}`
+  const threadLine = (e: ThreadEntry): string => `[${e.id}] ${e.severity} · ${where(e.file, e.lines)}${shortTitle(e.title)}`
   if (openKept.length) {
     out.push('These findings already have threads; do not report them again, even if still present:', ...openKept.map(threadLine))
   }
