@@ -1,6 +1,7 @@
 import type { Severity } from './types.js'
 
-export const MAX_TITLE = 100
+export const MAX_TITLE = 160
+export const SHORT_TITLE = 100
 export const MAX_HISTORY = 20
 
 const SEV = 'HIGH|MEDIUM|LOW'
@@ -9,8 +10,13 @@ const FID = 'F[1-9][0-9]{0,5}'
 // Titles come from a model and sit inside bold markup, so whitespace is flattened and ** removed to keep rows parseable.
 export function sanitizeTitle(t: string): string {
   const flat = t.replace(/\u200b/g, '').replace(/\s+/g, ' ').replace(/\*{2,}/g, '*').trim()
-  return flat.length > MAX_TITLE ? flat.slice(0, MAX_TITLE - 1).trimEnd() + '…' : flat
+  return capTitle(flat, MAX_TITLE)
 }
+
+const capTitle = (flat: string, max: number): string => flat.length > max ? flat.slice(0, max - 1).trimEnd() + '…' : flat
+
+// Matching and prompts keep the old 100 cap: summaries posted earlier hold titles cut at 100, and prompt size stays as before.
+export const shortTitle = (t: string): string => capTitle(sanitizeTitle(t), SHORT_TITLE)
 
 export interface ThreadRow {
   kind: 'thread'; severity: Severity; title: string; file: string; lines?: string; base: string

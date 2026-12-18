@@ -5,7 +5,7 @@ import { isTrusted } from './identity.js'
 import { parseAnswerMarker } from './markers.js'
 import { mapLine, matches, parseDeltaMap, type DeltaMap } from './match.js'
 import { flatPath } from './reviewer-list.js'
-import { sanitizeTitle } from './rows.js'
+import { shortTitle } from './rows.js'
 import { isClosed, isOpen, parseRecorded, type Finding } from './compact-rows.js'
 import type { Severity, ThreadEntry } from './types.js'
 
@@ -29,7 +29,7 @@ export function priorBlock(findings: readonly Finding[], n: number, commit: stri
   const keepOpen = (f: Finding): boolean => (opts?.allOpen ? f.title !== undefined : keep(f))
   const line = (f: Finding): string => {
     const gist = f.body ? `: ${oneLine(f.body).slice(0, 160)}` : ''
-    return `[${f.id}] ${f.severity} · ${where(f)}${sanitizeTitle(f.title ?? '')}${gist}`
+    return `[${f.id}] ${f.severity} · ${where(f)}${shortTitle(f.title ?? '')}${gist}`
   }
   const rank = (a: Finding, b: Finding): number => RANK[b.severity] - RANK[a.severity] || b.k - a.k
   const open = findings.filter(f => keepOpen(f) && isOpen(f)).sort(rank).slice(0, MAX_PRIOR_ROWS)
@@ -352,7 +352,7 @@ export function headContext(prSection: string, lines: string | undefined): strin
 const fenceOf = (text: string): string => '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(m => m.length + 1)))
 
 export function regenBlock(rows: readonly Finding[]): string {
-  const parts = rows.map(r => `### ${r.id} · ${r.severity} · ${where(r).replace(/ · $/, '')}\n${sanitizeTitle(r.title ?? '')}: ${oneLine(r.body ?? '')}`)
+  const parts = rows.map(r => `### ${r.id} · ${r.severity} · ${where(r).replace(/ · $/, '')}\n${shortTitle(r.title ?? '')}: ${oneLine(r.body ?? '')}`)
   return ['## Open Findings to Fix', 'Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.', ...parts].join('\n')
 }
 
@@ -376,7 +376,7 @@ export function confirmBlock(accepted: ReadonlyArray<{ row: Finding; evidence: s
     const cross = evidenceFile !== undefined && evidenceSection !== undefined
     return [
       `### ${row.id} · ${row.severity} · ${where(row).replace(/ · $/, '')} (as of ${base})`,
-      `${sanitizeTitle(row.title ?? '')}: ${oneLine(row.body ?? '')}`,
+      `${shortTitle(row.title ?? '')}: ${oneLine(row.body ?? '')}`,
       `Reviewer's evidence (a changed line${cross ? ` in ${flatPath(evidenceFile)}` : ''}): \`${evidence.replace(/`/g, "'")}\``,
       ...(cross && section === '' ? [`No changes since that commit in ${rowFile}.`] : [`Changes since that commit in ${rowFile}:`, diffFence(section)]),
       ...(cross && rowContext ? [`Current code at the finding${section === '' ? ' (unchanged since that commit)' : ''}, line number then code:`, diffFence(rowContext)] : []),

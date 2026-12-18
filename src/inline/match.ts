@@ -1,6 +1,6 @@
 import { parseLineRange } from '../review/findings-output.js'
 import type { ThreadEntry } from './types.js'
-import { sanitizeTitle } from './rows.js'
+import { shortTitle } from './rows.js'
 
 export const MAX_BASES = 5
 const NEAR = 10
@@ -170,14 +170,14 @@ export interface Candidate { title: string; file?: string; lines?: string }
 
 export function matches(m: MappedEntry, c: Candidate, kind: 'open' | 'resolved'): boolean {
   // A file-less compact row has nothing but its title to match on.
-  if (m.entry.compact && !c.file && !m.loc.file) return titleSimilarity(sanitizeTitle(m.entry.title), sanitizeTitle(c.title)) >= 0.8
+  if (m.entry.compact && !c.file && !m.loc.file) return titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title)) >= 0.8
   if (!c.file || !m.loc.file || c.file !== m.loc.file) return false
   if (m.entry.titleless) {
     const at = parseLineRange(c.lines)?.start
     return m.loc.mapped && m.loc.line !== undefined && at !== undefined && Math.abs(at - m.loc.line) <= NEAR + m.loc.g
   }
   // Stored titles are capped when posted, so both sides are capped alike or a long title never matches its own thread.
-  const sim = titleSimilarity(sanitizeTitle(m.entry.title), sanitizeTitle(c.title))
+  const sim = titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title))
   const cl = parseLineRange(c.lines)?.start
   if (kind === 'resolved') {
     if (!m.loc.mapped || m.loc.line === undefined || cl === undefined) return false

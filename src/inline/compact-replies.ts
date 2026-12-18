@@ -14,8 +14,11 @@ const REPLY_MAX_TOKENS = 8000
 const NAMED_RE = /\bF([1-9][0-9]{0,5})\b/g
 const STOP = new Set(['this', 'that', 'with', 'from', 'have', 'will', 'there', 'their', 'about', 'finding', 'issue', 'should', 'would', 'could', 'change', 'function', 'method'])
 const DISTINCTIVE_LEN = 6
-const HEDGE = /\b(could|maybe|might|perhaps|probably|possibly|not sure|should we|i guess|if|unless)\b/i
-const NEGATED = /\b(don't|do not|dont|not|never|no need to|shouldn't|should not|can't|cannot|won't)\s+(\w+\s+){0,2}(ignore|ignored|ignoring|accept|accepted|skip|dismiss|leave|reopen|reopened)\b/i
+const HEDGE = /\b(could|maybe|might|perhaps|probably|possibly|not sure|not convinced|should we|can we|i guess|if|unless)\b/i
+const NEGATED = /\b(don't|do not|dont|not|never|no need to|shouldn't|should not|can't|cannot|won't)\s+(\w+\s+){0,3}(ignore|ignored|ignoring|accept|accepted|skip|dismiss|leave|reopen|reopened)\b/i
+// Code operators that read as a question or a condition (`a?.b`, `x ?? y`, `if (x)`); backticks are not parsed, so only these exact tokens are neutralised.
+const CODE_TOKENS = /\?\?|\?(?=[.:[(])|\bif\s*\(/gi
+const vetoed = (sentence: string): boolean => { const s = sentence.replace(CODE_TOKENS, ' '); return s.includes('?') || HEDGE.test(s) || NEGATED.test(s) }
 
 export const COMPACT_OVERLAY = `
 
@@ -204,7 +207,7 @@ export function gateDecisions(a: GateArgs): { applied: AppliedDecision[]; noop: 
     if (!match) { reject('d3'); continue }
     const sentence = match.sentence
     if (match.count > 1) entry.quote_sentences = match.count as 2 | 3
-    if (sentence.includes('?') || HEDGE.test(sentence) || NEGATED.test(sentence)) { reject('d4'); continue }
+    if (vetoed(sentence)) { reject('d4'); continue }
     candidates.push({ d: { id, action: entry.action === 'ignore' ? 'ignored' : 'reopened', by: q.author, commentId: q.id, quote: cleanReason(sentence) }, matchedBy: idsOf(sentence).includes(id) ? 'id' : named.size > 0 ? 'named' : entry.matched_by, quote: sentence, row })
     entry.reason = 'ok'
   }

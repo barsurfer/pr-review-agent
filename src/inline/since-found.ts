@@ -1,7 +1,7 @@
 import { gateClaims, deltaLines, diffFence, entryOf, gutterless, oneLine, where, CONTEXT_MAX_CHARS, CONTEXT_MAX_LINES, CONTEXT_PAD, NEAR_FIX, type GateResult } from './compact.js'
 import type { Finding } from './compact-rows.js'
 import { mapLine, matches, parseDeltaMap, type DeltaMap } from './match.js'
-import { sanitizeTitle } from './rows.js'
+import { shortTitle } from './rows.js'
 
 export type WidenStatus =
   | 'ok' | 'g2' | 'g3' | 'g4' | 'not_present' | 'ambiguous_map' | 'no_found_commit' | 'same_window' | 'unsupported' | 'found_unreachable'
@@ -119,7 +119,7 @@ export interface SinceFoundItem { row: Finding; evidence: string; found: string;
 export function sinceFoundBlock(items: readonly SinceFoundItem[]): string {
   const parts = items.map(({ row, evidence, found, head, excerpt, code }) => [
     `### ${row.id} · ${row.severity} · ${where(row).replace(/ · $/, '')} (as of ${found.slice(0, 7)})`,
-    `${sanitizeTitle(row.title ?? '')}: ${oneLine(row.body ?? '')}`,
+    `${shortTitle(row.title ?? '')}: ${oneLine(row.body ?? '')}`,
     `Reviewer's evidence (a changed line): \`${evidence.replace(/`/g, "'")}\``,
     `Changes since the finding was raised (${found.slice(0, 7)}..${head.slice(0, 7)}):`,
     diffFence(excerpt),
