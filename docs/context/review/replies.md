@@ -67,6 +67,8 @@ The agent reply is posted as a **threaded reply**, never a new top-level comment
 
 ---
 
+**Previous reviews as blocks.** The latest classic review that the reviewer and the reply model read is the posted comment, so its findings are `#### F<k> · <SEV> – <title>` blocks (on Azure DevOps with U+200B after a tag-like `<`). Which format a previous review has is decided by its structure (see [fsm.md](fsm.md)); old list reviews add nothing to id numbering.
+
 ## Reply Footer
 
 Reply comments use a lighter footer than review comments:

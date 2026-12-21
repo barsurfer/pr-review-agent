@@ -45,10 +45,12 @@ interface VCSAdapter {
   editComment?(prId, commentId, body): Promise<void>
   getAgentIdentity?(): Promise<AgentIdentity>
   summaryFooter?: SummaryFooter  // { history: 'details' | 'plain'; state: 'hidden' | 'visible' }; compact summary footer form
+  markup?: Markup                // dialect for model text in finding blocks; absent means MARKDOWN
 }
 ```
 
 `summaryFooter` (optional capability of the compact seam) tells the compact composer how to lay out the summary footer. Absent means `{ plain, visible }`: `---`, `**Review history**`, the history area and a visible `*inline-state v2 …*` line (Bitbucket). Azure sets `{ details, hidden }`: the area inside a collapsed `<details><summary>Review history</summary>` and the state as a hidden `[//]: # (inline-state v2 …)` line, and its rows defang inline HTML (see [../review/inline-engine.md](../review/inline-engine.md)). The hidden form is untested on Bitbucket, so Bitbucket does not use it. `getPreviousReviewComments`'s optional `probe` callback receives every top-level comment of the same listing (`ProbeRoot`: a marked comment plus its inline anchor), so the classic flow can spot an inline summary without a second request (Bitbucket `fetchComments`, Azure `fetchThreads`); it is only passed when the adapter has the compact seam.
+`markup` (optional, `src/render/markup.ts`) is the dialect the shared finding renderer writes in: `heading`, `text` (model titles and bodies) and `code` (locations, never escaped). Bitbucket and GitHub use `MARKDOWN`; Azure DevOps uses `AZURE_MARKUP`, whose `text` gives a tag-like `<` a U+200B because Azure renders raw HTML in comments. An adapter without it (fakes, ReviewBench) gets `MARKDOWN`.
 
 Id contract of the compact seam: a root id is opaque; a non-root id is a decimal integer that grows within its thread and equals `seq` (the compact watermarks compare them); a reply to the root carries the root id as `parentId`; deleted and non-text comments are omitted. `MarkedThread.full` marks a thread that takes no more comments (Azure only).
 
