@@ -38,6 +38,8 @@ import { loadPrompt } from '../../prompt/loader.js'
 import { fetchContext } from '../../context/fetcher.js'
 import { renderReview, buildReplyFooter, type ReviewObject } from '../formatter.js'
 import { logUsageRecord } from '../usage.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const cfg = config as any
 const DEFAULTS = structuredClone(cfg)

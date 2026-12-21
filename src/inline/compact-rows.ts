@@ -1,9 +1,12 @@
 import { splitSuggestedFixes } from '../review/suggested-fix.js'
 import { sanitizeTitle, LOC_RE } from './rows.js'
+import { findingRenderer, oneLine, wordCut, sentenceCut, defangHtml, cleanBody, locText, rowTitle, TITLELESS } from '../render/finding-renderer.js'
 import { splitAnyState } from './state.js'
+import { readBlock } from '../render/finding-parser.js'
 import type { StateV2 } from './markers.js'
 import type { Severity } from './types.js'
 
+export { oneLine, wordCut, sentenceCut, defangHtml, TITLELESS }
 export const COMPACT_HEADER = '### Review findings'
 export type HelpMode = 'on' | 'mention'
 
@@ -17,7 +20,6 @@ export const helpIsStale = (body: string, mode: HelpMode | 'off', hasRows: boole
   mode !== 'off' && hasRows ? !body.includes(helpLine(mode)) : [helpLine('on'), helpLine('mention'), LEGACY_HELP_LINE].some(l => body.includes(l))
 export const DISCLAIMER = '*AI-generated findings; a human reviewer makes the final call.*'
 export const NOTES_HEADING = '**Original text of fixed, ignored and parked findings**'
-export const TITLELESS = '(title not recorded)'
 export const PARKED_HEADING = '**Not listed (limit 20)**'
 export const OPEN_CAP = 20
 export const MAX_FINDING_NUMBER = 999_999
@@ -79,13 +81,10 @@ export const isOpen = (f: Finding): boolean => f.status === 'open' || f.status =
 export const isClosed = (f: Finding): boolean => f.status === 'fixed' || f.status === 'removed'
 
 const FID = 'F[1-9][0-9]{0,5}'
-const BODY_MAX = 800
 const EVIDENCE_MAX = 160
 const REASON_MAX = 120
 const NAME_MAX = 40
 
-// U+200B is dropped so a signed Bitbucket body never carries it; Azure adds its defang after cleaning.
-export const oneLine = (t: string): string => t.replace(/\u200b/g, '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 // A cut inside a surrogate pair would leave a lone half that renders as a replacement character.
 const head = (t: string, n: number): string => (/[\ud800-\udbff]/.test(t[n - 1] ?? '') ? t.slice(0, n - 1) : t.slice(0, n))
 const cut = (t: string, max: number): string => (t.length > max ? head(t, max - 1).trimEnd() + '…' : t)
@@ -105,12 +104,6 @@ export const cleanReason = (t: string): string => cut(noAutolink(noMention(head(
 export const reasonMarkdown = (t: string): string => cleanReason(t).replace(/[\\`*_[\]]/g, '\\$&')
 export const readReason = (t: string): string => t.replace(/\u200b/g, '').replace(/\\([\\`*_[\]])/g, '$1')
 const cleanEvidence = (t: string): string => cut(oneLine(t).replace(/`/g, ''), EVIDENCE_MAX)
-// A run of three or more fence characters could open a block in the viewer or hide a later row from the parser.
-const cleanBody = (t: string): string => sentenceCut(oneLine(t).replace(/`{3,}|~{3,}/g, '`'), BODY_MAX)
-const cleanFile = (f: string): string => oneLine(f).replace(/`/g, "'").replace(/\s·\s/g, ' ')
-const rowTitle = (t: string | undefined): string => sanitizeTitle(t ?? TITLELESS).replace(/\s·\s/g, ' ')
-
-const locText = (f: Finding): string => (f.file ? `${cleanFile(f.file)}${f.lines ? `:${f.lines}` : ''}` : '')
 
 export interface RowStyle {
   details: boolean
@@ -119,7 +112,6 @@ export interface RowStyle {
 }
 
 export const PLAIN_STYLE: RowStyle = { details: true, clean: t => t }
-export const defangHtml = (t: string): string => t.replace(/<(?=[A-Za-z/!?])/g, '<\u200b')
 
 function statusText(f: Finding, s: RowStyle): string {
   const n = f.closed ?? f.found
@@ -135,12 +127,10 @@ function statusText(f: Finding, s: RowStyle): string {
 const sevTitle = (f: Finding, s: RowStyle): string => `${f.severity} – ${s.clean(rowTitle(f.title))}`
 
 export function openBlock(f: Finding, s: RowStyle): string {
-  const where = f.file ? `\`${locText(f)}\` · ` : ''
   const base = f.file && f.opened ? ` · ${f.opened.slice(0, 7)}` : ''
   const was = f.was ? ` · was ${f.was} (ignored)` : ''
-  const head = `#### ${f.id} · ${sevTitle(f, s)}\n${where}found in review ${f.found}${base}${statusText(f, s)}${was}`
-  const text = s.details && f.body ? s.clean(cleanBody(f.body)) : ''
-  return text ? `${head}\n\n  ${text}` : head
+  const meta = `found in review ${f.found}${base}${statusText(f, s)}${was}`
+  return findingRenderer.render({ id: f.id, severity: f.severity, title: f.title ?? TITLELESS, file: f.file, lines: f.lines, body: f.body ?? '' }, { kind: 'compact', meta, clean: s.clean, details: s.details })
 }
 
 export function closedRow(f: Finding, s: RowStyle): string {
@@ -155,22 +145,6 @@ export function parkedRow(f: Finding, s: RowStyle): string {
   const where = f.file ? ` · \`${locText(f)}\`` : ''
   const was = f.was ? ` · was ${f.was} (ignored)` : ''
   return `- ${f.id} · ${sevTitle(f, s)}${where} · found in review ${f.found}${statusText(f, s)}${was} · not listed (limit ${OPEN_CAP})`
-}
-
-// A gist cut mid-word ("throws a Ty…") reads like a glitch, so it ends at the last whole word.
-export function wordCut(s: string, max: number): string {
-  if (s.length <= max) return s
-  const head = s.slice(0, max - 1)
-  const space = head.lastIndexOf(' ')
-  return (space > max / 2 ? head.slice(0, space) : head).trimEnd() + '…'
-}
-
-// The ladder already shortens explanations, so this only stops a runaway body; it ends on a whole sentence and the ellipsis still says text was dropped.
-export function sentenceCut(s: string, max: number): string {
-  if (s.length <= max) return s
-  // The whitespace must be inside the slice, so a dot inside a token at the cut ("config.ts") is not a sentence end.
-  const end = [...s.slice(0, max - 1).matchAll(/[.!?](?=\s)/g)].map(m => m.index! + 1).pop()
-  return end !== undefined && end > max / 2 ? `${s.slice(0, end)} …` : wordCut(s, max)
 }
 
 export const firstSentence = (t: string, max: number): string => wordCut(/^.*?[.!?](?=\s|$)/.exec(t)?.[0] ?? t, max)
@@ -199,7 +173,6 @@ export function parseSummaryLine(body: string): string | undefined {
 const NOTE_MAX = 160
 export const noteLine = (f: Finding, s: RowStyle): string => `- ${f.id}: ${s.clean(firstSentence(cleanBody(f.body ?? ''), NOTE_MAX))}`
 
-const BLOCK_RE = new RegExp(String.raw`^#### (${FID}) · (HIGH|MEDIUM|LOW) – (.+)$`)
 const META_RE = new RegExp(String.raw`^(?:\`(.+)\` · )?found in review ([0-9]{1,6})(?: · ([0-9a-f]{7}))?(?: · (?:reopened by (.+?) after review ([0-9]{1,6})|reopened in review ([0-9]{1,6})))?(?: · was (${FID}) \(ignored\))?$`)
 const CLOSED_RE = new RegExp(String.raw`^- (${FID}) · (HIGH|MEDIUM|LOW) – (.+?)(?: · \`(.+?)\`)? · found in review ([0-9]{1,6}) · (?:(fixed|code removed) in review ([0-9]{1,6})(?:: \`(.*)\`)?|ignored by (.+?) after review ([0-9]{1,6})(?:: "(.*)")?)$`)
 const PARKED_RE = new RegExp(String.raw`^- (${FID}) · (HIGH|MEDIUM|LOW) – (.+?)(?: · \`(.+?)\`)? · found in review ([0-9]{1,6})(?: · (?:reopened by (.+?) after review ([0-9]{1,6})|reopened in review ([0-9]{1,6})))?(?: · was (${FID}) \(ignored\))? · not listed \(limit 20\)$`)
@@ -325,22 +298,18 @@ export function parseCompactBody(body: string): ParsedCompact {
       if (nm) { notes.set(nm[1], nm[2]); return }
       if (t !== '') inNotes = false
     }
-    const block = BLOCK_RE.exec(t)
+    const block = readBlock(lines, i, META_RE)
     const meta = block ? META_RE.exec(lines[i + 1]?.trimEnd() ?? '') : null
     if (block && meta) {
-      const f = placed(block[1], block[2], block[3], meta[2], meta[1])
+      const f = placed(block.finding.id, block.finding.severity, block.finding.title, meta[2], meta[1])
       if (meta[4] !== undefined || meta[5] !== undefined || meta[6] !== undefined) {
         f.status = 'reopened'
         f.closed = Number(meta[5] ?? meta[6])
         if (meta[4]) f.by = meta[4]
       }
       if (meta[7]) f.was = meta[7]
-      const nextAt = [i + 2, i + 3].find(k => lines[k] !== undefined && lines[k] !== '')
-      const next = nextAt === undefined ? undefined : lines[nextAt]
-      const text = next?.startsWith('  ') && !next.startsWith('   ') ? next.slice(2).trimEnd() : ''
-      if (text) f.body = text
-      const last = text ? nextAt! : i + 1
-      blockEnds.push({ f, end: starts[last] + rawLines[last].length })
+      if (block.finding.body) f.body = block.finding.body
+      blockEnds.push({ f, end: starts[block.end] + rawLines[block.end].length })
       found.push(f)
       return
     }

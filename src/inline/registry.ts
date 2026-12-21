@@ -4,6 +4,7 @@ import { verify, verifyAny } from './state.js'
 import { COMPACT_HEADER, parseCompactBody, validateV2 } from './compact-rows.js'
 import { parseRows } from './rows.js'
 import { isTrusted } from './identity.js'
+import { formatOf } from '../render/finding-format.js'
 import { splitAnyState } from './state.js'
 import type { IdentityResult } from './identity.js'
 import type { SummaryState, ThreadEntry, Severity } from './types.js'
@@ -82,7 +83,7 @@ export function selectSummary(threads: readonly MarkedThread[], identity: OkIden
 const FIRST_LINE_RE = /^\*\*(HIGH|MEDIUM|LOW) – (.+?)\*\*(?: \(was (F[1-9][0-9]{0,5}), dismissed\))?$/
 const GIST_MAX = 200
 
-function parseRootText(body: string): { severity: Severity; title: string; was?: string; gist: string } {
+export function parseRootText(body: string): { severity: Severity; title: string; was?: string; gist: string } {
   const lines = body.replace(/\r\n/g, '\n').trimEnd().split('\n')
   const m = FIRST_LINE_RE.exec(lines[0].trimEnd())
   const gist = lines.slice(1, -1).join(' ').replace(/\s+/g, ' ').trim().slice(0, GIST_MAX)
@@ -130,7 +131,7 @@ export function buildRegistry(threads: readonly MarkedThread[], identity: OkIden
     const marker = parseRootMarker(t.root.body)
     if (!marker || !isTrusted(identity.ids, t.root.authorIds)) continue
     bump(marker.id)
-    const text = parseRootText(t.root.body)
+    const text = formatOf('root', t.root.body).root(t.root.body)
     const row = rowById.get(marker.id)
     const line = t.root.inline?.line
     entries.push({
@@ -146,6 +147,7 @@ export function buildRegistry(threads: readonly MarkedThread[], identity: OkIden
       markerAt: marker.openedAt,
       ...(t.root.inline ? { anchor: { path: t.root.inline.path, ...(line !== undefined ? { line } : {}) } } : {}),
       ...(text.was ? { was: text.was } : {}),
+      ...(text.block ? { block: true as const } : {}),
       rootId: t.root.id,
       url: t.root.url,
       resolved: t.resolved,

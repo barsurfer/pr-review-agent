@@ -24,7 +24,8 @@ pr-review-agent/
 │   ├── config.ts                 # Config loading, env vars, thresholds
 │   ├── benchmark.ts              # ReviewBench (--benchmark) mode: read RB_* env, write findings JSON
 │   ├── review/
-│   │   ├── index.ts              # FSM orchestrator: transition loop, public review() API
+│   │   ├── index.ts              # Entry point: transition loop, public review() API
+│   │   ├── fsm/                  # One block class per FSM phase; registry.ts dispatches each state
 │   │   ├── types.ts              # State enum, ReviewContext interface
 │   │   ├── parsers.ts            # Diff filtering, line counting, verdict/findings/delta parsing
 │   │   ├── formatter.ts          # Structured review object → markdown, footer builders, hash extraction
@@ -35,7 +36,7 @@ pr-review-agent/
 │   │   ├── lenses.ts             # Lens registry + aliases, lens prompts, lens recommendations
 │   │   ├── judge-decisions.ts    # Judge decision contract: policy table, anchors, kept findings
 │   │   ├── judge-quality.ts      # ENABLE_JUDGE_QUALITY / proposals prompt and schema additions
-│   │   ├── suggested-fix.ts      # ENABLE_SUGGESTED_FIXES: block render, fence rule, compose, reviewer-input strip
+│   │   ├── suggested-fix.ts      # ENABLE_SUGGESTED_FIXES: fence rule, compose, reviewer-input strip
 │   │   ├── posted-order.ts       # HIGH → MEDIUM → LOW order of the posted comment's findings, with its fallbacks
 │   │   ├── shown-anchors.ts      # What each pass was shown, for ENABLE_JUDGE_SHOWN_CONTEXT_ANCHORS
 │   │   ├── trigger.ts            # Trigger context (--event/--comment-author) and IGNORE_COMMENT_AUTHORS matching
@@ -45,6 +46,8 @@ pr-review-agent/
 │   │   ├── bundler.ts            # Split an over-budget PR into directory bundles
 │   │   ├── bundled.ts            # Per-bundle reviewer+judge orchestration
 │   │   └── client.ts             # Review/judge/reply calls + REVIEW/JUDGE output schemas
+│   ├── render/
+│   │   └── finding-renderer.ts   # Shared finding renderer (classic list, thread root, compact block), fix block, text cleaners
 │   ├── inline/                   # Opt-in inline-review engine (ENABLE_INLINE_REVIEWS, Bitbucket): threads, signed summary, per-thread replies, own writer
 │   ├── llm/
 │   │   ├── provider.ts           # Stable facade + createProvider factory (LLM_PROVIDER); re-exports shared surface
@@ -110,7 +113,7 @@ pr-review-agent/
 
 ## Review Flow (Finite State Machine)
 
-The review orchestration in `src/review/index.ts` is implemented as an explicit finite state machine.
+The review orchestration (entry and loop in `src/review/index.ts`, one block class per phase in `src/review/fsm/`) is implemented as an explicit finite state machine.
 A `State` enum defines every node, a `ReviewContext` object carries accumulated data, and a
 `transition(state, ctx)` function returns the next state. The runner loops until `DONE`.
 

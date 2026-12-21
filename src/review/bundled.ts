@@ -236,6 +236,7 @@ export async function runBundledReview(ctx: ReviewContext, maxInputTokens: numbe
 
   const merged = mergeReviews(reviews, unreviewed, declined > 0)
   ctx.reviewText = merged.markdown
+  ctx.renderMerged = posted => mergeReviews(reviews, unreviewed, declined > 0, posted).markdown
   ctx.reviewObject = sawDelta ? { ...merged.object, delta_stats: deltaStats } : merged.object
   ctx.bundleCount = plan.bundles.length
   if (judged) {

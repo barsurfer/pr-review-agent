@@ -5,6 +5,7 @@ import { PrTooLargeError } from './adapter.js'
 import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, AgentIdentity } from './adapter.js'
 import { AGENT_REPLY_AUTHOR } from './adapter.js'
 import { createVcsClients, withCallLog } from './http-retry.js'
+import { MARKDOWN, type Markup } from '../render/markup.js'
 
 // Fail a hung request fast instead of stalling the whole run.
 const REQUEST_TIMEOUT_MS = 30_000
@@ -26,6 +27,7 @@ const htmlUrl = (res: { data?: { html_url?: unknown } } | undefined): { url: str
 }
 
 export class GitHubAdapter implements VCSAdapter {
+  readonly markup: Markup = MARKDOWN
   private readonly client: AxiosInstance
   private readonly lookupClient: AxiosInstance
   private readonly compareClient: AxiosInstance

@@ -5,9 +5,11 @@ import { PROPOSAL_CAP } from '../review/judge-decisions.js'
 import { COMMENT_BUDGET, MAX_FENCE, fenceFor, fixCodeContent, fixFreeContent, renderFixBlock } from '../review/suggested-fix.js'
 import { SUMMARY_HEADER, LEGACY_HEADER_LINE, LEGACY_HEADER_TAG, buildRootMarker, buildStateLine, stripGeneratedFooters } from './markers.js'
 import { splitState, withState } from './state.js'
+import { findingRenderer, isLegacyFindingFormat, isBlockSeverity, asText } from '../render/finding-renderer.js'
+import { MARKDOWN, type Markup } from '../render/markup.js'
 import { renderBlock, sectionLineRanges, type SectionBlock } from '../review/section-render.js'
 import {
-  sanitizeTitle, MAX_HISTORY, threadRow, summaryOnlyRow, resolvedRow, overflowLine, historyLine, capHistory, parseThreadRow, parseResolvedRow, parseOverflow, parseHistoryLine, parseSummaryOnlyRow,
+  MAX_HISTORY, threadRow, summaryOnlyRow, resolvedRow, overflowLine, historyLine, capHistory, parseThreadRow, parseResolvedRow, parseOverflow, parseHistoryLine, parseSummaryOnlyRow,
   type ThreadRow, type SummaryOnlyRow, type ResolvedRow,
 } from './rows.js'
 import type { Severity, SummaryState } from './types.js'
@@ -39,12 +41,17 @@ export function cleanAndGuard(raw: string, opts: { judged: boolean; diff: string
   return { ok: true, cleaned, todoSection }
 }
 
-export interface RootInput { severity: Severity; title: string; body: string; id: string; c12: string; was?: string; fixBlock?: string; model?: string; build?: string }
+export interface RootInput { severity: Severity; title: string; body: string; id: string; c12: string; was?: string; fixBlock?: string; model?: string; build?: string; file?: string; lines?: string; markup?: Markup }
+
+// A severity outside the enum cannot be written into a header the reader accepts, so such a root keeps the old shape.
+export const rootIsBlock = (severity: string): boolean => !isLegacyFindingFormat() && isBlockSeverity(severity)
 
 export function rootBody(r: RootInput): string {
-  const first = `**${r.severity} – ${sanitizeTitle(r.title)}**${r.was ? ` (was ${r.was}, dismissed)` : ''}`
-  const text = stripGeneratedFooters(r.body).text
-  return `${first}\n\n${text}${r.fixBlock ?? ''}\n\n${buildRootMarker(r.id, r.c12, { model: r.model, build: r.build })}`
+  const text = stripGeneratedFooters(asText(r.body)).text
+  const head = rootIsBlock(r.severity)
+    ? findingRenderer.render({ id: r.id, severity: r.severity, title: r.title, file: r.file, lines: r.lines, body: text }, { kind: 'block', markup: r.markup ?? MARKDOWN, ...(r.was ? { meta: `was ${r.was} (dismissed)` } : {}) })
+    : findingRenderer.render({ severity: r.severity, title: r.title, body: text }, { kind: 'thread', was: r.was })
+  return `${head}${r.fixBlock ?? ''}\n\n${buildRootMarker(r.id, r.c12, { model: r.model, build: r.build })}`
 }
 
 export interface FixPart { block: string; body: string; code: string }
@@ -54,7 +61,7 @@ export function fixPart(f: { body: string; proposal?: string; bodyWithoutFix?: s
   if (!f.proposal || f.proposal.length > PROPOSAL_CAP) return undefined
   const code = fixCodeContent(f.proposal)
   if (code === null) return undefined
-  const body = f.bodyWithoutFix && fixFreeContent(f.bodyWithoutFix) !== null ? f.bodyWithoutFix : f.body
+  const body = f.bodyWithoutFix && fixFreeContent(f.bodyWithoutFix) !== null ? f.bodyWithoutFix : asText(f.body)
   const fence = fenceFor(code, body)
   return fence.length > MAX_FENCE ? undefined : { block: renderFixBlock(code, fence), body, code }
 }

@@ -1,6 +1,7 @@
 import { createAnchorer } from './anchor.js'
 import { parseLineRange } from '../review/findings-output.js'
 import { matches, type MappedEntry } from './match.js'
+import { isBlockSeverity, isLegacyFindingFormat } from '../render/finding-renderer.js'
 import type { Severity, SummaryOnlyReason } from './types.js'
 
 export const MAX_NEW_ROOTS_PER_RUN = 20
@@ -68,7 +69,7 @@ export function planRun(input: PlanInput, options?: PlanOptions): RunPlan {
     const root: PlannedRoot = { id: `F${k++}`, finding: f, path: a.path, line: a.line, ...(was ? { was } : {}) }
     plan.create.push(root)
     // A later identical finding in this run must match the root just planned, as it would a posted thread.
-    planned.push({ entry: { id: root.id, k: 0, severity: f.severity, title: f.title, gist: '', file: f.file ?? a.path, lines: f.lines, openedAt: '', rootId: '', url: '', resolved: false, humanComments: 0 }, loc: { file: f.file ?? a.path, ...(parseLineRange(f.lines) ? { line: parseLineRange(f.lines)!.start } : {}), g: 0, mapped: true } })
+    planned.push({ entry: { id: root.id, k: 0, severity: f.severity, title: f.title, gist: '', file: f.file ?? a.path, lines: f.lines, openedAt: '', rootId: '', url: '', resolved: false, humanComments: 0, ...(!options && !isLegacyFindingFormat() && isBlockSeverity(f.severity) ? { block: true as const } : {}) }, loc: { file: f.file ?? a.path, ...(parseLineRange(f.lines) ? { line: parseLineRange(f.lines)!.start } : {}), g: 0, mapped: true } })
   }
   return plan
 }

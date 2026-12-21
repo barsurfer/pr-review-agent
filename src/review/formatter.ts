@@ -2,6 +2,9 @@
 // Comment & footer formatting — string builders, no I/O
 // ---------------------------------------------------------------------------
 
+import { findingRenderer } from '../render/finding-renderer.js'
+import type { Markup } from '../render/markup.js'
+
 /** Build the footer appended to review comments. When a CI job URL is available, the
  *  "Review #N" label links to the build that posted the comment (Bitbucket renders HTML
  *  comments as visible text, so a markdown link is the clean way to carry the job link). */
@@ -164,20 +167,27 @@ const listOrNone = (items: string[]): string => (items.length ? bullets(items) :
 
 export type RenderedFinding = Pick<ReviewFinding, 'severity' | 'title' | 'file' | 'lines' | 'body'>
 
-export function renderFinding(f: RenderedFinding, tag = '', suffix = ''): string {
-  const loc = f.file ? ` (\`${f.file}${f.lines ? `:${f.lines}` : ''}\`)` : ''
-  return `- ${tag}**${f.severity} – ${f.title}**${loc}\n  ${f.body}${suffix}`
+// ids are keyed by the original finding index; without them the list layout stays, with the dialect when one is given.
+export interface PostedOpts { ids?: readonly string[]; markup: Markup }
+
+export function renderFinding(f: RenderedFinding, tag = '', suffix = '', markup?: Markup): string {
+  return `${findingRenderer.render({ severity: f.severity, title: f.title, file: f.file, lines: f.lines, body: f.body, tag }, { kind: 'list', ...(markup ? { markup } : {}) })}${suffix}`
+}
+
+export function renderPostedFinding(f: RenderedFinding, id: string | undefined, posted: PostedOpts | undefined, tag = '', suffix = ''): string {
+  if (!id || !posted) return renderFinding(f, tag, suffix, posted?.markup)
+  return `${findingRenderer.render({ id, severity: f.severity, title: f.title, file: f.file, lines: f.lines, body: f.body }, { kind: 'block', markup: posted.markup })}${suffix}`
 }
 
 /** Render the reviewer's structured output into the posted markdown. The reviewer emits typed
  *  fields, not prose, so preamble/tone/footer can't leak in — this owns the shape the judge,
  *  dedup, and metrics parse. Merge Confidence is added downstream by the judge, not here. */
-export function renderReview(r: ReviewObject, opts: { emptyFindings?: string; tag?: (index: number) => string; suffix?: (index: number) => string; order?: readonly number[] } = {}): string {
+export function renderReview(r: ReviewObject, opts: { emptyFindings?: string; tag?: (index: number) => string; suffix?: (index: number) => string; order?: readonly number[]; posted?: PostedOpts } = {}): string {
   if (r.no_change) return 'NO_CHANGE'
 
   // tag and suffix stay keyed by the original index, so a reordered finding keeps its own block.
   const findings = r.findings.length
-    ? (opts.order ?? r.findings.map((_, i) => i)).map(i => renderFinding(r.findings[i], opts.tag?.(i) ?? '', opts.suffix?.(i) ?? '')).join('\n\n')
+    ? (opts.order ?? r.findings.map((_, i) => i)).map(i => renderPostedFinding(r.findings[i], opts.posted?.ids?.[i], opts.posted, opts.tag?.(i) ?? '', opts.suffix?.(i) ?? '')).join('\n\n')
     : opts.emptyFindings ?? 'No findings.'
 
   const parts = [

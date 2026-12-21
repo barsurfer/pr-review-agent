@@ -78,6 +78,7 @@ export interface ThreadEntry {
   humanComments: number
   titleless?: true
   compact?: true
+  block?: true
 }
 
 export interface SummaryState { n: number; commits: string[] }

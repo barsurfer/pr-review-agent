@@ -2,7 +2,7 @@
 // Merge per-bundle review markdown into one review — pure, no I/O
 // ---------------------------------------------------------------------------
 
-import type { ReviewFinding, ReviewObject } from './formatter.js'
+import { renderPostedFinding, type PostedOpts, type ReviewFinding, type ReviewObject } from './formatter.js'
 import { parseVerdictScore } from './parsers.js'
 import { citations } from './findings-output.js'
 import { PARTIAL_FILTER_LINE } from './content-filter.js'
@@ -135,7 +135,7 @@ export interface MergedReview {
 /** Combine per-bundle reviews into one in the reviewer/judge markdown shape, so downstream
  *  cleanup, truncation guard, and metrics parse it unchanged. Merge Confidence is the minimum
  *  across bundles — one risky module should not be averaged away. */
-export function mergeReviews(reviews: BundleReview[], unreviewed: string[] = [], declined = false): MergedReview {
+export function mergeReviews(reviews: BundleReview[], unreviewed: string[] = [], declined = false, posted?: PostedOpts): MergedReview {
   const findings = dedupeFindings(reviews.flatMap(r => r.parsed.findings))
   const behavioral = dedupeStrings(reviews.flatMap(r => r.parsed.behavioral))
   const risk = dedupeStrings(reviews.flatMap(r => r.parsed.risk))
@@ -150,10 +150,7 @@ export function mergeReviews(reviews: BundleReview[], unreviewed: string[] = [],
     reviews.filter(r => r.parsed.summary).map(r => `- **${r.label}**: ${r.parsed.summary}`).join('\n')
 
   const findingsMd = findings.length
-    ? findings.map(f => {
-        const loc = f.file ? ` (\`${f.file}${f.lines ? `:${f.lines}` : ''}\`)` : ''
-        return `- **${f.severity} – ${f.title}**${loc}\n  ${f.body}`
-      }).join('\n\n')
+    ? findings.map((f, i) => renderPostedFinding(f, posted?.ids?.[i], posted)).join('\n\n')
     : 'No findings.'
   const findingsSection = declined ? `${findingsMd}\n\n${PARTIAL_FILTER_LINE}` : findingsMd
 

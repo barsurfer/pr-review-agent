@@ -45,6 +45,8 @@ import { createProvider } from '../../llm/provider.js'
 import { orderPosted } from '../posted-order.js'
 import { renderReview, extractCommitHash, hasReviewFooter, markdownHasFindings, type ReviewObject, type ReviewFinding } from '../formatter.js'
 import { renderFixBlock, stripSuggestedFixes, stripOwnSuggestedFixes, SUGGESTED_FIX_MARKER } from '../suggested-fix.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const cfg = config as any
 const COMMIT = 'aaa111222333'

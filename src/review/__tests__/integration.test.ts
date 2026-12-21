@@ -68,6 +68,8 @@ import { renderFixBlock, stripSuggestedFixes, SUGGESTED_FIX_MARKER } from '../su
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { BitbucketAdapter } from '../../vcs/bitbucket.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const mockRunReview = vi.mocked(runReview)
 const mockRunCommentResponse = vi.mocked(runCommentResponse)

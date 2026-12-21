@@ -1,6 +1,7 @@
 import { parseLineRange } from '../review/findings-output.js'
 import type { ThreadEntry } from './types.js'
 import { shortTitle } from './rows.js'
+import { canonTitle, TITLELESS } from '../render/finding-renderer.js'
 
 export const MAX_BASES = 5
 const NEAR = 10
@@ -172,12 +173,13 @@ export function matches(m: MappedEntry, c: Candidate, kind: 'open' | 'resolved')
   // A file-less compact row has nothing but its title to match on.
   if (m.entry.compact && !c.file && !m.loc.file) return titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title)) >= 0.8
   if (!c.file || !m.loc.file || c.file !== m.loc.file) return false
-  if (m.entry.titleless) {
+  // A block root with no stored title carries only the placeholder, which would otherwise match every other placeholder.
+  if (m.entry.titleless || (m.entry.block && canonTitle(m.entry.title) === TITLELESS)) {
     const at = parseLineRange(c.lines)?.start
     return m.loc.mapped && m.loc.line !== undefined && at !== undefined && Math.abs(at - m.loc.line) <= NEAR + m.loc.g
   }
   // Stored titles are capped when posted, so both sides are capped alike or a long title never matches its own thread.
-  const sim = titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title))
+  const sim = titleSimilarity(shortTitle(m.entry.block ? canonTitle(m.entry.title) : m.entry.title), shortTitle(m.entry.block ? canonTitle(c.title) : c.title))
   const cl = parseLineRange(c.lines)?.start
   if (kind === 'resolved') {
     if (!m.loc.mapped || m.loc.line === undefined || cl === undefined) return false

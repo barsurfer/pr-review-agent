@@ -38,6 +38,8 @@ import { config } from '../config.js'
 import { REVIEW_OUTPUT_SCHEMA } from '../review/client.js'
 import type { ReviewObject, ReviewFinding } from '../review/formatter.js'
 import type { VCSAdapter, PRInfo } from '../vcs/adapter.js'
+import { useLegacyFindingFormat } from '../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const cfg = config as any
 const BASELINE = structuredClone(cfg)

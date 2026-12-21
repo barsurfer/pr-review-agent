@@ -5,6 +5,7 @@ import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, Repl
 import { AGENT_REPLY_AUTHOR, authorIdOf, ReviewEventLookupError } from './adapter.js'
 import { bitbucketEventText, parseEventText, sameEvent } from './review-event.js'
 import { createVcsClients } from './http-retry.js'
+import { MARKDOWN, type Markup } from '../render/markup.js'
 
 // Bound every Bitbucket call so a hung request fails fast instead of stalling the whole run
 const REQUEST_TIMEOUT_MS = 30_000
@@ -35,6 +36,7 @@ function threadMembers(comments: any[], reviewIds: ReadonlySet<string>): Set<str
 }
 
 export class BitbucketAdapter implements VCSAdapter {
+  readonly markup: Markup = MARKDOWN
   private readonly client: AxiosInstance
   private readonly redirectClient: Pick<AxiosInstance, 'get'>
   // Own small budget, so a rate-limited optional lookup cannot spend the waits that required calls need.

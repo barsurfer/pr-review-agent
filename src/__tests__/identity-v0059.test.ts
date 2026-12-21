@@ -37,6 +37,8 @@ import { getAgentVersion, getBuildCommit } from '../review/usage.js'
 import { config } from '../config.js'
 import type { ReviewObject, ReviewFinding } from '../review/formatter.js'
 import type { VCSAdapter, PRInfo } from '../vcs/adapter.js'
+import { useLegacyFindingFormat } from '../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const cfg = config as any
 const BASELINE = structuredClone(cfg)

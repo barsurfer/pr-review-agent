@@ -1,0 +1,70 @@
+===== 1 review =====
+### Summary
+A judged summary long enough.
+
+### Findings
+#### F1 · HIGH – Pool leaks connections
+`src/one.ts:5`
+
+  Connections are never released. Call pool.release() in a finally block.
+
+#### F2 · MEDIUM – <input> lacks a label
+`src/two.ts:10`
+
+  The <div> wrapper never closes.
+
+#### F3 · LOW – Inconsistent naming
+`src/two.ts:20`
+
+  Mixed naming styles.
+
+### Behavioral Diff
+None.
+
+### Production Risk
+None.
+
+### Unresolved Questions
+None.
+
+### Merge Confidence: 70%
+
+*"This verdict is opinionated and must be validated by a human reviewer."*
+
+---
+*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #1 | Commit: a1b2c3d4e5f6 | Build: <build>*
+
+===== 2 review =====
+### Summary
+A judged summary long enough.
+
+### Findings
+#### F1 · HIGH – Pool leaks connections
+`src/one.ts:5`
+
+  Connections are never released. Call pool.release() in a finally block.
+
+#### F4 · HIGH – Race in token refresh
+`src/three.ts:15`
+
+  Two refreshes can interleave.
+
+### Behavioral Diff
+None.
+
+### Production Risk
+None.
+
+### Unresolved Questions
+None.
+
+### Merge Confidence: 70%
+
+*"This verdict is opinionated and must be validated by a human reviewer."*
+
+---
+*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #2 | Commit: bbbbbbbbbbbb | Build: <build>*
+
+===== log =====
+Finding ids: F1-F3
+Finding ids: F4 (1 reused: F1)

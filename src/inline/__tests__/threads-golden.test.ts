@@ -43,6 +43,8 @@ import { getAgentVersion, getBuildCommit } from '../../review/usage.js'
 import { renderReview, buildReviewFooter, type ReviewObject } from '../../review/formatter.js'
 import { SUMMARY_HEADER } from '../markers.js'
 import { makeFake, ME, HEAD, type Fake } from './fake-bitbucket.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 // Build commit and version are pinned to the recording-time values because the state-line sig hashes text containing them.
 // Recorded once at aae0efb with RECORD_THREADS_GOLDEN=1 and compared read-only after that; it must never be re-recorded.

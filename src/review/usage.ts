@@ -5,6 +5,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'fs'
 import { execSync, type ExecSyncOptions } from 'child_process'
 import { createHash } from 'crypto'
+import type { FormatFallback } from './posted-findings.js'
 import { dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { config } from '../config.js'
@@ -141,6 +142,7 @@ export interface UsageRecord {
   reply_mode?: 'on' | 'mention' | 'off'
   content_filter?: ContentFilterRecord[]
   inline?: InlineRecord
+  finding_format_fallback?: FormatFallback
   jenkins: { job: string; build: string; url: string } | null
   trigger?: { event: string | null; comment_author: string | null; event_kind?: EventKind }
   error: { type: string; message: string; status: number | null } | null
@@ -623,6 +625,7 @@ export function buildUsageRecord(
     ...(config.reply.mode ? { reply_mode: config.reply.mode } : {}),
     ...(ctx.contentFilters?.length ? { content_filter: ctx.contentFilters } : {}),
     ...(config.review.inlineReviews || ctx.inline !== undefined ? { inline: inlineRecord(ctx) } : {}),
+    ...(ctx.findingFormatFallback ? { finding_format_fallback: ctx.findingFormatFallback } : {}),
     jenkins: getJenkinsMeta(),
     // Absent when CI passed no trigger, so those records serialize exactly as before.
     ...(ctx.trigger ? { trigger: { event: ctx.trigger.event || null, comment_author: ctx.trigger.commentAuthor || null, ...(ctx.trigger.kind ? { event_kind: ctx.trigger.kind } : {}) } } : {}),

@@ -41,6 +41,8 @@ import { buildAnswerMarker, parseAnswerMarker, parseRootMarker, SUMMARY_HEADER }
 import { verify, withState } from '../state.js'
 import { rootBody } from '../compose.js'
 import { makeFake, httpErr, ME, HEAD, HEAD12, type Fake } from './fake-bitbucket.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const HEAD_B = 'b'.repeat(12) + '0'.repeat(28)
 const B12 = HEAD_B.slice(0, 12)
