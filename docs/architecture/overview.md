@@ -24,7 +24,8 @@ pr-review-agent/
 │   ├── config.ts                 # Config loading, env vars, thresholds
 │   ├── benchmark.ts              # ReviewBench (--benchmark) mode: read RB_* env, write findings JSON
 │   ├── review/
-│   │   ├── index.ts              # FSM orchestrator: transition loop, public review() API
+│   │   ├── index.ts              # Entry point: transition loop, public review() API
+│   │   ├── fsm/                  # One block class per FSM phase; registry.ts dispatches each state
 │   │   ├── types.ts              # State enum, ReviewContext interface
 │   │   ├── parsers.ts            # Diff filtering, line counting, verdict/findings/delta parsing
 │   │   ├── formatter.ts          # Structured review object → markdown, footer builders, hash extraction
@@ -112,7 +113,7 @@ pr-review-agent/
 
 ## Review Flow (Finite State Machine)
 
-The review orchestration in `src/review/index.ts` is implemented as an explicit finite state machine.
+The review orchestration (entry and loop in `src/review/index.ts`, one block class per phase in `src/review/fsm/`) is implemented as an explicit finite state machine.
 A `State` enum defines every node, a `ReviewContext` object carries accumulated data, and a
 `transition(state, ctx)` function returns the next state. The runner loops until `DONE`.
 

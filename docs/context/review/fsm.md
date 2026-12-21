@@ -5,7 +5,7 @@ topic: Review orchestration finite state machine
 
 # Review FSM
 
-The review orchestration (`src/review/index.ts`) is an explicit finite state machine. A `State` enum names every node; `ReviewContext` carries accumulated data; `transition(state, ctx)` returns the next state. The runner loops until `DONE`.
+The review orchestration is an explicit finite state machine: `src/review/index.ts` holds the entry point and the transition loop, and `src/review/fsm/` holds one block class per logical phase, with `registry.ts` dispatching each state to its block. A `State` enum names every node; `ReviewContext` carries accumulated data; `transition(state, ctx)` returns the next state. The runner loops until `DONE`.
 
 Related: [review/skip-logic.md](skip-logic.md) | [review/replies.md](replies.md) | [practices.md](../practices.md)
 
