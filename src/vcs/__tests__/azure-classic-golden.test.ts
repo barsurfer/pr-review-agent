@@ -44,6 +44,8 @@ import { getAgentVersion, getBuildCommit } from '../../review/usage.js'
 import { buildReplyFooter, buildReviewFooter, renderReview, type ReviewObject } from '../../review/formatter.js'
 import { AzureDevOpsAdapter } from '../azure.js'
 import { FakeAzure, sha, BOT_ID, HUMAN_ID } from './azure-fake.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 // Recorded once on main 66059fe with RECORD_AZURE_CLASSIC_GOLDEN=1, before the Azure compact change, and compared read-only after that; it must never be re-recorded.
 const DIR = new URL('./__fixtures__/azure-classic-golden-66059fe/', import.meta.url)

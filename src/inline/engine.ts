@@ -14,7 +14,9 @@ import { countChangedLines, filterDiff, isPathExcluded } from '../review/parsers
 import { State, type OutcomeSink, type ReviewContext } from '../review/types.js'
 import { estimateAttemptsCost, estimateCost, getBuildCommit, noteResult } from '../review/usage.js'
 import type { AgentIdentity, MarkedThread, ProbeRoot, VCSAdapter } from '../vcs/adapter.js'
-import { carryNarrative, cleanAndGuard, composeSummary, fixPart, rootBody, type Guarded } from './compose.js'
+import { isLegacyFindingFormat } from '../render/finding-renderer.js'
+import { markupOf } from '../render/markup.js'
+import { carryNarrative, cleanAndGuard, composeSummary, fixPart, rootBody, rootIsBlock, type Guarded } from './compose.js'
 import { resolveIdentity, isTrusted, parseAccountIds, agentNames, type IdentityResult } from './identity.js'
 import { codeSince, createDeltaMapper, mapEntries, mapLine, matches, parseDeltaMap, type DeltaMapper, type Mapped } from './match.js'
 import { planRun, type PlanFinding, type RunPlan } from './plan.js'
@@ -616,7 +618,13 @@ class Engine implements InlineEngine {
 
     const res = await this.write(ctx, deps, {
       mode: 'review', nextN: s.state.n + 1, roots: plan.create,
-      rootText: r => rootBody({ severity: r.finding.severity, title: r.finding.title, body: r.finding.fix?.body ?? r.finding.body, ...(r.finding.fix ? { fixBlock: r.finding.fix.block } : {}), id: r.id, c12: s.head12, model: footer.model, build: footer.build, ...(r.was ? { was: r.was } : {}) }),
+      rootText: r => {
+        if (!rootIsBlock(r.finding.severity) && !isLegacyFindingFormat()) {
+          console.log(`  Thread root format: legacy (off_enum, ${r.id})`)
+          ctx.findingFormatFallback = 'off_enum'
+        }
+        return rootBody({ severity: r.finding.severity, title: r.finding.title, body: r.finding.fix?.body ?? r.finding.body, ...(r.finding.fix ? { fixBlock: r.finding.fix.block } : {}), id: r.id, c12: s.head12, model: footer.model, build: footer.build, ...(r.was ? { was: r.was } : {}), ...(r.finding.file ? { file: r.finding.file } : {}), ...(r.finding.lines ? { lines: r.finding.lines } : {}), markup: markupOf(this.adapter) })
+      },
       answers: replies.answers, notes: replies.notes, buildSummary,
       coveredByOpen: (r, ids) => mapped.some(m => ids.has(m.entry.id) && matches(m, r.finding, 'open')),
     })

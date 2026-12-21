@@ -1,3 +1,5 @@
+import type { Markup } from '../render/markup.js'
+
 export interface PRInfo {
   id: string
   title: string
@@ -97,6 +99,7 @@ export interface VCSAdapter {
   unblockSummary?: CompactCapableAdapter["unblockSummary"]
   postReviewEvent?: CompactCapableAdapter["postReviewEvent"]
   summaryFooter?: SummaryFooter
+  markup?: Markup
 }
 
 // How the compact summary hides its history and state; absent means a visible history and state line.

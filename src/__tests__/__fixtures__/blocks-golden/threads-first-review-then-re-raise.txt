@@ -1,0 +1,68 @@
+===== 1 root 1 =====
+#### F1 · HIGH – Pool leaks connections
+`src/one.ts:5`
+
+  Connections are never released.
+
+**Suggested fix:**
+
+```suggested-fix-v1
+pool.release()
+```
+
+*Finding F1 | opened at a1b2c3d4e5f6 | claude-sonnet-5-5 | Build <build>*
+
+===== 2 root 2 =====
+#### F2 · MEDIUM – <input> lacks a label
+`src/two.ts:10`
+
+  The <div> wrapper never closes.
+
+*Finding F2 | opened at a1b2c3d4e5f6 | claude-sonnet-5-5 | Build <build>*
+
+===== 3 summary 3 =====
+### Review summary *(inline)*
+
+A judged summary long enough.
+
+### Findings
+**Open threads: resolve when fixed**
+
+- **HIGH – <input> lacks a label** (`src/two.ts:10@bbbbbbbbbbbb`) · F3 · was F2 (dismissed) · [thread](https://x/c/4)
+- **HIGH – Pool leaks connections** (`src/one.ts:5@bbbbbbbbbbbb`) · F1 · [thread](https://x/c/1) · file changed since a1b2c3d
+
+### Behavioral Diff
+None.
+
+### Production Risk
+None.
+
+### Unresolved Questions
+None.
+
+### Merge Confidence: 70%
+
+*"This verdict is opinionated and must be validated by a human reviewer."*
+
+### Resolved by developers
+- F2 · resolved by a developer · MEDIUM – <input> lacks a label
+
+### Review History
+- Review 1 · a1b2c3d4e5f6 · 2 findings, 2 new threads · 2 open
+- Review 2 · bbbbbbbbbbbb · 2 findings, 1 new thread · 1 resolved by developers · 2 open
+
+---
+*Inline review by review-bot (claude-sonnet-5-5) | Review 2 | Commit bbbbbbbbbbbb | Build <build>*
+
+*inline-state v1 | n=2 | commits=a1b2c3d4e5f6,bbbbbbbbbbbb | sig=a58fbaecf0c8befd*
+
+===== 4 root 4 =====
+#### F3 · HIGH – <input> lacks a label
+`src/two.ts:10` · was F2 (dismissed)
+
+  The <div> wrapper never closes.
+
+*Finding F3 | opened at bbbbbbbbbbbb | claude-sonnet-5-5 | Build <build>*
+
+===== log =====
+

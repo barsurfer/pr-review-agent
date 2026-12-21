@@ -2,6 +2,7 @@ import { splitSuggestedFixes } from '../review/suggested-fix.js'
 import { sanitizeTitle, LOC_RE } from './rows.js'
 import { findingRenderer, oneLine, wordCut, sentenceCut, defangHtml, cleanBody, locText, rowTitle, TITLELESS } from '../render/finding-renderer.js'
 import { splitAnyState } from './state.js'
+import { readBlock } from '../render/finding-parser.js'
 import type { StateV2 } from './markers.js'
 import type { Severity } from './types.js'
 
@@ -172,7 +173,6 @@ export function parseSummaryLine(body: string): string | undefined {
 const NOTE_MAX = 160
 export const noteLine = (f: Finding, s: RowStyle): string => `- ${f.id}: ${s.clean(firstSentence(cleanBody(f.body ?? ''), NOTE_MAX))}`
 
-const BLOCK_RE = new RegExp(String.raw`^#### (${FID}) · (HIGH|MEDIUM|LOW) – (.+)$`)
 const META_RE = new RegExp(String.raw`^(?:\`(.+)\` · )?found in review ([0-9]{1,6})(?: · ([0-9a-f]{7}))?(?: · (?:reopened by (.+?) after review ([0-9]{1,6})|reopened in review ([0-9]{1,6})))?(?: · was (${FID}) \(ignored\))?$`)
 const CLOSED_RE = new RegExp(String.raw`^- (${FID}) · (HIGH|MEDIUM|LOW) – (.+?)(?: · \`(.+?)\`)? · found in review ([0-9]{1,6}) · (?:(fixed|code removed) in review ([0-9]{1,6})(?:: \`(.*)\`)?|ignored by (.+?) after review ([0-9]{1,6})(?:: "(.*)")?)$`)
 const PARKED_RE = new RegExp(String.raw`^- (${FID}) · (HIGH|MEDIUM|LOW) – (.+?)(?: · \`(.+?)\`)? · found in review ([0-9]{1,6})(?: · (?:reopened by (.+?) after review ([0-9]{1,6})|reopened in review ([0-9]{1,6})))?(?: · was (${FID}) \(ignored\))? · not listed \(limit 20\)$`)
@@ -298,22 +298,18 @@ export function parseCompactBody(body: string): ParsedCompact {
       if (nm) { notes.set(nm[1], nm[2]); return }
       if (t !== '') inNotes = false
     }
-    const block = BLOCK_RE.exec(t)
+    const block = readBlock(lines, i, META_RE)
     const meta = block ? META_RE.exec(lines[i + 1]?.trimEnd() ?? '') : null
     if (block && meta) {
-      const f = placed(block[1], block[2], block[3], meta[2], meta[1])
+      const f = placed(block.finding.id, block.finding.severity, block.finding.title, meta[2], meta[1])
       if (meta[4] !== undefined || meta[5] !== undefined || meta[6] !== undefined) {
         f.status = 'reopened'
         f.closed = Number(meta[5] ?? meta[6])
         if (meta[4]) f.by = meta[4]
       }
       if (meta[7]) f.was = meta[7]
-      const nextAt = [i + 2, i + 3].find(k => lines[k] !== undefined && lines[k] !== '')
-      const next = nextAt === undefined ? undefined : lines[nextAt]
-      const text = next?.startsWith('  ') && !next.startsWith('   ') ? next.slice(2).trimEnd() : ''
-      if (text) f.body = text
-      const last = text ? nextAt! : i + 1
-      blockEnds.push({ f, end: starts[last] + rawLines[last].length })
+      if (block.finding.body) f.body = block.finding.body
+      blockEnds.push({ f, end: starts[block.end] + rawLines[block.end].length })
       found.push(f)
       return
     }

@@ -4,6 +4,8 @@ import { renderFixBlock, SUGGESTED_FIX_LABEL, SUGGESTED_FIX_MARKER, findingRende
 import { stripGeneratedFooters } from '../../inline/markers.js'
 import { rootBody, type RootInput } from '../../inline/compose.js'
 import { openBlock, defangHtml, type Finding } from '../../inline/compact-rows.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 interface ListCase { name: string; f: RenderedFinding; tag?: string; suffix?: string; out: string }
 interface ThreadCase { name: string; r: RootInput; head: string; rest: string; out: string }

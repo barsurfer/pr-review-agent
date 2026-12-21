@@ -18,6 +18,7 @@ import { buildUnifiedFilePatch, type BlobIds } from './unified-patch.js'
 import { hasReviewFooter, hasReplyFooter } from '../review/formatter.js'
 import type { VCSAdapter, CompactCapableAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply, ReplyResult, MarkedThread, MarkedComment, PostedComment, AgentIdentity, SummaryFooter, ProbeRoot, ReviewEvent, ReviewEventResult } from './adapter.js'
 import { AGENT_REPLY_AUTHOR, authorIdOf, PrTooLargeError, ReviewEventLookupError } from './adapter.js'
+import { AZURE_MARKUP, type Markup } from '../render/markup.js'
 import { createVcsClients, withCallLog } from './http-retry.js'
 import { AZURE_EVENT_KEYS, azureEventText, parseEventText, sameEvent } from './review-event.js'
 
@@ -80,6 +81,7 @@ function isEventThread(t: any): boolean {
 
 export class AzureDevOpsAdapter implements VCSAdapter, CompactCapableAdapter {
   readonly summaryFooter: SummaryFooter = { history: 'details', state: 'hidden' }
+  readonly markup: Markup = AZURE_MARKUP
   private readonly client: AxiosInstance
   private readonly optionalClient: AxiosInstance
   private readonly foundFileClient: AxiosInstance

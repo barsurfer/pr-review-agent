@@ -172,8 +172,15 @@ export async function writeInline(input: WriteInput): Promise<WriteResult> {
     for (const root of plan) {
       if (await headMoved()) return stop(moved())
       if (takenIds.has(root.id)) return stop('concurrent_run')
+      // Rendered outside the POST's try: nothing was sent, so a local failure is a plain failure, never an unknown outcome.
+      let text: string
+      try { text = input.rootText(root) } catch (err: unknown) {
+        res.failed.push({ root, reason: 'post_failed' })
+        console.warn(`  Root ${root.id} not rendered (${msg(err)}) - not posted`)
+        continue
+      }
       try {
-        const posted = await adapter.postInlineComment(prId, { path: root.path, line: root.line }, input.rootText(root))
+        const posted = await adapter.postInlineComment(prId, { path: root.path, line: root.line }, text)
         touched = true
         if (!trusted(posted.authorIds)) return stop('identity_mismatch')
         takenIds.add(root.id)

@@ -4,6 +4,8 @@ import { COMMENT_BUDGET } from '../../review/suggested-fix.js'
 import { verify } from '../state.js'
 import { SUMMARY_HEADER, parseRootMarker } from '../markers.js'
 import { parseRows, threadRow, type ThreadRow, type SummaryOnlyRow } from '../rows.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const AGENT = 'acc-1'
 const C = 'a1b2c3d4e5f6'

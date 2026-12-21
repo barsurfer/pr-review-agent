@@ -1,6 +1,6 @@
 // The judge only classifies; policy lives here so one judged run can be re-scored offline under any flag combination.
 
-import { renderReview, type ReviewFinding, type ReviewObject, type FindingScore } from './formatter.js'
+import { renderReview, type PostedOpts, type ReviewFinding, type ReviewObject, type FindingScore } from './formatter.js'
 import { normalizeFindingPath, parseLineRange, titlesOverlap, normTitle, isAnchored, type KeptFinding, type FirstPassSite } from './findings-output.js'
 import { addedLines, type AddedLine } from './parsers.js'
 import { coversRange, shownFile, type ShownAnchors, type ShownSource } from './shown-anchors.js'
@@ -104,7 +104,7 @@ export interface JudgeOptions {
   compactText?: boolean
 }
 
-export type RenderJudged = (suffixes: ReadonlyMap<number, string>, order?: readonly number[], fixFree?: ReadonlySet<number>) => string
+export type RenderJudged = (suffixes: ReadonlyMap<number, string>, order?: readonly number[], fixFree?: ReadonlySet<number>, posted?: PostedOpts) => string
 
 export interface JudgedReview {
   kept: KeptFinding[]
@@ -460,7 +460,7 @@ export function applyJudgeDecisions(candidates: readonly ReviewFinding[], output
   }
 
   const scores: FindingScore[] = kept.map(k => ({ title: k.title, severity: k.severity, score: k.score!, file: k.file, lines: k.lines }))
-  const render: RenderJudged = (suffixes, order, fixFree) => renderJudgedReview(kept, output, moved, canBeSplit, suffixes, order, fixFree)
+  const render: RenderJudged = (suffixes, order, fixFree, posted) => renderJudgedReview(kept, output, moved, canBeSplit, suffixes, order, fixFree, posted)
   return {
     kept, decisions, anomalies, scores, markdown: renderJudgedReview(kept, output, moved, canBeSplit), render,
     // Kept as the code-proposal contract callers check for; POST_REVIEW reads render, which every judged review has.
@@ -593,7 +593,7 @@ function expandLocations(candidate: ReviewFinding, locations: readonly Additiona
 }
 
 // Must stay byte-compatible with what the judge used to write: Findings bullets and the Merge Confidence line are re-parsed downstream.
-export function renderJudgedReview(kept: readonly KeptFinding[], output: JudgeOutput, movedQuestions: readonly string[] = [], canBeSplit: readonly string[] = [], suffixes?: ReadonlyMap<number, string>, order?: readonly number[], fixFree?: ReadonlySet<number>): string {
+export function renderJudgedReview(kept: readonly KeptFinding[], output: JudgeOutput, movedQuestions: readonly string[] = [], canBeSplit: readonly string[] = [], suffixes?: ReadonlyMap<number, string>, order?: readonly number[], fixFree?: ReadonlySet<number>, posted?: PostedOpts): string {
   const questions = [...(output.unresolved_questions ?? [])]
   for (const q of movedQuestions) if (!questions.includes(q)) questions.push(q)
   const review: ReviewObject = {
@@ -605,7 +605,7 @@ export function renderJudgedReview(kept: readonly KeptFinding[], output: JudgeOu
     can_be_split: canBeSplit.length ? [...canBeSplit] : undefined,
   }
   const confidence = Math.max(0, Math.min(100, Math.round(Number(output.merge_confidence) || 0)))
-  return `${renderReview(review, { emptyFindings: 'No actionable findings.', suffix: suffixes && (i => suffixes.get(i) ?? ''), order })}\n\n### Merge Confidence: ${confidence}%\n\n${DISCLAIMER}`
+  return `${renderReview(review, { emptyFindings: 'No actionable findings.', suffix: suffixes && (i => suffixes.get(i) ?? ''), order, posted })}\n\n### Merge Confidence: ${confidence}%\n\n${DISCLAIMER}`
 }
 
 export function renderCandidatesForJudge(review: ReviewObject): string {

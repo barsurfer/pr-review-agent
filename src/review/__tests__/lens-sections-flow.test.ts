@@ -36,6 +36,8 @@ import { config } from '../../config.js'
 import { markdownHasFindings } from '../formatter.js'
 import { LENS_REGISTRY, lensOverlay } from '../lenses.js'
 import { loadPrompt } from '../../prompt/loader.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const cfg = config as any
 const usage = { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }

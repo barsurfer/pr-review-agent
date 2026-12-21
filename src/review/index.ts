@@ -24,11 +24,14 @@ import { splitDiffByFile } from './bundler.js'
 import { defaultTokenEstimator } from './token-estimator.js'
 import { normalizeFindingPath, parseLineRange, type FirstPassSite } from './findings-output.js'
 import { filterDiff, countChangedLines, parseVerdictScore, isPathExcluded, scanTodos, isContextLengthError, shownLength } from './parsers.js'
-import { spaceLists, buildReviewFooter, buildReplyFooter, stripPreviousFooter, stripDeltaStats, stripJudgeNotes, stripJenkinsMeta, stripPreamble, isNoChange, extractCommitHash, legacyCommitHash, countFindings, markdownHasFindings, hasReplyFooter, renderReview, type ReviewFinding } from './formatter.js'
+import { spaceLists, buildReviewFooter, buildReplyFooter, stripPreviousFooter, stripDeltaStats, stripJudgeNotes, stripJenkinsMeta, stripPreamble, isNoChange, extractCommitHash, legacyCommitHash, countFindings, hasReplyFooter, renderReview, type PostedOpts, type ReviewFinding } from './formatter.js'
 import { runBundledReview, addUsage, recordPassCall, refuseCall, inlineActive, inlineCompact } from './bundled.js'
 import { CONTENT_FILTER_NOTICE, CONTENT_FILTER_SKIP_REASON, REPLY_DECLINED_TEXT, isContentFilterNotice, noteContentFilter } from './content-filter.js'
 import { composeSuggestedFixes, COMMENT_BUDGET } from './suggested-fix.js'
 import { orderPosted } from './posted-order.js'
+import { postFindings, type PostedFindings } from './posted-findings.js'
+import { hadFindings } from '../render/finding-format.js'
+import { markupOf } from '../render/markup.js'
 import { buildUsageRecord, logUsageRecord, getBuildCommit, getJobUrl, estimateAttemptsCost, noteResult } from './usage.js'
 import { recordTokenCall, tokenSummaryLine } from './token-metrics.js'
 import { ignoredCommentAuthor } from './trigger.js'
@@ -1582,7 +1585,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
         const unanswered = await dropRepliesDirectedElsewhere(ctx, questionsForAgent(ctx, replies.filter(r =>
           !hasReplyFooter(r.body) && !!lastReview && r.createdOn > lastReview.createdOn && r.createdOn > lastAgentReplyAt)))
 
-        const priorHadFindings = !!lastReview && markdownHasFindings(lastReview.body)
+        const priorHadFindings = !!lastReview && hadFindings(lastReview.body)
         const stillOpen = (ctx.reviewObject?.delta_stats?.still_open ?? 0) > 0
         const cleanPrior = !priorHadFindings && !stillOpen
         // A fix made while resolving the conflict still owes its confirmation, so only an explicit resolved count of 0 may stay quiet.
@@ -1672,7 +1675,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       // A partial review must post its note, so the quiet gate does not apply when a bundle was declined.
       if (merged.findings.length === 0 && ctx.reviewNumber > 1 && ctx.force !== 're-review' && !ctx.declinedBundles) {
         const lastReview = supersedeBoundary(ctx.previousReviews ?? [])
-        const priorHadFindings = !!lastReview && markdownHasFindings(lastReview.body)
+        const priorHadFindings = !!lastReview && hadFindings(lastReview.body)
         if (!priorHadFindings && (merged.delta_stats?.still_open ?? 0) === 0) {
           finalizeRunSections(ctx, false)
           ctx.action = 'NO_NEW_FINDINGS'
@@ -1757,15 +1760,22 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
       // Only the posted comment is severity-ordered; a judged bundle has no render closure and its merge already sorts by severity.
       const judgedRender = ctx.renderJudged
       const reviewObject = ctx.reviewObject
-      const posted = judgedRender
+      const base = judgedRender
         ? orderPosted(cleaned, ctx.judgedFindings ?? [], order => judgedRender(new Map(), order))
         : !judged && reviewObject ? orderPosted(cleaned, reviewObject.findings, order => renderReview(reviewObject, { order })) : { text: cleaned }
+      const renderMerged = ctx.renderMerged
+      const shape = judgedRender ? { findings: ctx.judgedFindings ?? [], render: (order: readonly number[] | undefined, p?: PostedOpts) => judgedRender(new Map(), order, undefined, p) }
+        : renderMerged && reviewObject ? { findings: reviewObject.findings, render: (_order: readonly number[] | undefined, p?: PostedOpts) => renderMerged(p) }
+        : !judged && reviewObject ? { findings: reviewObject.findings, render: (order: readonly number[] | undefined, p?: PostedOpts) => renderReview(reviewObject, { order, posted: p }) } : undefined
+      const posted: PostedFindings = shape ? postFindings({ base, plain: cleaned, ...shape, markup: markupOf(ctx.adapter), previous: ctx.previousReviews ?? [] }) : base
+      ctx.findingFormatFallback = posted.fallback
+      const postedOpts = posted.posted
       let body = posted.text
       const sectionBlocks = finalizeRunSections(ctx, false)
       const sectionsText = sectionBlocks.length ? `\n\n${renderBlocks(sectionBlocks)}` : ''
       // After every guard and parser has read the plain text, so no reviewText consumer ever sees a block.
       if (config.judge.suggestedFixes && judgedRender) {
-        const composed = composeSuggestedFixes(ctx.judgedFindings ?? [], s => judgedRender(s, posted.order), body, COMMENT_BUDGET - todoSection.length - footer.length - sectionsText.length, (s, fixFree) => judgedRender(s, posted.order, fixFree))
+        const composed = composeSuggestedFixes(ctx.judgedFindings ?? [], s => judgedRender(s, posted.order, undefined, postedOpts), body, COMMENT_BUDGET - todoSection.length - footer.length - sectionsText.length, (s, fixFree) => judgedRender(s, posted.order, fixFree, postedOpts))
         body = composed.text
         const dropped = ctx.proposalsDropped
         ctx.suggestedFixes = dropped ? { ...composed.stats, dropped } : composed.stats
@@ -1793,6 +1803,7 @@ async function transition(state: State, ctx: ReviewContext): Promise<State> {
             ctx.skipReason = 'Another agent run already reviewed this commit (race condition avoided)'
             // Nothing is posted, so the record must not report composed blocks as rendered.
             ctx.suggestedFixes = undefined
+            ctx.findingFormatFallback = undefined
             markHeadChecked(ctx)
             return State.SKIP
           }

@@ -6,7 +6,7 @@ import type { VCSAdapter, PRInfo, ChangedFile, ReviewComment, CommentReply } fro
 import type { LoadedPrompt } from '../prompt/loader.js'
 import type { LLMUsage } from '../llm/shared.js'
 import type { FileContext } from '../context/fetcher.js'
-import type { ReviewObject, ReviewFinding, FindingScore } from './formatter.js'
+import type { ReviewObject, ReviewFinding, FindingScore, PostedOpts } from './formatter.js'
 import type { KeptFinding, AlsoAffectsLog, FirstPassSite, FirstPassSiteLog } from './findings-output.js'
 import type { AppliedDecision, JudgeAnomalies, RenderJudged } from './judge-decisions.js'
 import type { SuggestedFixStats } from './suggested-fix.js'
@@ -17,6 +17,7 @@ import type { SiteDropReason, SharedPrefix } from './client.js'
 import type { InlineEngine } from '../inline/types.js'
 import type { DropReason, SectionPlace, SectionSummary } from './lens-sections.js'
 import type { SectionBlock } from './section-render.js'
+import type { FormatFallback } from './posted-findings.js'
 
 /** Every node in the review flow. */
 export enum State {
@@ -261,6 +262,7 @@ export interface ReviewContext {
   sectionsPosted?: boolean
   // A render closure, so POST_REVIEW orders findings and splices blocks into the posted comment while reviewText stays plain.
   renderJudged?: RenderJudged
+  renderMerged?: (posted?: PostedOpts) => string
   suggestedFixes?: SuggestedFixStats
   proposalsDropped?: number
   counterpartRows?: number
@@ -314,6 +316,7 @@ export interface ReviewContext {
   bundleCount?: number  // set when the PR was reviewed as bundles instead of one pass
   degraded?: boolean  // file contexts dropped to fit MAX_INPUT_TOKENS (diff-only review)
   dedupHit?: 'checked_commit' | 'target_merge'
+  findingFormatFallback?: FormatFallback
   mergeNarrowed?: boolean
   deltaBase?: string
   replyLimitNote?: boolean

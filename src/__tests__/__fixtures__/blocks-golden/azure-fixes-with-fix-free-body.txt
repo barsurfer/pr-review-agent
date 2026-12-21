@@ -1,0 +1,39 @@
+===== 1 thread 1 comment 1 =====
+### Summary
+A judged summary long enough.
+
+### Findings
+#### F1 · HIGH – Pool leaks connections
+`src/one.ts:5`
+
+  Connections are never released.
+
+**Suggested fix:**
+
+```suggested-fix-v1
+pool.release()
+```
+
+#### F2 · MEDIUM – <​input> lacks a label
+`src/two.ts:10`
+
+  The <​div> wrapper never closes.
+
+### Behavioral Diff
+None.
+
+### Production Risk
+None.
+
+### Unresolved Questions
+None.
+
+### Merge Confidence: 70%
+
+*"This verdict is opinionated and must be validated by a human reviewer."*
+
+---
+*Reviewed by review-bot (claude-sonnet-5-5) | Prompt: repo | Review #1 | Commit: 54563f95fefa | Build: <build>*
+
+===== log =====
+Finding ids: F1-F2

@@ -22,6 +22,8 @@ import { SUMMARY_HEADER, buildAnswerMarker, parseAnswerMarker } from '../markers
 import { parseRows } from '../rows.js'
 import { makeFake, httpErr, ME, HEAD, HEAD12, type Fake } from './fake-bitbucket.js'
 import type { InlineDeps, InlineOutcome } from '../types.js'
+import { useLegacyFindingFormat } from '../../render/finding-renderer.js'
+useLegacyFindingFormat()
 
 const A = 'aaaaaaaaaaaa'
 const B = 'bbbbbbbbbbbb'
