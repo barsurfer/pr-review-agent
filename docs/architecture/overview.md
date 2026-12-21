@@ -35,7 +35,7 @@ pr-review-agent/
 │   │   ├── lenses.ts             # Lens registry + aliases, lens prompts, lens recommendations
 │   │   ├── judge-decisions.ts    # Judge decision contract: policy table, anchors, kept findings
 │   │   ├── judge-quality.ts      # ENABLE_JUDGE_QUALITY / proposals prompt and schema additions
-│   │   ├── suggested-fix.ts      # ENABLE_SUGGESTED_FIXES: block render, fence rule, compose, reviewer-input strip
+│   │   ├── suggested-fix.ts      # ENABLE_SUGGESTED_FIXES: fence rule, compose, reviewer-input strip
 │   │   ├── posted-order.ts       # HIGH → MEDIUM → LOW order of the posted comment's findings, with its fallbacks
 │   │   ├── shown-anchors.ts      # What each pass was shown, for ENABLE_JUDGE_SHOWN_CONTEXT_ANCHORS
 │   │   ├── trigger.ts            # Trigger context (--event/--comment-author) and IGNORE_COMMENT_AUTHORS matching
@@ -45,6 +45,8 @@ pr-review-agent/
 │   │   ├── bundler.ts            # Split an over-budget PR into directory bundles
 │   │   ├── bundled.ts            # Per-bundle reviewer+judge orchestration
 │   │   └── client.ts             # Review/judge/reply calls + REVIEW/JUDGE output schemas
+│   ├── render/
+│   │   └── finding-renderer.ts   # Shared finding renderer (classic list, thread root, compact block), fix block, text cleaners
 │   ├── inline/                   # Opt-in inline-review engine (ENABLE_INLINE_REVIEWS, Bitbucket): threads, signed summary, per-thread replies, own writer
 │   ├── llm/
 │   │   ├── provider.ts           # Stable facade + createProvider factory (LLM_PROVIDER); re-exports shared surface

@@ -2,7 +2,7 @@
 // Merge per-bundle review markdown into one review — pure, no I/O
 // ---------------------------------------------------------------------------
 
-import type { ReviewFinding, ReviewObject } from './formatter.js'
+import { renderFinding, type ReviewFinding, type ReviewObject } from './formatter.js'
 import { parseVerdictScore } from './parsers.js'
 import { citations } from './findings-output.js'
 import { PARTIAL_FILTER_LINE } from './content-filter.js'
@@ -150,10 +150,7 @@ export function mergeReviews(reviews: BundleReview[], unreviewed: string[] = [],
     reviews.filter(r => r.parsed.summary).map(r => `- **${r.label}**: ${r.parsed.summary}`).join('\n')
 
   const findingsMd = findings.length
-    ? findings.map(f => {
-        const loc = f.file ? ` (\`${f.file}${f.lines ? `:${f.lines}` : ''}\`)` : ''
-        return `- **${f.severity} – ${f.title}**${loc}\n  ${f.body}`
-      }).join('\n\n')
+    ? findings.map(f => renderFinding(f)).join('\n\n')
     : 'No findings.'
   const findingsSection = declined ? `${findingsMd}\n\n${PARTIAL_FILTER_LINE}` : findingsMd
 

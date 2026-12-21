@@ -1,10 +1,9 @@
 import { REVIEW_FOOTER_SOURCE, REPLY_FOOTER_SOURCE, isNoChange, stripPreviousFooter, stripDeltaStats, stripJudgeNotes, stripJenkinsMeta } from './formatter.js'
 import { PROPOSAL_CAP, type RenderJudged } from './judge-decisions.js'
 import type { KeptFinding } from './findings-output.js'
+import { SUGGESTED_FIX_MARKER, SUGGESTED_FIX_LABEL, renderFixBlock } from '../render/finding-renderer.js'
 
-// Append-only like the footer: a format change ships suggested-fix-v2 and the strip keeps recognising every earlier version.
-export const SUGGESTED_FIX_MARKER = 'suggested-fix-v1'
-export const SUGGESTED_FIX_LABEL = '**Suggested fix:**'
+export { SUGGESTED_FIX_MARKER, SUGGESTED_FIX_LABEL, renderFixBlock }
 export const COMMENT_BUDGET = 32_000
 export const MAX_FENCE = 32
 export const MAX_BLOCK_CHARS = `\n\n${SUGGESTED_FIX_LABEL}\n\n`.length + MAX_FENCE + SUGGESTED_FIX_MARKER.length + 1 + PROPOSAL_CAP + 1 + MAX_FENCE
@@ -50,10 +49,6 @@ export const longestLeadingRun = (s: string): number => [...s.matchAll(/^[ \t]*(
 // Python-Markdown closes only on the exact opener fence, so a fence longer than every line-leading run in the review can never pair with a stray opener there.
 export function fenceFor(code: string, plain: string): string {
   return '`'.repeat(Math.max(3, longestRun(code) + 1, longestLeadingRun(plain) + 1))
-}
-
-export function renderFixBlock(code: string, fence: string): string {
-  return `\n\n${SUGGESTED_FIX_LABEL}\n\n${fence}${SUGGESTED_FIX_MARKER}\n${code}\n${fence}`
 }
 
 interface Fence { ch: string; len: number }

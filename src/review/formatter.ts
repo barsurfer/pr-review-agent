@@ -2,6 +2,8 @@
 // Comment & footer formatting — string builders, no I/O
 // ---------------------------------------------------------------------------
 
+import { findingRenderer } from '../render/finding-renderer.js'
+
 /** Build the footer appended to review comments. When a CI job URL is available, the
  *  "Review #N" label links to the build that posted the comment (Bitbucket renders HTML
  *  comments as visible text, so a markdown link is the clean way to carry the job link). */
@@ -165,8 +167,7 @@ const listOrNone = (items: string[]): string => (items.length ? bullets(items) :
 export type RenderedFinding = Pick<ReviewFinding, 'severity' | 'title' | 'file' | 'lines' | 'body'>
 
 export function renderFinding(f: RenderedFinding, tag = '', suffix = ''): string {
-  const loc = f.file ? ` (\`${f.file}${f.lines ? `:${f.lines}` : ''}\`)` : ''
-  return `- ${tag}**${f.severity} – ${f.title}**${loc}\n  ${f.body}${suffix}`
+  return `${findingRenderer.render({ severity: f.severity, title: f.title, file: f.file, lines: f.lines, body: f.body, tag }, { kind: 'list' })}${suffix}`
 }
 
 /** Render the reviewer's structured output into the posted markdown. The reviewer emits typed

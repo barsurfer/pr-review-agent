@@ -5,9 +5,10 @@ import { PROPOSAL_CAP } from '../review/judge-decisions.js'
 import { COMMENT_BUDGET, MAX_FENCE, fenceFor, fixCodeContent, fixFreeContent, renderFixBlock } from '../review/suggested-fix.js'
 import { SUMMARY_HEADER, LEGACY_HEADER_LINE, LEGACY_HEADER_TAG, buildRootMarker, buildStateLine, stripGeneratedFooters } from './markers.js'
 import { splitState, withState } from './state.js'
+import { findingRenderer } from '../render/finding-renderer.js'
 import { renderBlock, sectionLineRanges, type SectionBlock } from '../review/section-render.js'
 import {
-  sanitizeTitle, MAX_HISTORY, threadRow, summaryOnlyRow, resolvedRow, overflowLine, historyLine, capHistory, parseThreadRow, parseResolvedRow, parseOverflow, parseHistoryLine, parseSummaryOnlyRow,
+  MAX_HISTORY, threadRow, summaryOnlyRow, resolvedRow, overflowLine, historyLine, capHistory, parseThreadRow, parseResolvedRow, parseOverflow, parseHistoryLine, parseSummaryOnlyRow,
   type ThreadRow, type SummaryOnlyRow, type ResolvedRow,
 } from './rows.js'
 import type { Severity, SummaryState } from './types.js'
@@ -42,9 +43,8 @@ export function cleanAndGuard(raw: string, opts: { judged: boolean; diff: string
 export interface RootInput { severity: Severity; title: string; body: string; id: string; c12: string; was?: string; fixBlock?: string; model?: string; build?: string }
 
 export function rootBody(r: RootInput): string {
-  const first = `**${r.severity} – ${sanitizeTitle(r.title)}**${r.was ? ` (was ${r.was}, dismissed)` : ''}`
-  const text = stripGeneratedFooters(r.body).text
-  return `${first}\n\n${text}${r.fixBlock ?? ''}\n\n${buildRootMarker(r.id, r.c12, { model: r.model, build: r.build })}`
+  const head = findingRenderer.render({ severity: r.severity, title: r.title, body: stripGeneratedFooters(r.body).text }, { kind: 'thread', was: r.was })
+  return `${head}${r.fixBlock ?? ''}\n\n${buildRootMarker(r.id, r.c12, { model: r.model, build: r.build })}`
 }
 
 export interface FixPart { block: string; body: string; code: string }
