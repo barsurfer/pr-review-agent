@@ -48881,14 +48881,17 @@ init_define_STACK_PROMPTS();
 
 // src/inline/rows.ts
 init_define_STACK_PROMPTS();
-var MAX_TITLE = 100;
+var MAX_TITLE = 160;
+var SHORT_TITLE = 100;
 var MAX_HISTORY = 20;
 var SEV = "HIGH|MEDIUM|LOW";
 var FID = "F[1-9][0-9]{0,5}";
 function sanitizeTitle(t) {
   const flat = t.replace(/\u200b/g, "").replace(/\s+/g, " ").replace(/\*{2,}/g, "*").trim();
-  return flat.length > MAX_TITLE ? flat.slice(0, MAX_TITLE - 1).trimEnd() + "\u2026" : flat;
+  return capTitle(flat, MAX_TITLE);
 }
+var capTitle = (flat, max) => flat.length > max ? flat.slice(0, max - 1).trimEnd() + "\u2026" : flat;
+var shortTitle = (t) => capTitle(sanitizeTitle(t), SHORT_TITLE);
 var NOTE_WORD = { line: "line changed", file: "file changed", deleted: "file deleted" };
 var loc = (file, lines) => lines ? `${file}:${lines}` : file;
 function threadRow(r) {
@@ -49180,12 +49183,12 @@ function buildRows(def, places) {
       const best = g.places.reduce((a, b) => (b.score ?? 0) > (a.score ?? 0) ? b : a);
       const spans = [...g.places].sort((a, b) => a.start - b.start).map(placeLines).join(", ");
       const extra = moreFiles.get(g);
-      return { file: g.file, start: firstStart(g), shown: g.places, row: { text: `- \`${g.file}:${cap40(spans)}\` \xB7 ${g.label} \xB7 ${sanitizeTitle(neutralize(best.reason))}${extra ? ` (+${extra} more files)` : ""}` } };
+      return { file: g.file, start: firstStart(g), shown: g.places, row: { text: `- \`${g.file}:${cap40(spans)}\` \xB7 ${g.label} \xB7 ${shortTitle(neutralize(best.reason))}${extra ? ` (+${extra} more files)` : ""}` } };
     });
   } else {
     rows = places.map((p) => {
       const body = def.rowBody ? bodyText(p.body) : "";
-      return { file: p.file, start: p.start, shown: [p], row: { text: `- \`${p.file}:${cap40(placeLines(p))}\` \xB7 ${p.label} \xB7 ${sanitizeTitle(neutralize(p.reason))}`, ...body ? { body } : {} } };
+      return { file: p.file, start: p.start, shown: [p], row: { text: `- \`${p.file}:${cap40(placeLines(p))}\` \xB7 ${p.label} \xB7 ${shortTitle(neutralize(p.reason))}`, ...body ? { body } : {} } };
     });
   }
   rows.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || a.start - b.start);
@@ -49700,7 +49703,7 @@ function getAgentVersion() {
     const pkg = JSON.parse((0, import_fs6.readFileSync)(pkgPath, "utf-8"));
     return pkg.version;
   } catch {
-    if (true) return "0.0.77";
+    if (true) return "0.0.78";
     return "unknown";
   }
 }
@@ -49712,7 +49715,7 @@ function getBuildCommit() {
     const dirty = (0, import_child_process2.execSync)("git status --porcelain", opts2).toString().trim() ? "-dirty" : "";
     return hash + dirty;
   } catch {
-    if (true) return "eec4e12";
+    if (true) return "ce5e418";
     return "unknown";
   }
 }
@@ -51155,13 +51158,13 @@ async function mapEntries(entries, mapper) {
   return out;
 }
 function matches(m, c, kind) {
-  if (m.entry.compact && !c.file && !m.loc.file) return titleSimilarity(sanitizeTitle(m.entry.title), sanitizeTitle(c.title)) >= 0.8;
+  if (m.entry.compact && !c.file && !m.loc.file) return titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title)) >= 0.8;
   if (!c.file || !m.loc.file || c.file !== m.loc.file) return false;
   if (m.entry.titleless) {
     const at = parseLineRange(c.lines)?.start;
     return m.loc.mapped && m.loc.line !== void 0 && at !== void 0 && Math.abs(at - m.loc.line) <= NEAR + m.loc.g;
   }
-  const sim = titleSimilarity(sanitizeTitle(m.entry.title), sanitizeTitle(c.title));
+  const sim = titleSimilarity(shortTitle(m.entry.title), shortTitle(c.title));
   const cl = parseLineRange(c.lines)?.start;
   if (kind === "resolved") {
     if (!m.loc.mapped || m.loc.line === void 0 || cl === void 0) return false;
@@ -51937,7 +51940,7 @@ var oneLine2 = (t) => t.replace(/\s+/g, " ").trim();
 function gistOf(l) {
   const g = oneLine2(l.gist);
   const text = g.length > MAX_GIST ? g.slice(0, MAX_GIST - 1).trimEnd() + "\u2026" : g;
-  return text ? `${sanitizeTitle(l.title)}: ${text}` : sanitizeTitle(l.title);
+  return text ? `${shortTitle(l.title)}: ${text}` : shortTitle(l.title);
 }
 function buildOpenList(items, head12, files) {
   const open = items.entries.filter((e) => !e.resolved && (!files || files.includes(e.file))).sort((a, b) => rank(b.severity) - rank(a.severity) || b.k - a.k).slice(0, MAX_LIST_ROWS);
@@ -51957,7 +51960,7 @@ function buildPrior(items, files) {
   const resolvedKept = resolved2.slice(0, room(openKept.length + notedKept.length));
   if (openKept.length + notedKept.length + resolvedKept.length === 0) return void 0;
   const out = [`## Already Reported on This PR (Review #${items.n}, commit ${items.commit}):`];
-  const threadLine = (e) => `[${e.id}] ${e.severity} \xB7 ${where(e.file, e.lines)}${sanitizeTitle(e.title)}`;
+  const threadLine = (e) => `[${e.id}] ${e.severity} \xB7 ${where(e.file, e.lines)}${shortTitle(e.title)}`;
   if (openKept.length) {
     out.push("These findings already have threads; do not report them again, even if still present:", ...openKept.map(threadLine));
   }
@@ -52890,7 +52893,7 @@ function priorBlock(findings, n, commit, files, opts2) {
   const keepOpen = (f) => opts2?.allOpen ? f.title !== void 0 : keep(f);
   const line = (f) => {
     const gist = f.body ? `: ${oneLine3(f.body).slice(0, 160)}` : "";
-    return `[${f.id}] ${f.severity} \xB7 ${where2(f)}${sanitizeTitle(f.title ?? "")}${gist}`;
+    return `[${f.id}] ${f.severity} \xB7 ${where2(f)}${shortTitle(f.title ?? "")}${gist}`;
   };
   const rank2 = (a, b) => RANK5[b.severity] - RANK5[a.severity] || b.k - a.k;
   const open = findings.filter((f) => keepOpen(f) && isOpen(f)).sort(rank2).slice(0, MAX_PRIOR_ROWS);
@@ -53195,7 +53198,7 @@ function headContext(prSection, lines) {
 var fenceOf = (text) => "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((m) => m.length + 1)));
 function regenBlock(rows) {
   const parts = rows.map((r) => `### ${r.id} \xB7 ${r.severity} \xB7 ${where2(r).replace(/ · $/, "")}
-${sanitizeTitle(r.title ?? "")}: ${oneLine3(r.body ?? "")}`);
+${shortTitle(r.title ?? "")}: ${oneLine3(r.body ?? "")}`);
   return ["## Open Findings to Fix", "Open findings from earlier reviews, in files this push changed. Give a fix for each against the code as it reads now; leave one out when no concrete change can be named.", ...parts].join("\n");
 }
 var diffFence = (section) => {
@@ -53217,7 +53220,7 @@ function confirmBlock(accepted) {
     const cross = evidenceFile !== void 0 && evidenceSection !== void 0;
     return [
       `### ${row.id} \xB7 ${row.severity} \xB7 ${where2(row).replace(/ · $/, "")} (as of ${base})`,
-      `${sanitizeTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
+      `${shortTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
       `Reviewer's evidence (a changed line${cross ? ` in ${flatPath(evidenceFile)}` : ""}): \`${evidence.replace(/`/g, "'")}\``,
       ...cross && section === "" ? [`No changes since that commit in ${rowFile}.`] : [`Changes since that commit in ${rowFile}:`, diffFence(section)],
       ...cross && rowContext ? [`Current code at the finding${section === "" ? " (unchanged since that commit)" : ""}, line number then code:`, diffFence(rowContext)] : [],
@@ -53324,7 +53327,7 @@ function currentCode(content, head2) {
 function sinceFoundBlock(items) {
   const parts = items.map(({ row, evidence, found, head: head2, excerpt, code }) => [
     `### ${row.id} \xB7 ${row.severity} \xB7 ${where2(row).replace(/ · $/, "")} (as of ${found.slice(0, 7)})`,
-    `${sanitizeTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
+    `${shortTitle(row.title ?? "")}: ${oneLine3(row.body ?? "")}`,
     `Reviewer's evidence (a changed line): \`${evidence.replace(/`/g, "'")}\``,
     `Changes since the finding was raised (${found.slice(0, 7)}..${head2.slice(0, 7)}):`,
     diffFence(excerpt),
@@ -53565,8 +53568,13 @@ var REPLY_MAX_TOKENS3 = 8e3;
 var NAMED_RE = /\bF([1-9][0-9]{0,5})\b/g;
 var STOP2 = /* @__PURE__ */ new Set(["this", "that", "with", "from", "have", "will", "there", "their", "about", "finding", "issue", "should", "would", "could", "change", "function", "method"]);
 var DISTINCTIVE_LEN = 6;
-var HEDGE = /\b(could|maybe|might|perhaps|probably|possibly|not sure|should we|i guess|if|unless)\b/i;
-var NEGATED = /\b(don't|do not|dont|not|never|no need to|shouldn't|should not|can't|cannot|won't)\s+(\w+\s+){0,2}(ignore|ignored|ignoring|accept|accepted|skip|dismiss|leave|reopen|reopened)\b/i;
+var HEDGE = /\b(could|maybe|might|perhaps|probably|possibly|not sure|not convinced|should we|can we|i guess|if|unless)\b/i;
+var NEGATED = /\b(don't|do not|dont|not|never|no need to|shouldn't|should not|can't|cannot|won't)\s+(\w+\s+){0,3}(ignore|ignored|ignoring|accept|accepted|skip|dismiss|leave|reopen|reopened)\b/i;
+var CODE_TOKENS = /\?\?|\?(?=[.:[(])|\bif\s*\(/gi;
+var vetoed = (sentence) => {
+  const s = sentence.replace(CODE_TOKENS, " ");
+  return s.includes("?") || HEDGE.test(s) || NEGATED.test(s);
+};
 var COMPACT_OVERLAY = `
 
 COMPACT REVIEW REPLIES: the thread root is the review's single findings comment: findings with ids (F1, F2, ...), files, titles and statuses. Answer only the questions listed as pending.
@@ -53739,7 +53747,7 @@ function gateDecisions(a) {
     }
     const sentence = match.sentence;
     if (match.count > 1) entry.quote_sentences = match.count;
-    if (sentence.includes("?") || HEDGE.test(sentence) || NEGATED.test(sentence)) {
+    if (vetoed(sentence)) {
       reject("d4");
       continue;
     }
